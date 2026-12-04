@@ -149,7 +149,7 @@ extension AppConfig {
     @Test func migrationSeedsSplashOnlyWhenAbsent() {
         var c = legacyConfig()
         c.splash = nil
-        #expect(ConfigStore.applyMigrations(c).splash?.profiles.first?.model == "local/qwen3.8-27b-q8")
+        #expect(ConfigStore.applyMigrations(c).splash?.profiles.first?.model == "local/qwen3.8-27b")
         var existing = legacyConfig()
         var custom = SplashSettings.defaultSeeded()
         custom.keepRunning = false
@@ -168,13 +168,13 @@ extension AppConfig {
         // Plain-row lookups: the default matrix's qwen levers now precede
         // the plain tier rows, so a bare matchClass lookup would edit them.
         if let i = before.modelMappings.firstIndex(where: {
-            $0.matchClass == .sonnet && $0.targetModel != "local/qwen3.8-27b-q8"
+            $0.matchClass == .sonnet && $0.isEnabled
         }) {
             before.modelMappings[i].targetModel = "GLM-5.3-Flash"
             before.modelMappings[i].targetVendorID = relayID
         }
         if let i = before.modelMappings.firstIndex(where: {
-            $0.matchClass == .haiku && $0.targetModel != "local/qwen3.8-27b-q8"
+            $0.matchClass == .haiku && $0.isEnabled
         }) {
             before.modelMappings[i].targetModel = "local/qwen3.8-27b-q8"
             before.modelMappings[i].targetVendorID = splashID
@@ -197,9 +197,9 @@ extension AppConfig {
                 at: plainOpus)
         }
         let after = ConfigStore.applyMigrations(before)
-        let sonnet = after.modelMappings.first { $0.matchClass == .sonnet && $0.targetModel != "local/qwen3.8-27b-q8" }!
+        let sonnet = after.modelMappings.first { $0.matchClass == .sonnet && $0.isEnabled }!
         #expect(sonnet.targetModel == "GLM-5.3")
-        let haiku = after.modelMappings.first { $0.matchClass == .haiku && $0.targetModel != "local/qwen3.8-27b-q8" }!
+        let haiku = after.modelMappings.first { $0.matchClass == .haiku && $0.isEnabled }!
         #expect(haiku.targetModel == "GLM-5.3-Flash" && haiku.backupTargetModel == nil)
         // Migration 4 inserted the auto twin (disabled); v2 pass disabled any twins.
         let twins = after.modelMappings.filter { !($0.conditions ?? []).isEmpty }
@@ -239,13 +239,13 @@ extension AppConfig {
         // Plain-row lookups: the default matrix's qwen levers now precede
         // the plain tier rows, so a bare matchClass lookup would edit them.
         if let i = before.modelMappings.firstIndex(where: {
-            $0.matchClass == .sonnet && $0.targetModel != "local/qwen3.8-27b-q8"
+            $0.matchClass == .sonnet && $0.isEnabled
         }) {
             before.modelMappings[i].targetModel = "GLM-5.3-Flash"
             before.modelMappings[i].targetVendorID = relayID
         }
         if let i = before.modelMappings.firstIndex(where: {
-            $0.matchClass == .haiku && $0.targetModel != "local/qwen3.8-27b-q8"
+            $0.matchClass == .haiku && $0.isEnabled
         }) {
             before.modelMappings[i].targetModel = "local/qwen3.8-27b-q8"
             before.modelMappings[i].targetVendorID = splashID
@@ -280,9 +280,9 @@ extension AppConfig {
         let reread = try JSONDecoder().decode(AppConfig.self, from: Data(contentsOf: url))
         #expect(reread.splash != nil)  // migration 3 seeded + persisted
         #expect(reread.modelMappings.contains { $0.sourceModel == "auto (peak hours)" && !$0.isEnabled })  // migration 4
-        #expect(reread.modelMappings.first { $0.matchClass == .sonnet && $0.targetModel != "local/qwen3.8-27b-q8" }?.targetModel == "GLM-5.3")  // migration 5
-        #expect(reread.modelMappings.first { $0.matchClass == .haiku && $0.targetModel != "local/qwen3.8-27b-q8" }?.targetModel == "GLM-5.3-Flash")
-        #expect(reread.modelMappings.first { $0.matchClass == .haiku && $0.targetModel != "local/qwen3.8-27b-q8" }?.backupTargetModel == nil)
+        #expect(reread.modelMappings.first { $0.matchClass == .sonnet && $0.isEnabled }?.targetModel == "GLM-5.3")  // migration 5
+        #expect(reread.modelMappings.first { $0.matchClass == .haiku && $0.isEnabled }?.targetModel == "GLM-5.3-Flash")
+        #expect(reread.modelMappings.first { $0.matchClass == .haiku && $0.isEnabled }?.backupTargetModel == nil)
         #expect(reread.modelMappings.filter { !($0.conditions ?? []).isEmpty }.allSatisfy { !$0.isEnabled })
         // The store serves exactly what it persisted.
         #expect(store.config.modelMappings.map(\.id) == reread.modelMappings.map(\.id))
@@ -393,7 +393,7 @@ extension AppConfig {
     /// path a pre-defaults config (e.g. the 2026-11-17 live config) takes.
     @Test func migration7InsertsDisabledQwenRowsOnce() {
         var stripped = configWithSplashVendor(baseURL: "http://127.0.0.1:8123")
-        stripped.modelMappings.removeAll { $0.targetModel == "local/qwen3.8-27b-q8" }
+        stripped.modelMappings.removeAll { $0.targetModel.hasPrefix("local/qwen3.8-27b") }
         let migrated = ConfigStore.applyMigrations(stripped)
 
         // The class levers only: migration 13's exact-match `local` rule

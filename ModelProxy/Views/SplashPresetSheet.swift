@@ -1,0 +1,469 @@
+import AppKit
+import Foundation
+import SwiftUI
+
+/// Configurator sheet for creating or editing a built-in preset `SplashProfile`
+/// (`Qwen 3.8 27B` or `Qwen 4 35B-A3B`) with hardware-aware VRAM recommendations,
+/// feature toggles (Vision, DFlash2, MTP info, Engram SSD offload), and custom
+/// download location selection.
+struct SplashPresetSheet: View {
+    private let existingProfile: SplashProfile?
+    private let physicalRAMBytes: UInt64
+    private let wiredLimitMB: Int
+    private let chip: SplashChip?
+    private let installedSplashVersion: String?
+    private let onSave: (_ profile: SplashProfile, _ modelsDirectory: String?, _ startDownload: Bool) -> Void
+
+    @State private var presetID: String
+    @State private var quant: String
+    @State private var visionEnabled: Bool
+    @State private var dflash2Enabled: Bool
+    @State private var engramMode: SplashEngramMode
+    @State private var customName: String
+    @State private var nameEditedManually: Bool
+    @State private var extraArgsRaw: String
+    @State private var modelsDirectory: String
+    @State private var volumeFreeBytes: Int64?
+
+    @Environment(\.dismiss) private var dismiss
+
+    init(
+        existingProfile: SplashProfile? = nil,
+        initialPresetID: String = SplashPreset.qwen38_27B.id,
+        modelsDirectory: String?,
+        physicalRAMBytes: UInt64 = SplashVRAMAdvisor.systemMemoryBytes(),
+        wiredLimitMB: Int = 0,
+        chip: SplashChip? = SplashChip.current,
+        installedSplashVersion: String? = nil,
+        onSave: @escaping (_ profile: SplashProfile, _ modelsDirectory: String?, _ startDownload: Bool) -> Void
+    ) {
+        self.existingProfile = existingProfile
+        self.physicalRAMBytes = physicalRAMBytes
+        self.wiredLimitMB = wiredLimitMB
+        self.chip = chip
+        self.installedSplashVersion = installedSplashVersion
+        self.onSave = onSave
+
+        if let existing = existingProfile, let binding = existing.preset,
+           let preset = SplashPreset.find(id: binding.presetID) {
+            _presetID = State(initialValue: preset.id)
+            _quant = State(initialValue: binding.quant)
+            _visionEnabled = State(initialValue: binding.visionEnabled)
+            _dflash2Enabled = State(initialValue: binding.dflash2Enabled)
+            _engramMode = State(initialValue: binding.engramMode)
+            let defaultTitle = "\(preset.name) (\(binding.quant))"
+            _customName = State(initialValue: existing.name)
+            _nameEditedManually = State(initialValue: existing.name != defaultTitle)
+            _extraArgsRaw = State(initialValue: existing.extraArgs.joined(separator: " "))
+        } else {
+            let preset = SplashPreset.find(id: initialPresetID) ?? .qwen38_27B
+            let rec = SplashVRAMAdvisor.recommend(
+                preset: preset,
+                physicalRAMBytes: physicalRAMBytes,
+                wiredLimitMB: wiredLimitMB,
+                chip: chip)
+            _presetID = State(initialValue: preset.id)
+            _quant = State(initialValue: rec.binding.quant)
+            _visionEnabled = State(initialValue: rec.binding.visionEnabled)
+            _dflash2Enabled = State(initialValue: rec.binding.dflash2Enabled)
+            _engramMode = State(initialValue: rec.binding.engramMode)
+            _customName = State(initialValue: "\(preset.name) (\(rec.binding.quant))")
+            _nameEditedManually = State(initialValue: false)
+            _extraArgsRaw = State(initialValue: "")
+        }
+        _modelsDirectory = State(initialValue: modelsDirectory ?? "")
+    }
+
+    private var currentPreset: SplashPreset {
+        SplashPreset.find(id: presetID) ?? .qwen38_27B
+    }
+
+    private var currentBinding: SplashPresetBinding {
+        SplashPresetBinding(
+            presetID: currentPreset.id,
+            quant: quant,
+            visionEnabled: visionEnabled,
+            dflash2Enabled: dflash2Enabled,
+            engramMode: currentPreset.supportsEngram ? engramMode : .auto)
+    }
+
+    private var recommendation: SplashVRAMAdvisor.Recommendation {
+        SplashVRAMAdvisor.recommend(
+            preset: currentPreset,
+            physicalRAMBytes: physicalRAMBytes,
+            wiredLimitMB: wiredLimitMB,
+            chip: chip)
+    }
+
+    private var estimate: SplashVRAMAdvisor.VRAMEstimate? {
+        SplashVRAMAdvisor.estimate(preset: currentPreset, binding: currentBinding)
+    }
+
+    private var ceilingBytes: Int64 {
+        SplashVRAMAdvisor.effectiveVRAMCeilingBytes(
+            physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB)
+    }
+
+    private var issues: [SplashVRAMAdvisor.CompatibilityIssue] {
+        SplashVRAMAdvisor.compatibilityIssues(
+            preset: currentPreset,
+            binding: currentBinding,
+            physicalRAMBytes: physicalRAMBytes,
+            wiredLimitMB: wiredLimitMB,
+            chip: chip,
+            installedSplashVersion: installedSplashVersion)
+    }
+
+    private var normalizedModelsDir: String? {
+        let trimmed = modelsDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private var missingFiles: [SplashPresetFile] {
+        currentPreset.missingFiles(for: currentBinding, modelsDirectory: normalizedModelsDir)
+    }
+
+    private var missingBytes: Int64 {
+        missingFiles.reduce(0) { $0 + $1.sizeBytes }
+    }
+
+    private var matchesRecommendation: Bool {
+        currentBinding == recommendation.binding
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                presetAndQuantSection
+                featuresSection
+                vramSection
+                locationSection
+                advancedSection
+            }
+            .formStyle(.grouped)
+
+            Divider()
+
+            footerBar
+        }
+        .frame(minWidth: 560, minHeight: 540)
+        .onAppear { refreshVolumeFree() }
+    }
+
+    // MARK: - Sections
+
+    private var presetAndQuantSection: some View {
+        Section("Model & Quantization (Unsloth Dynamic GGUF)") {
+            Picker("Model family", selection: Binding(
+                get: { presetID },
+                set: { newID in
+                    presetID = newID
+                    let p = SplashPreset.find(id: newID) ?? .qwen38_27B
+                    let rec = SplashVRAMAdvisor.recommend(
+                        preset: p,
+                        physicalRAMBytes: physicalRAMBytes,
+                        wiredLimitMB: wiredLimitMB,
+                        chip: chip)
+                    quant = rec.binding.quant
+                    visionEnabled = rec.binding.visionEnabled
+                    dflash2Enabled = rec.binding.dflash2Enabled
+                    engramMode = rec.binding.engramMode
+                    syncAutoName()
+                })
+            ) {
+                ForEach(SplashPreset.catalog) { p in
+                    Text(p.name).tag(p.id)
+                }
+            }
+
+            Text(currentPreset.architectureSummary)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Recommended for this Mac: \(recommendation.binding.quant)")
+                        .font(.callout.weight(.medium))
+                    Text(recommendation.reason)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let hint = recommendation.wiredLimitUpgradeHint {
+                        Text(hint)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
+                Spacer()
+                Button("Use Recommended") {
+                    let rec = recommendation.binding
+                    quant = rec.quant
+                    visionEnabled = rec.visionEnabled
+                    dflash2Enabled = rec.dflash2Enabled
+                    engramMode = rec.engramMode
+                    syncAutoName()
+                }
+                .disabled(matchesRecommendation)
+            }
+
+            Picker("Quantization", selection: Binding(
+                get: { quant },
+                set: { q in
+                    quant = q
+                    syncAutoName()
+                })
+            ) {
+                ForEach(currentPreset.quants) { q in
+                    let sizeStr = Self.byteString(q.totalDiskBytes)
+                    let star = (q.id == recommendation.binding.quant) ? " ★" : ""
+                    Text("\(q.label) (\(sizeStr))\(star)").tag(q.id)
+                }
+            }
+
+            if let selectedQ = currentPreset.quantOption(id: quant) {
+                Text(selectedQ.summary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var featuresSection: some View {
+        Section("Capabilities & Acceleration") {
+            Toggle(isOn: $visionEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Vision (mmproj-BF16)")
+                    Text(visionEnabled
+                         ? "Image & PDF visual inputs enabled (~\(Self.memString(currentPreset.visionRuntimeBytes)) vRAM)"
+                         : "Disabled — passes --language-only to reclaim ~\(Self.memString(currentPreset.visionRuntimeBytes)) vRAM")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Toggle(isOn: $dflash2Enabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("DFlash 2 Speculative Decoding")
+                    let repo = currentPreset.dflash2Files.first?.repo ?? "DFlash2"
+                    Text("Parallel 8-token block drafter (\(repo), ~\(Self.memString(currentPreset.dflash2RuntimeBytes)) vRAM)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            LabeledContent("MTP") {
+                Text("Superseded by DFlash 2")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Text(currentPreset.mtpSummary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if currentPreset.supportsEngram {
+                Picker("Engram / PLE Memory", selection: $engramMode) {
+                    ForEach(SplashEngramMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                if let est = estimate, est.engramSavedBytes > 0 {
+                    Text("Offloads \(Self.memString(est.engramSavedBytes)) of the \(Self.memString(est.engramDiskBytes)) N-gram table to SSD via --ple-memory \(engramMode.pleMemoryFlag ?? "auto").")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Keeps the N-gram table in Unified Memory when space permits — avoids external-SSD random-read latency.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var vramSection: some View {
+        Section("Local vRAM Budget & Compatibility") {
+            if let est = estimate {
+                let over = est.totalBytes > ceilingBytes
+                LabeledContent("Estimated vRAM") {
+                    Text("\(Self.memString(est.totalBytes)) of \(Self.memString(ceilingBytes)) GPU ceiling")
+                        .foregroundStyle(over ? .red : .green)
+                        .fontWeight(.medium)
+                }
+                Text(Self.breakdownLine(estimate: est, supportsEngram: currentPreset.supportsEngram))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            ForEach(issues) { issue in
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: issue.blocksStart ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(issue.blocksStart ? .red : .orange)
+                    Text(issue.message)
+                        .font(.caption)
+                        .foregroundStyle(issue.blocksStart ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                }
+            }
+        }
+    }
+
+    private var locationSection: some View {
+        Section("Custom Storage Location (External SSD Friendly)") {
+            LabeledContent("Models directory") {
+                HStack {
+                    Text(normalizedModelsDir ?? "Not set — choose a folder")
+                        .foregroundStyle(normalizedModelsDir == nil ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(normalizedModelsDir ?? "")
+                    Button("Choose…") { pickModelsFolder() }
+                }
+            }
+            if let dir = normalizedModelsDir {
+                LabeledContent("Preset subfolder") {
+                    Text("\(dir)/\(currentPreset.folderName)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                if let free = volumeFreeBytes {
+                    LabeledContent("Volume free") {
+                        Text(Self.byteString(free))
+                            .foregroundStyle(free < missingBytes ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    }
+                }
+            }
+            LabeledContent("Files status") {
+                if normalizedModelsDir == nil {
+                    Text("Select a folder to check or download (\(Self.byteString(currentPreset.totalDownloadBytes(for: currentBinding))))")
+                        .foregroundStyle(.secondary)
+                } else if missingFiles.isEmpty {
+                    Text("Ready on disk")
+                        .foregroundStyle(.green)
+                } else {
+                    Text("\(missingFiles.count) file(s) missing · \(Self.byteString(missingBytes)) to download")
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+    }
+
+    private var advancedSection: some View {
+        Section("Profile Identity & Extra Flags") {
+            TextField("Profile name", text: Binding(
+                get: { customName },
+                set: { val in
+                    customName = val
+                    nameEditedManually = true
+                }))
+            LabeledContent("Served model ID") {
+                Text(currentPreset.servedModelID)
+                    .font(.callout.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            TextField("Extra args", text: $extraArgsRaw)
+                .help("Optional whitespace-separated flags appended last (overrides preset defaults)")
+        }
+    }
+
+    private var footerBar: some View {
+        HStack {
+            Button("Cancel") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            Spacer()
+            if !missingFiles.isEmpty {
+                Button("Save Only") {
+                    commitSave(startDownload: false)
+                }
+                .disabled(customName.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                Button(normalizedModelsDir == nil ? "Choose Folder & Download…" : "Save & Download (\(Self.byteString(missingBytes)))") {
+                    if normalizedModelsDir == nil {
+                        guard pickModelsFolder() else { return }
+                    }
+                    commitSave(startDownload: true)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(customName.trimmingCharacters(in: .whitespaces).isEmpty)
+            } else {
+                Button("Save") {
+                    commitSave(startDownload: false)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(customName.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(12)
+    }
+
+    // MARK: - Actions & pure formatters
+
+    private func syncAutoName() {
+        guard !nameEditedManually else { return }
+        customName = "\(currentPreset.name) (\(quant))"
+    }
+
+    @discardableResult
+    private func pickModelsFolder() -> Bool {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.message = "Choose a folder for local model weights (e.g. on your external SSD)"
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        modelsDirectory = url.path
+        refreshVolumeFree()
+        return true
+    }
+
+    private func refreshVolumeFree() {
+        guard let dir = normalizedModelsDir else {
+            volumeFreeBytes = nil
+            return
+        }
+        volumeFreeBytes = SplashModelDownloader.defaultVolumeFreeBytes(
+            for: URL(fileURLWithPath: dir, isDirectory: true))
+    }
+
+    private func commitSave(startDownload: Bool) {
+        let trimmedName = customName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let profile = SplashProfile(
+            id: existingProfile?.id ?? UUID(),
+            name: trimmedName.isEmpty ? "\(currentPreset.name) (\(quant))" : trimmedName,
+            model: currentPreset.servedModelID,
+            modelDir: nil,
+            draftModel: nil,
+            mmproj: nil,
+            extraArgs: SplashProfile.parseExtraArgs(extraArgsRaw),
+            preset: currentBinding)
+        onSave(profile, normalizedModelsDir, startDownload)
+        dismiss()
+    }
+
+    nonisolated private static func byteString(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    nonisolated private static func memString(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .memory)
+    }
+
+    nonisolated private static func breakdownLine(
+        estimate: SplashVRAMAdvisor.VRAMEstimate,
+        supportsEngram: Bool
+    ) -> String {
+        var parts = ["Backbone \(memString(estimate.backboneBytes))"]
+        if supportsEngram {
+            parts.append("Engram RAM \(memString(estimate.engramRAMBytes))")
+        }
+        if estimate.visionBytes > 0 {
+            parts.append("Vision \(memString(estimate.visionBytes))")
+        }
+        if estimate.dflash2Bytes > 0 {
+            parts.append("DFlash2 \(memString(estimate.dflash2Bytes))")
+        }
+        parts.append("KV headroom \(memString(estimate.kvHeadroomBytes))")
+        return parts.joined(separator: " + ")
+    }
+}

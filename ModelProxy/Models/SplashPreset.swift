@@ -1,0 +1,595 @@
+import Foundation
+
+// MARK: - Engram / PLE memory mode
+
+/// Controls Splash's `--ple-memory` flag for architectures with a Per-Layer
+/// N-gram Embedding ("Engram" / PLE) table such as `Qwen4-35B-A3B`.
+nonisolated enum SplashEngramMode: String, Codable, CaseIterable, Equatable, Sendable, Identifiable {
+    /// Omit `--ple-memory`: Splash keeps the table resident when Unified Memory
+    /// permits and streams automatically otherwise. Best on 96 GB+ Macs,
+    /// especially when weights sit on an external SSD (avoids random-read IOPS stalls).
+    case auto
+    /// `--ple-memory 2G`: offload table to SSD with a 2 GiB RAM row cache.
+    case ssdCache2G
+    /// `--ple-memory 4G`: offload table to SSD with a 4 GiB RAM row cache.
+    case ssdCache4G
+    /// `--ple-memory 8G`: offload table to SSD with an 8 GiB RAM row cache.
+    case ssdCache8G
+    /// `--ple-memory off`: stream with minimal RAM residency.
+    case off
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .auto: return "Auto (keep in RAM if space allows)"
+        case .ssdCache8G: return "SSD Offload · 8 GB RAM cache"
+        case .ssdCache4G: return "SSD Offload · 4 GB RAM cache"
+        case .ssdCache2G: return "SSD Offload · 2 GB RAM cache"
+        case .off: return "SSD Stream · Minimal RAM (off)"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .auto: return "Auto (RAM)"
+        case .ssdCache8G: return "SSD (8G cache)"
+        case .ssdCache4G: return "SSD (4G cache)"
+        case .ssdCache2G: return "SSD (2G cache)"
+        case .off: return "SSD (off)"
+        }
+    }
+
+    /// Value passed to `--ple-memory`, or nil when `.auto` omits the flag.
+    var pleMemoryFlag: String? {
+        switch self {
+        case .auto: return nil
+        case .ssdCache2G: return "2G"
+        case .ssdCache4G: return "4G"
+        case .ssdCache8G: return "8G"
+        case .off: return "off"
+        }
+    }
+
+    /// Estimated Unified Memory footprint of the Engram/PLE table under this mode.
+    func ramFootprintBytes(fullTableBytes: Int64) -> Int64 {
+        guard fullTableBytes > 0 else { return 0 }
+        let gib: Int64 = 1_073_741_824
+        switch self {
+        case .auto: return fullTableBytes
+        case .ssdCache8G: return min(fullTableBytes, 8 * gib)
+        case .ssdCache4G: return min(fullTableBytes, 4 * gib)
+        case .ssdCache2G: return min(fullTableBytes, 2 * gib)
+        case .off: return 268_435_456 // ~256 MiB streaming workspace
+        }
+    }
+}
+
+// MARK: - Persisted preset binding on SplashProfile
+
+/// Binds a `SplashProfile` to a built-in preset so quant, Vision, DFlash2,
+/// and Engram settings resolve dynamically against `SplashStorage.modelsDirectory`.
+nonisolated struct SplashPresetBinding: Codable, Equatable, Sendable {
+    var presetID: String
+    var quant: String
+    var visionEnabled: Bool
+    var dflash2Enabled: Bool
+    var engramMode: SplashEngramMode
+
+    init(
+        presetID: String,
+        quant: String,
+        visionEnabled: Bool = true,
+        dflash2Enabled: Bool = true,
+        engramMode: SplashEngramMode = .auto
+    ) {
+        self.presetID = presetID
+        self.quant = quant
+        self.visionEnabled = visionEnabled
+        self.dflash2Enabled = dflash2Enabled
+        self.engramMode = engramMode
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case presetID, quant, visionEnabled, dflash2Enabled, engramMode
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        presetID = try c.decode(String.self, forKey: .presetID)
+        quant = try c.decode(String.self, forKey: .quant)
+        visionEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .visionEnabled)) ?? true
+        dflash2Enabled = (try? c.decodeIfPresent(Bool.self, forKey: .dflash2Enabled)) ?? true
+        engramMode = (try? c.decodeIfPresent(SplashEngramMode.self, forKey: .engramMode)) ?? .auto
+    }
+}
+
+// MARK: - Preset file & quant descriptors
+
+/// One downloadable artifact from Hugging Face mapped into `<modelsDirectory>/<presetFolder>/<localRelativePath>`.
+nonisolated struct SplashPresetFile: Equatable, Sendable, Identifiable {
+    let repo: String
+    let remotePath: String
+    /// Relative to `<modelsDirectory>/<preset.folderName>/`.
+    let localRelativePath: String
+    let sizeBytes: Int64
+    /// Lowercase 64-hex SHA-256 for LFS blobs; nil for small non-LFS metadata (`config.json`).
+    let sha256: String?
+
+    var id: String { "\(repo):\(remotePath)" }
+
+    var downloadURL: URL {
+        let encodedPath = remotePath
+            .split(separator: "/", omittingEmptySubsequences: false)
+            .map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }
+            .joined(separator: "/")
+        return URL(string: "https://huggingface.co/\(repo)/resolve/main/\(encodedPath)?download=true")!
+    }
+
+    func destinationURL(presetRoot: URL) -> URL {
+        presetRoot.appendingPathComponent(localRelativePath, isDirectory: false)
+    }
+}
+
+/// One quantization tier inside a `SplashPreset`.
+nonisolated struct SplashQuantOption: Equatable, Sendable, Identifiable {
+    let id: String
+    let label: String
+    let summary: String
+    let isEightBit: Bool
+    /// Main model backbone bytes (excluding separable Engram shard when sharded).
+    let backboneBytes: Int64
+    /// Per-Layer N-gram Embedding ("Engram" / PLE) shard bytes; 0 for dense models.
+    let engramBytes: Int64
+    let files: [SplashPresetFile]
+
+    var totalDiskBytes: Int64 {
+        files.reduce(0) { $0 + $1.sizeBytes }
+    }
+
+    /// Relative path (under `<modelsDirectory>/<preset.folderName>/`) passed to `--model-dir`.
+    /// For sharded GGUFs, points to `-00001-of-00002.gguf` sitting beside shard 2.
+    var primaryLocalRelativePath: String {
+        files[0].localRelativePath
+    }
+}
+
+// MARK: - Preset catalog
+
+nonisolated struct SplashPreset: Equatable, Sendable, Identifiable {
+    struct ResolvedPaths: Equatable, Sendable {
+        let modelDir: String
+        let draftModel: String?
+        let mmproj: String?
+    }
+
+    let id: String
+    let name: String
+    /// Stable served ID (`--model`) so routing rules stay valid across quant changes.
+    let servedModelID: String
+    /// Subdirectory under `SplashStorage.modelsDirectory`.
+    let folderName: String
+    let architectureSummary: String
+    let contextLength: Int
+    let supportsEngram: Bool
+    /// Minimum Splash semver (`[1, 7, 6]` for Qwen 4); nil when all supported Splash builds run it.
+    let minimumSplashVersion: [Int]?
+    let quants: [SplashQuantOption]
+    let visionFile: SplashPresetFile
+    /// Alternate local filenames accepted as satisfying Vision if already present (e.g. `mmproj-F16.gguf`).
+    let alternateVisionRelativePaths: [String]
+    let visionRuntimeBytes: Int64
+    let dflash2Files: [SplashPresetFile]
+    let dflash2RelativeDir: String
+    let dflash2RuntimeBytes: Int64
+    let mtpSummary: String
+
+    static let catalog: [SplashPreset] = [.qwen38_27B, .qwen4_35B_A3B]
+
+    static func find(id: String) -> SplashPreset? {
+        catalog.first { $0.id == id }
+    }
+
+    func quantOption(id quantID: String) -> SplashQuantOption? {
+        quants.first { $0.id == quantID }
+    }
+
+    func presetRoot(modelsDirectory: String) -> URL {
+        URL(fileURLWithPath: modelsDirectory, isDirectory: true)
+            .appendingPathComponent(folderName, isDirectory: true)
+    }
+
+    /// Exact list of files needed for `binding`. Vision & DFlash2 files live at
+    /// shared paths inside `<modelsDirectory>/<folderName>/`, so switching quants
+    /// reuses them without re-downloading.
+    func requiredFiles(for binding: SplashPresetBinding) -> [SplashPresetFile] {
+        guard let q = quantOption(id: binding.quant) else { return [] }
+        var out = q.files
+        if binding.visionEnabled { out.append(visionFile) }
+        if binding.dflash2Enabled { out += dflash2Files }
+        return out
+    }
+
+    /// Total download footprint of `binding` before checking existing files on disk.
+    func totalDownloadBytes(for binding: SplashPresetBinding) -> Int64 {
+        requiredFiles(for: binding).reduce(0) { $0 + $1.sizeBytes }
+    }
+
+    /// Resolves CLI flag paths under `modelsDirectory`, or nil when `modelsDirectory`
+    /// is unset/empty or `binding.quant` is unknown.
+    func resolvedPaths(
+        for binding: SplashPresetBinding,
+        modelsDirectory: String?,
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> ResolvedPaths? {
+        guard let dir = modelsDirectory?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !dir.isEmpty,
+              let q = quantOption(id: binding.quant) else { return nil }
+        let root = presetRoot(modelsDirectory: dir)
+        let modelPath = root.appendingPathComponent(q.primaryLocalRelativePath).path
+        let draftPath = binding.dflash2Enabled
+            ? root.appendingPathComponent(dflash2RelativeDir, isDirectory: true).path
+            : nil
+        let mmprojPath: String?
+        if binding.visionEnabled {
+            let primary = root.appendingPathComponent(visionFile.localRelativePath).path
+            if fileExists(primary) {
+                mmprojPath = primary
+            } else if let alt = alternateVisionRelativePaths
+                .map({ root.appendingPathComponent($0).path })
+                .first(where: { fileExists($0) })
+            {
+                mmprojPath = alt
+            } else {
+                mmprojPath = primary
+            }
+        } else {
+            mmprojPath = nil
+        }
+        return ResolvedPaths(modelDir: modelPath, draftModel: draftPath, mmproj: mmprojPath)
+    }
+
+    /// Returns files from `requiredFiles(for:)` that are missing or incomplete under `modelsDirectory`.
+    /// When `modelsDirectory` is nil/empty, all required files are reported missing.
+    func missingFiles(
+        for binding: SplashPresetBinding,
+        modelsDirectory: String?,
+        fileSizeAt: (String) -> Int64? = SplashPreset.defaultFileSizeAt
+    ) -> [SplashPresetFile] {
+        let required = requiredFiles(for: binding)
+        guard let dir = modelsDirectory?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !dir.isEmpty else {
+            return required
+        }
+        let root = presetRoot(modelsDirectory: dir)
+        return required.filter { file in
+            let target = file.destinationURL(presetRoot: root).path
+            if let actual = fileSizeAt(target), Self.fileSatisfiesSize(file: file, actualSize: actual) {
+                return false
+            }
+            // Accept an already-downloaded alternate mmproj (e.g. mmproj-F16.gguf).
+            if file.id == visionFile.id {
+                for altRel in alternateVisionRelativePaths {
+                    let altPath = root.appendingPathComponent(altRel).path
+                    if let actual = fileSizeAt(altPath), actual > 100_000_000 {
+                        return false
+                    }
+                }
+            }
+            return true
+        }
+    }
+
+    static func fileSatisfiesSize(file: SplashPresetFile, actualSize: Int64) -> Bool {
+        if file.sha256 != nil {
+            return actualSize == file.sizeBytes
+        }
+        // Small non-LFS JSON config files may vary slightly if upstream reformats whitespace.
+        return actualSize > 0
+    }
+
+    static func defaultFileSizeAt(_ path: String) -> Int64? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let size = attrs[.size] as? NSNumber else { return nil }
+        return size.int64Value
+    }
+}
+
+// MARK: - Verified built-in definitions (2026-12-04 live HF LFS manifests)
+
+nonisolated extension SplashPreset {
+    private static let qwen38Repo = "unsloth/Qwen3.8-27B-GGUF"
+    private static let qwen38DFlashRepo = "incoai/Qwen3.8-27B-DFlash2"
+
+    static let qwen38_27B = SplashPreset(
+        id: "qwen3.8-27b",
+        name: "Qwen 3.8 27B",
+        servedModelID: "local/qwen3.8-27b",
+        folderName: "Qwen3.8-27B",
+        architectureSummary: "Dense 27B multimodal · Gated DeltaNet + Attention · 262K native context",
+        contextLength: 262_144,
+        supportsEngram: false,
+        minimumSplashVersion: nil,
+        quants: [
+            SplashQuantOption(
+                id: "UD-Q3_K_XL",
+                label: "UD-Q3_K_XL · Dynamic 3-bit XL",
+                summary: "Compact dynamic 3-bit for 24–32 GB Macs",
+                isEightBit: false,
+                backboneBytes: 13_146_393_504,
+                engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: qwen38Repo,
+                        remotePath: "Qwen3.8-27B-UD-Q3_K_XL.gguf",
+                        localRelativePath: "Qwen3.8-27B-UD-Q3_K_XL.gguf",
+                        sizeBytes: 13_146_393_504,
+                        sha256: "7b20f0679da6f5c6ec7971e241630f44fe1e123e5c99bfea90c433268b355723")
+                ]),
+            SplashQuantOption(
+                id: "UD-Q4_K_M",
+                label: "UD-Q4_K_M · Dynamic 4-bit M",
+                summary: "Fast, compact 4-bit dynamic quant for 32 GB+ Macs",
+                isEightBit: false,
+                backboneBytes: 16_564_259_744,
+                engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: qwen38Repo,
+                        remotePath: "Qwen3.8-27B-UD-Q4_K_M.gguf",
+                        localRelativePath: "Qwen3.8-27B-UD-Q4_K_M.gguf",
+                        sizeBytes: 16_564_259_744,
+                        sha256: "1bce504dfecd84153666928a41d8a66706f0158d3a317bc5196b72819d7dc529")
+                ]),
+            SplashQuantOption(
+                id: "UD-Q4_K_XL",
+                label: "UD-Q4_K_XL · Dynamic 4-bit XL",
+                summary: "Calibrated 4-bit XL sweet spot for 36–48 GB Macs",
+                isEightBit: false,
+                backboneBytes: 17_659_407_264,
+                engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: qwen38Repo,
+                        remotePath: "Qwen3.8-27B-UD-Q4_K_XL.gguf",
+                        localRelativePath: "Qwen3.8-27B-UD-Q4_K_XL.gguf",
+                        sizeBytes: 17_659_407_264,
+                        sha256: "2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211")
+                ]),
+            SplashQuantOption(
+                id: "UD-Q5_K_XL",
+                label: "UD-Q5_K_XL · Dynamic 5-bit XL",
+                summary: "High-accuracy 5-bit dynamic quant for 48–64 GB Macs",
+                isEightBit: false,
+                backboneBytes: 20_976_962_464,
+                engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: qwen38Repo,
+                        remotePath: "Qwen3.8-27B-UD-Q5_K_XL.gguf",
+                        localRelativePath: "Qwen3.8-27B-UD-Q5_K_XL.gguf",
+                        sizeBytes: 20_976_962_464,
+                        sha256: "a9c4a1d9f7298dfb00c95dd83241530bc07b141ee01ec6962cd31b39d746837c")
+                ]),
+            SplashQuantOption(
+                id: "UD-Q6_K_XL",
+                label: "UD-Q6_K_XL · Dynamic 6-bit XL",
+                summary: "Near-lossless coding/agentic quality; top fork-safe tier for 64 GB+ Macs",
+                isEightBit: false,
+                backboneBytes: 25_299_061_664,
+                engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: qwen38Repo,
+                        remotePath: "Qwen3.8-27B-UD-Q6_K_XL.gguf",
+                        localRelativePath: "Qwen3.8-27B-UD-Q6_K_XL.gguf",
+                        sizeBytes: 25_299_061_664,
+                        sha256: "701d8fa9ed214ab21bfc130cd2a7df19ca89bbef7713e2dfb19f3c63696aa917")
+                ]),
+            SplashQuantOption(
+                id: "Q8_0",
+                label: "Q8_0 · Standard 8-bit",
+                summary: "Uniform 8-bit quant (check splash-m1 fork compatibility on M1/M2)",
+                isEightBit: true,
+                backboneBytes: 29_047_086_048,
+                engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: qwen38Repo,
+                        remotePath: "Qwen3.8-27B-Q8_0.gguf",
+                        localRelativePath: "Qwen3.8-27B-Q8_0.gguf",
+                        sizeBytes: 29_047_086_048,
+                        sha256: "a680f44a06920e5d689774823782006aa3acc8db95750323373b24139b67e348")
+                ]),
+            SplashQuantOption(
+                id: "UD-Q8_K_XL",
+                label: "UD-Q8_K_XL · Dynamic 8-bit XL",
+                summary: "Maximum-precision dynamic 8-bit for 64–96 GB+ M3+ Macs",
+                isEightBit: true,
+                backboneBytes: 31_457_991_680,
+                engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: qwen38Repo,
+                        remotePath: "Qwen3.8-27B-UD-Q8_K_XL.gguf",
+                        localRelativePath: "Qwen3.8-27B-UD-Q8_K_XL.gguf",
+                        sizeBytes: 31_457_991_680,
+                        sha256: "af36ecb6b5db1407953345b746c14ac93f0657dda413910b4348683a2d990377")
+                ]),
+        ],
+        visionFile: SplashPresetFile(
+            repo: qwen38Repo,
+            remotePath: "mmproj-BF16.gguf",
+            localRelativePath: "mmproj-BF16.gguf",
+            sizeBytes: 931_146_432,
+            sha256: "83ee4f4f205fa514161778c41df1ea14144faa0f713510893b63c2395f5c2d53"),
+        alternateVisionRelativePaths: ["mmproj-F16.gguf"],
+        visionRuntimeBytes: 1_610_612_736, // ~1.5 GiB (weights + encoder buffers)
+        dflash2Files: [
+            SplashPresetFile(
+                repo: qwen38DFlashRepo,
+                remotePath: "config.json",
+                localRelativePath: "DFlash2/config.json",
+                sizeBytes: 1_239,
+                sha256: nil),
+            SplashPresetFile(
+                repo: qwen38DFlashRepo,
+                remotePath: "model.safetensors",
+                localRelativePath: "DFlash2/model.safetensors",
+                sizeBytes: 3_848_817_896,
+                sha256: "67fc76d68dc5a9415511a4f394ef744d67510cd20e93b37cc2cc7d28e4bab65c"),
+        ],
+        dflash2RelativeDir: "DFlash2",
+        dflash2RuntimeBytes: 4_294_967_296, // ~4.0 GiB (1.9B BF16 drafter + buffers)
+        mtpSummary: "Splash uses DFlash 2 parallel 8-token block speculation instead of sequential MTP heads — faster decode with no separate MTP file needed."
+    )
+
+    private static let qwen4Repo = "unsloth/Qwen4-35B-A3B-GGUF"
+    private static let qwen4DFlashRepo = "RadixArk/Qwen4-35B-A3B-Dflash2"
+
+    private static func qwen4Shards(
+        quant: String,
+        shard1Bytes: Int64, shard1SHA: String,
+        shard2Bytes: Int64, shard2SHA: String
+    ) -> [SplashPresetFile] {
+        let s1 = "\(quant)/Qwen4-35B-A3B-\(quant)-00001-of-00002.gguf"
+        let s2 = "\(quant)/Qwen4-35B-A3B-\(quant)-00002-of-00002.gguf"
+        return [
+            SplashPresetFile(
+                repo: qwen4Repo, remotePath: s1, localRelativePath: s1,
+                sizeBytes: shard1Bytes, sha256: shard1SHA),
+            SplashPresetFile(
+                repo: qwen4Repo, remotePath: s2, localRelativePath: s2,
+                sizeBytes: shard2Bytes, sha256: shard2SHA),
+        ]
+    }
+
+    static let qwen4_35B_A3B = SplashPreset(
+        id: "qwen4-35b-a3b",
+        name: "Qwen 4 35B-A3B",
+        servedModelID: "local/qwen4-35b-a3b",
+        folderName: "Qwen4-35B-A3B",
+        architectureSummary: "MoE 35B (3.8B active) + 20.5B Engram/PLE · Gated DeltaNet + QSA · 1M native context",
+        contextLength: 1_048_576,
+        supportsEngram: true,
+        minimumSplashVersion: [1, 7, 6],
+        quants: [
+            SplashQuantOption(
+                id: "UD-Q3_K_XL",
+                label: "UD-Q3_K_XL · Dynamic 3-bit XL",
+                summary: "Compact dynamic 3-bit + IQ4_NL Engram (best with SSD offload on 24–36 GB Macs)",
+                isEightBit: false,
+                backboneBytes: 19_360_743_520,
+                engramBytes: 11_520_258_240,
+                files: qwen4Shards(
+                    quant: "UD-Q3_K_XL",
+                    shard1Bytes: 19_360_743_520,
+                    shard1SHA: "3ecae346a732f093669d01389afa4f2c3a2cf5cc0642a4fc58e4cc2733050967",
+                    shard2Bytes: 11_520_258_240,
+                    shard2SHA: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")),
+            SplashQuantOption(
+                id: "UD-Q4_K_M",
+                label: "UD-Q4_K_M · Dynamic 4-bit M",
+                summary: "Balanced dynamic 4-bit + IQ4_NL Engram for 36–48 GB+ Macs",
+                isEightBit: false,
+                backboneBytes: 23_664_328_800,
+                engramBytes: 11_520_258_240,
+                files: qwen4Shards(
+                    quant: "UD-Q4_K_M",
+                    shard1Bytes: 23_664_328_800,
+                    shard1SHA: "e726deb276e49404c7f4c9f9b095755f658504fc7a2debd81c23f50be45f7d76",
+                    shard2Bytes: 11_520_258_240,
+                    shard2SHA: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")),
+            SplashQuantOption(
+                id: "UD-Q4_K_XL",
+                label: "UD-Q4_K_XL · Dynamic 4-bit XL",
+                summary: "Calibrated 4-bit XL + IQ4_NL Engram (fits 36–48 GB w/ SSD offload, 64 GB+ full RAM)",
+                isEightBit: false,
+                backboneBytes: 24_719_106_144,
+                engramBytes: 11_520_258_240,
+                files: qwen4Shards(
+                    quant: "UD-Q4_K_XL",
+                    shard1Bytes: 24_719_106_144,
+                    shard1SHA: "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8",
+                    shard2Bytes: 11_520_258_240,
+                    shard2SHA: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")),
+            SplashQuantOption(
+                id: "UD-Q5_K_XL",
+                label: "UD-Q5_K_XL · Dynamic 5-bit XL",
+                summary: "High-accuracy 5-bit XL + Q5_1 Engram for 64 GB+ Macs",
+                isEightBit: false,
+                backboneBytes: 27_838_636_640,
+                engramBytes: 15_360_344_256,
+                files: qwen4Shards(
+                    quant: "UD-Q5_K_XL",
+                    shard1Bytes: 27_838_636_640,
+                    shard1SHA: "763bd7a23d043d632ed6b98554fd29d9dfd9d2e89634c6bb805ddf1a3a4c954a",
+                    shard2Bytes: 15_360_344_256,
+                    shard2SHA: "936673997e4764f046df6db5b59875c26b2b7cd0dfeb4e369458b02bb9c2f25e")),
+            SplashQuantOption(
+                id: "UD-Q6_K_XL",
+                label: "UD-Q6_K_XL · Dynamic 6-bit XL",
+                summary: "Near-lossless 6-bit XL + Q8_0 Engram; top fork-safe tier (64 GB w/ offload, 96 GB+ full RAM)",
+                isEightBit: false,
+                backboneBytes: 30_450_999_392,
+                engramBytes: 21_760_487_616,
+                files: qwen4Shards(
+                    quant: "UD-Q6_K_XL",
+                    shard1Bytes: 30_450_999_392,
+                    shard1SHA: "078773c03d4bbedf5461189204de507bb064c3b6e4cfab6b5b3a24a6d53e7b8d",
+                    shard2Bytes: 21_760_487_616,
+                    shard2SHA: "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e")),
+            SplashQuantOption(
+                id: "Q8_0",
+                label: "Q8_0 · Standard 8-bit",
+                summary: "Uniform 8-bit + Q8_0 Engram (check splash-m1 fork compatibility on M1/M2)",
+                isEightBit: true,
+                backboneBytes: 38_232_743_776,
+                engramBytes: 21_760_487_616,
+                files: qwen4Shards(
+                    quant: "Q8_0",
+                    shard1Bytes: 38_232_743_776,
+                    shard1SHA: "f39d36937454185d1b29cd90efba3a00ab83ff99e21dccd63df153948a8909f8",
+                    shard2Bytes: 21_760_487_616,
+                    shard2SHA: "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e")),
+            SplashQuantOption(
+                id: "UD-Q8_K_XL",
+                label: "UD-Q8_K_XL · Dynamic 8-bit XL",
+                summary: "Maximum-precision dynamic 8-bit + Q8_0 Engram for 96–128 GB+ M3+ Macs",
+                isEightBit: true,
+                backboneBytes: 40_530_169_952,
+                engramBytes: 21_760_487_616,
+                files: qwen4Shards(
+                    quant: "UD-Q8_K_XL",
+                    shard1Bytes: 40_530_169_952,
+                    shard1SHA: "fd55f4db710a8b485d1cbc9fdf251e3e66291c23b97c7215cd97f327687fa9c7",
+                    shard2Bytes: 21_760_487_616,
+                    shard2SHA: "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e")),
+        ],
+        visionFile: SplashPresetFile(
+            repo: qwen4Repo,
+            remotePath: "mmproj-BF16.gguf",
+            localRelativePath: "mmproj-BF16.gguf",
+            sizeBytes: 902_822_144,
+            sha256: "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e"),
+        alternateVisionRelativePaths: ["mmproj-F16.gguf"],
+        visionRuntimeBytes: 1_610_612_736, // ~1.5 GiB
+        dflash2Files: [
+            SplashPresetFile(
+                repo: qwen4DFlashRepo,
+                remotePath: "config.json",
+                localRelativePath: "DFlash2/config.json",
+                sizeBytes: 2_072,
+                sha256: nil),
+            SplashPresetFile(
+                repo: qwen4DFlashRepo,
+                remotePath: "model.safetensors",
+                localRelativePath: "DFlash2/model.safetensors",
+                sizeBytes: 790_326_352,
+                sha256: "50dd263ecee4e8e8ec26c1a7c3d3b9630450305483c35cad2f4b60cb7ad3dc9d"),
+        ],
+        dflash2RelativeDir: "DFlash2",
+        dflash2RuntimeBytes: 1_073_741_824, // ~1.0 GiB (395M BF16 RadixArk drafter + buffers)
+        mtpSummary: "RadixArk's 395M DFlash 2 drafter verifies 8 tokens per step in parallel inside Splash, superseding Qwen 4's sequential 2B MTP head."
+    )
+}

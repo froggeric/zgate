@@ -18,7 +18,7 @@ import Testing
         let rule = try #require(localRules(config).first)
         #expect(localRules(config).count == 1)
         #expect(rule.isEnabled && rule.matchClass == nil && !rule.catchAll)
-        #expect(rule.targetModel == "local/qwen3.8-27b-q8")
+        #expect(rule.targetModel == "local/qwen3.8-27b")
         #expect(rule.targetVendorID == config.vendors.first(where: { AppConfig.isSplashVendor($0) })?.id)
         #expect(rule.backupTargetModel == "GLM-5.3-Flash")
         #expect(rule.backupTargetVendorID == config.vendors.first { $0.vendorKind == .relay }?.id)
@@ -63,7 +63,7 @@ import Testing
         let targets = try #require(snapshot.targets(for: ClaudeSetupSettings.localID))
         #expect(targets.count == 2)
         #expect(targets[0].vendorName.lowercased().contains("splash"))
-        #expect(targets[0].targetModel == "local/qwen3.8-27b-q8")
+        #expect(targets[0].targetModel == "local/qwen3.8-27b")
         #expect(targets[1].targetModel == "GLM-5.3-Flash")
     }
 
@@ -104,7 +104,7 @@ import Testing
     @Test func aRequestNamedLikeAPlainRowTakesThatRow() throws {
         let config = ConfigStore.applyMigrations(AppConfig.makeDefault())
         let lever = try #require(config.modelMappings.firstIndex {
-            $0.matchClass == .haiku && $0.targetModel == "local/qwen3.8-27b-q8"
+            $0.matchClass == .haiku && $0.targetModel == "local/qwen3.8-27b"
         })
         config.modelMappings[lever].isEnabled = true
         let client = try #require(config.clients.first { $0.clientName.lowercased().contains("claude") })

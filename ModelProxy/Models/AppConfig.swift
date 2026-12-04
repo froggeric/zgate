@@ -405,7 +405,7 @@ extension AppConfig {
             // first-eligible-wins in config order, so an enabled lever must
             // precede its tier's plain row (same position migration 7 uses).
             ModelMapping(
-                sourceModel: "sonnet (local qwen)", targetModel: "local/qwen3.8-27b-q8",
+                sourceModel: "sonnet (local qwen)", targetModel: SplashPreset.qwen38_27B.servedModelID,
                 targetVendorID: splash.id,
                 backupTargetModel: "GLM-5.3-Flash", backupTargetVendorID: relay.id,
                 isEnabled: false, matchClass: .sonnet),
@@ -415,7 +415,7 @@ extension AppConfig {
                 sourceModel: "sonnet", targetModel: "GLM-5.4", targetVendorID: relay.id,
                 matchClass: .sonnet),
             ModelMapping(
-                sourceModel: "haiku (local qwen)", targetModel: "local/qwen3.8-27b-q8",
+                sourceModel: "haiku (local qwen)", targetModel: SplashPreset.qwen38_27B.servedModelID,
                 targetVendorID: splash.id,
                 backupTargetModel: "GLM-5.3-Flash", backupTargetVendorID: relay.id,
                 isEnabled: false, matchClass: .haiku),

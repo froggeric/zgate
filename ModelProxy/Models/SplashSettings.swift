@@ -1,8 +1,11 @@
 import Foundation
 
 /// One named splash serve configuration (spec §4). Fields map 1:1 onto
-/// `splash serve` flags; `extraArgs` carries everything else verbatim.
-struct SplashProfile: Codable, Equatable, Identifiable, Sendable {
+/// `splash serve` flags; an optional `preset` binding dynamically resolves
+/// `--model-dir`, `--draft-model`, `--mmproj`, `--language-only`, and
+/// `--ple-memory` against `SplashStorage.modelsDirectory`; `extraArgs`
+/// carries everything else verbatim and keeps the final override word.
+nonisolated struct SplashProfile: Codable, Equatable, Identifiable, Sendable {
     var id: UUID
     var name: String
     var model: String
@@ -10,39 +13,106 @@ struct SplashProfile: Codable, Equatable, Identifiable, Sendable {
     var draftModel: String?
     var mmproj: String?
     var extraArgs: [String]
+    /// Nil for manual/legacy profiles; populated for built-in presets.
+    var preset: SplashPresetBinding?
 
     init(
         id: UUID = UUID(), name: String, model: String,
         modelDir: String? = nil, draftModel: String? = nil, mmproj: String? = nil,
-        extraArgs: [String] = []
+        extraArgs: [String] = [], preset: SplashPresetBinding? = nil
     ) {
         self.id = id; self.name = name; self.model = model
         self.modelDir = modelDir; self.draftModel = draftModel; self.mmproj = mmproj
-        self.extraArgs = extraArgs
+        self.extraArgs = extraArgs; self.preset = preset
     }
 
-    /// Argv after the binary path. Only non-nil fields become flags;
-    /// `extraArgs` last so per-splash argparse semantics let them override.
+    static func fromPreset(_ binding: SplashPresetBinding, id: UUID = UUID()) -> SplashProfile? {
+        guard let def = SplashPreset.find(id: binding.presetID) else { return nil }
+        return SplashProfile(
+            id: id,
+            name: "\(def.name) (\(binding.quant))",
+            model: def.servedModelID,
+            preset: binding)
+    }
+
+    /// Required preset files missing from `storage?.modelsDirectory`.
+    /// Empty for custom profiles (`preset == nil`) or when `modelDir` is explicitly overridden.
+    func missingPresetFiles(
+        storage: SplashStorage?,
+        fileSizeAt: (String) -> Int64? = SplashPreset.defaultFileSizeAt
+    ) -> [SplashPresetFile] {
+        guard modelDir == nil,
+              let binding = preset,
+              let def = SplashPreset.find(id: binding.presetID) else { return [] }
+        return def.missingFiles(
+            for: binding,
+            modelsDirectory: storage?.modelsDirectory,
+            fileSizeAt: fileSizeAt)
+    }
+
+    /// Argv after the binary path (without machine storage or port flags).
     func launchArguments() -> [String] {
         var args = ["serve", "--model", model]
         if let modelDir { args += ["--model-dir", modelDir] }
         if let draftModel { args += ["--draft-model", draftModel] }
         if let mmproj { args += ["--mmproj", mmproj] }
+        if let binding = preset, let def = SplashPreset.find(id: binding.presetID) {
+            if !binding.visionEnabled && mmproj == nil && !extraArgs.contains("--language-only") {
+                args.append("--language-only")
+            }
+            if def.supportsEngram,
+               let ple = binding.engramMode.pleMemoryFlag,
+               !extraArgs.contains("--ple-memory"),
+               !extraArgs.contains(where: { $0.hasPrefix("--ple-memory=") }) {
+                args += ["--ple-memory", ple]
+            }
+        }
         args += extraArgs
         return args
     }
 
-    /// Serve argv at a configured port: profile flags → storage flags →
-    /// `extraArgs` (spec §3.6 — per-profile extraArgs keep the last word),
-    /// plus `--port <port>` when the full list doesn't already carry a port
-    /// in either `--port X` or `--port=X` form (an explicit profile port
-    /// wins). Inlined rather than built on `launchArguments` because storage
-    /// flags must sit BETWEEN profile flags and extraArgs.
-    func serveArguments(port: Int, storage: SplashStorage? = nil) -> [String] {
+    /// Serve argv at a configured port: profile/preset flags → storage flags →
+    /// `extraArgs` (per-profile extraArgs keep the last word), plus `--port <port>`
+    /// when not already present.
+    func serveArguments(
+        port: Int,
+        storage: SplashStorage? = nil,
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> [String] {
+        let resolved: SplashPreset.ResolvedPaths?
+        let presetDef: SplashPreset?
+        if let binding = preset, let def = SplashPreset.find(id: binding.presetID) {
+            presetDef = def
+            resolved = def.resolvedPaths(
+                for: binding,
+                modelsDirectory: storage?.modelsDirectory,
+                fileExists: fileExists)
+        } else {
+            presetDef = nil
+            resolved = nil
+        }
+
+        let effModelDir = modelDir ?? resolved?.modelDir
+        let effDraft = draftModel ?? resolved?.draftModel
+        let effMmproj = mmproj ?? resolved?.mmproj
+
         var args = ["serve", "--model", model]
-        if let modelDir { args += ["--model-dir", modelDir] }
-        if let draftModel { args += ["--draft-model", draftModel] }
-        if let mmproj { args += ["--mmproj", mmproj] }
+        if let effModelDir { args += ["--model-dir", effModelDir] }
+        if let effDraft { args += ["--draft-model", effDraft] }
+        if let effMmproj { args += ["--mmproj", effMmproj] }
+
+        if let binding = preset {
+            if !binding.visionEnabled && mmproj == nil && !extraArgs.contains("--language-only") {
+                args.append("--language-only")
+            }
+            if presetDef?.supportsEngram == true,
+               let ple = binding.engramMode.pleMemoryFlag,
+               !extraArgs.contains("--ple-memory"),
+               !extraArgs.contains(where: { $0.hasPrefix("--ple-memory=") }) {
+                args += ["--ple-memory", ple]
+            }
+        }
+
         args += storage?.launchFlags ?? []
         args += extraArgs
         if !args.contains("--port") && !args.contains(where: { $0.hasPrefix("--port=") }) {
@@ -51,9 +121,9 @@ struct SplashProfile: Codable, Equatable, Identifiable, Sendable {
         return args
     }
 
-    // Tolerant decode (same pattern as ModelMapping): every key optional.
+    // Tolerant decode (same pattern as ModelMapping): optional keys fall back cleanly.
     enum CodingKeys: String, CodingKey {
-        case id, name, model, modelDir, draftModel, mmproj, extraArgs
+        case id, name, model, modelDir, draftModel, mmproj, extraArgs, preset
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -64,12 +134,25 @@ struct SplashProfile: Codable, Equatable, Identifiable, Sendable {
         draftModel = try? c.decode(String.self, forKey: .draftModel)
         mmproj = try? c.decode(String.self, forKey: .mmproj)
         extraArgs = (try? c.decode([String].self, forKey: .extraArgs)) ?? []
+        preset = try? c.decodeIfPresent(SplashPresetBinding.self, forKey: .preset)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(model, forKey: .model)
+        try c.encodeIfPresent(modelDir, forKey: .modelDir)
+        try c.encodeIfPresent(draftModel, forKey: .draftModel)
+        try c.encodeIfPresent(mmproj, forKey: .mmproj)
+        try c.encode(extraArgs, forKey: .extraArgs)
+        try c.encodeIfPresent(preset, forKey: .preset)
     }
 }
 
 /// Splash supervision settings stored under `AppConfig.splash` (spec §4).
 /// Absent section = defaults; seeded on first config write / migration.
-struct SplashSettings: Codable, Equatable, Sendable {
+nonisolated struct SplashSettings: Codable, Equatable, Sendable {
     var keepRunning: Bool
     var activeProfileID: UUID?
     var profiles: [SplashProfile]
@@ -118,25 +201,29 @@ struct SplashSettings: Codable, Equatable, Sendable {
         profiles.first(where: { $0.id == activeProfileID }) ?? profiles.first
     }
 
-    /// Owner-machine seed (spec §4): the exact splash-m1 invocation serving
-    /// qwen3.8-27b-q8 today (spec §2's observed command). qwen4 later = a
-    /// second profile added in Settings, zero code change.
-    /// Born in the post-migration-8 shape (cache flags in `storage`, not
-    /// extraArgs) so a fresh install never rewrites its config on the next
-    /// launch; pre-existing configs with hand-written flags get there via
-    /// ConfigStore's one-shot migration 8.
-    static func defaultSeeded() -> SplashSettings {
-        let qwen = SplashProfile(
-            name: "Qwen3.8-27B Q8",
-            model: "local/qwen3.8-27b-q8",
-            modelDir: "/Volumes/ssd/ai/llm-models/froggeric/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8_0.gguf",
-            draftModel: "/Volumes/ssd/ai/cache/misc/hub/models--incoai--Qwen3.8-27B-DFlash2/snapshots/015e795645c74b1a0eeef3b570031fb62e769bc5",
-            mmproj: "/Volumes/ssd/ai/llm-models/froggeric/Qwen3.8-27B-GGUF/mmproj-F16.gguf")
+    /// Fresh-install seed (2026-12-04): seeds the hardware-recommended
+    /// **Qwen 3.8 27B** preset (`local/qwen3.8-27b`) with no hardcoded machine
+    /// paths. `keepRunning` starts `false` until the user selects a custom
+    /// models directory and downloads weights; existing `config.json` files
+    /// (`splash != nil`) never re-run this seed and keep their profiles untouched.
+    static func defaultSeeded(
+        physicalRAMBytes: UInt64 = SplashVRAMAdvisor.systemMemoryBytes(),
+        wiredLimitMB: Int = 0,
+        chip: SplashChip? = SplashChip.current
+    ) -> SplashSettings {
+        let rec = SplashVRAMAdvisor.recommend(
+            preset: .qwen38_27B,
+            physicalRAMBytes: physicalRAMBytes,
+            wiredLimitMB: wiredLimitMB,
+            chip: chip)
+        let qwen = SplashProfile.fromPreset(rec.binding)
+            ?? SplashProfile(name: "Qwen 3.8 27B", model: SplashPreset.qwen38_27B.servedModelID)
         return SplashSettings(
-            keepRunning: true, activeProfileID: qwen.id, profiles: [qwen],
+            keepRunning: false,
+            activeProfileID: qwen.id,
+            profiles: [qwen],
             storage: SplashStorage(
                 persistentCache: true,
-                cacheDir: "/Volumes/ssd/ai/cache/splash",
                 maxCacheDisk: "20G"))
     }
 }

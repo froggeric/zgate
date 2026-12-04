@@ -35,6 +35,7 @@ struct SplashStorageSection: View {
 
     var body: some View {
         Group {
+            presetModelsRows
             modelCacheRows
             prefixCacheRows
             Text("Profile extraArgs may override these.")
@@ -70,6 +71,60 @@ struct SplashStorageSection: View {
         } message: {
             Text("Permanently deletes \(moveBackup?.path ?? "the old location"). This cannot be undone.")
         }
+    }
+
+    // MARK: Preset models directory (custom SSD location)
+
+    private var presetModelsRows: some View {
+        Group {
+            LabeledContent("Preset models dir") {
+                HStack {
+                    Text(presetModelsDisplay)
+                        .foregroundStyle(hasModelsDirectory ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(model.storage?.modelsDirectory ?? "")
+                    Button("Choose…") { chooseModelsDirectory() }
+                    if let url = effectiveModelsDirURL,
+                       FileManager.default.fileExists(atPath: url.path) {
+                        Button("Reveal") {
+                            NSApp.activate()
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                }
+            }
+            if let url = effectiveModelsDirURL,
+               let free = Self.volumeFree(for: url) {
+                LabeledContent("Models volume free") {
+                    Text(Self.byteString(free))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var hasModelsDirectory: Bool {
+        !(model.storage?.modelsDirectory?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    private var effectiveModelsDirURL: URL? {
+        guard let d = model.storage?.modelsDirectory?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !d.isEmpty else { return nil }
+        return URL(fileURLWithPath: d, isDirectory: true)
+    }
+
+    private var presetModelsDisplay: String {
+        if let d = model.storage?.modelsDirectory?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !d.isEmpty {
+            return d
+        }
+        return "Not set (choose a folder, e.g. external SSD)"
+    }
+
+    private func chooseModelsDirectory() {
+        guard let url = pickDirectory(title: "Preset models directory (e.g. external SSD)") else { return }
+        setStorage { $0.modelsDirectory = url.path }
     }
 
     // MARK: Model cache (HF downloads)

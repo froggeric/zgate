@@ -4,6 +4,11 @@ import Foundation
 /// disk layout is a machine concern. Emitted BEFORE profile extraArgs —
 /// extraArgs keep their documented last-word override.
 struct SplashStorage: Codable, Equatable, Sendable {
+    /// Custom root directory where ZGate downloads and loads preset models
+    /// (e.g. `/Volumes/ssd/ai/llm-models` on an external SSD). Preset profiles
+    /// resolve `--model-dir`, `--draft-model`, and `--mmproj` inside this folder
+    /// so `~/.cache/huggingface/hub` on the system drive is never filled.
+    var modelsDirectory: String?
     /// HF download cache override → HF_HUB_CACHE env at launch.
     /// nil = splash default (~/.cache/huggingface/hub).
     var modelCacheLocation: String?
@@ -17,10 +22,12 @@ struct SplashStorage: Codable, Equatable, Sendable {
     var maxCacheDiskWrites: String?
 
     init(
+        modelsDirectory: String? = nil,
         modelCacheLocation: String? = nil, persistentCache: Bool = false,
         cacheDir: String? = nil, maxCacheDisk: String? = nil,
         maxCacheDiskWrites: String? = nil
     ) {
+        self.modelsDirectory = modelsDirectory
         self.modelCacheLocation = modelCacheLocation
         self.persistentCache = persistentCache
         self.cacheDir = cacheDir
@@ -77,10 +84,11 @@ struct SplashStorage: Codable, Equatable, Sendable {
     // Tolerant decode (SplashProfile's pattern): keys absent from
     // pre-storage configs fall back to defaults instead of failing decode.
     enum CodingKeys: String, CodingKey {
-        case modelCacheLocation, persistentCache, cacheDir, maxCacheDisk, maxCacheDiskWrites
+        case modelsDirectory, modelCacheLocation, persistentCache, cacheDir, maxCacheDisk, maxCacheDiskWrites
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        modelsDirectory = try? c.decode(String.self, forKey: .modelsDirectory)
         modelCacheLocation = try? c.decode(String.self, forKey: .modelCacheLocation)
         persistentCache = (try? c.decode(Bool.self, forKey: .persistentCache)) ?? false
         cacheDir = try? c.decode(String.self, forKey: .cacheDir)

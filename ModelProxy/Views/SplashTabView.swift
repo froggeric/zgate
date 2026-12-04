@@ -17,9 +17,6 @@ final class SplashTabModel {
     var keepRunning: Bool
     var binaryPathOverride: String?
     var port: Int
-    /// Machine-level storage settings carried through save round-trips
-    /// until the Storage UI (spec §3.6) gains real fields — dropping them
-    /// here would silently lose the flags migration 8 lifted.
     var storage: SplashStorage?
     static let portRange = 1024...65535
     private let persist: @MainActor (SplashSettings) -> Void
@@ -57,7 +54,6 @@ final class SplashTabModel {
     /// submission and keeps serving the last valid configuration.
     var portIsValid: Bool { Self.portRange.contains(port) }
 
-
     /// Persist; when we're supposed to run, restart onto the active profile
     /// (spec §4: switching = restart; stopped → just record). The manager's
     /// settings are refreshed FIRST so its supervision guards (adopted
@@ -82,6 +78,57 @@ final class SplashTabModel {
     func deleteProfile(id: UUID) {
         profiles.removeAll { $0.id == id }
         if activeProfileID == id { activeProfileID = nil }
+    }
+
+    /// Inserts or updates a profile; selects it as active when no profile is active yet.
+    func upsertProfile(_ saved: SplashProfile, selectIfNoneActive: Bool = true) {
+        if let i = profiles.firstIndex(where: { $0.id == saved.id }) {
+            profiles[i] = saved
+        } else {
+            profiles.append(saved)
+        }
+        if selectIfNoneActive && activeProfileID == nil {
+            activeProfileID = saved.id
+        }
+    }
+
+    func activePresetMissingFiles(
+        fileSizeAt: (String) -> Int64? = SplashPreset.defaultFileSizeAt
+    ) -> [SplashPresetFile] {
+        guard let active = settings().activeProfile else { return [] }
+        return active.missingPresetFiles(storage: storage, fileSizeAt: fileSizeAt)
+    }
+
+    func activePresetIssues(
+        installedVersion: String?,
+        chip: SplashChip?,
+        wiredLimitMB: Int,
+        physicalRAMBytes: UInt64 = SplashVRAMAdvisor.systemMemoryBytes()
+    ) -> [SplashVRAMAdvisor.CompatibilityIssue] {
+        guard let active = settings().activeProfile,
+              let binding = active.preset,
+              let preset = SplashPreset.find(id: binding.presetID) else { return [] }
+        return SplashVRAMAdvisor.compatibilityIssues(
+            preset: preset,
+            binding: binding,
+            physicalRAMBytes: physicalRAMBytes,
+            wiredLimitMB: wiredLimitMB,
+            chip: chip,
+            installedSplashVersion: installedVersion)
+    }
+
+    func canStartActiveProfile(
+        installedVersion: String?,
+        chip: SplashChip?,
+        wiredLimitMB: Int,
+        fileSizeAt: (String) -> Int64? = SplashPreset.defaultFileSizeAt
+    ) -> Bool {
+        guard settings().activeProfile != nil else { return false }
+        guard activePresetMissingFiles(fileSizeAt: fileSizeAt).isEmpty else { return false }
+        let blocking = activePresetIssues(
+            installedVersion: installedVersion, chip: chip, wiredLimitMB: wiredLimitMB
+        ).contains(where: \.blocksStart)
+        return !blocking
     }
 
     /// Brew execution seam for the M3+ install branch (spec §5.3). argv is
@@ -198,24 +245,40 @@ extension SplashProfile {
 // MARK: - Splash tab (spec §5)
 
 struct SplashTabView: View {
+    private enum PresetSheetItem: Identifiable {
+        case create(presetID: String)
+        case edit(SplashProfile)
+
+        var id: String {
+            switch self {
+            case .create(let pid): return "create-\(pid)"
+            case .edit(let p): return "edit-\(p.id.uuidString)"
+            }
+        }
+    }
+
     @Environment(ConfigStore.self) private var configStore
+    @Environment(ProxyServer.self) private var proxyServer
     @Environment(SplashManager.self) private var manager
     @State private var model: SplashTabModel?
     @State private var editingProfile: SplashProfile?
+    @State private var presetSheet: PresetSheetItem?
+    @State private var downloader = SplashModelDownloader()
     @State private var discovered: [SplashModelInfo] = []
     @State private var installLine: String = "…"
     @State private var installBusy = false
-    @State private var chipKind: SplashChip?   // cached for runInstall's branch
-    @State private var installedToken: String?   // row's installed claim → button verb
+    @State private var chipKind: SplashChip? = SplashChip.current
+    @State private var installedToken: String?
     @State private var deletingProfile: SplashProfile?
+    @State private var wiredLimitMB: Int = 0
+    @State private var fileRefreshTick: Int = 0
 
     var body: some View {
         Form {
-            // Update / install leads (2026-11-23): it is the tab's primary
-            // action, so it sits above the server controls.
             installSection
             statusSection
             profilesSection
+            vramSection
             storageSection
             logSection
         }
@@ -225,27 +288,65 @@ struct SplashTabView: View {
             if model == nil {
                 model = SplashTabModel(manager: manager, settings: configStore.config.splash) { cfg in
                     configStore.config.splash = cfg
-                    configStore.save()
+                    if configStore.config.localRuleSeeded,
+                       ClaudeSetupLocalRule.sync(into: configStore.config) {
+                        configStore.saveAndReload(proxyServer: proxyServer)
+                    } else {
+                        configStore.save()
+                    }
                 }
             }
-            discovered = await SplashModelsClient().models(baseURL: SplashModelsClient.endpoint(port: model?.settings().port ?? 8123))
+            discovered = await SplashModelsClient().models(
+                baseURL: SplashModelsClient.endpoint(port: model?.settings().port ?? 8123))
             refreshInstallLine()
         }
         .sheet(item: $editingProfile) { profile in
             SplashProfileEditorView(profile: profile, discovered: discovered) { saved in
                 if let m = model {
-                    if let i = m.profiles.firstIndex(where: { $0.id == saved.id }) {
-                        m.profiles[i] = saved
-                    } else {
-                        m.profiles.append(saved)   // "Add profile…" round-trip
-                    }
-                    // Persist WITHOUT applying: an editor save must not
-                    // restart the server (saveAndApply would) — same
-                    // non-restarting persist as the model's own closure.
-                    configStore.config.splash = m.settings()
-                    configStore.save()
+                    m.upsertProfile(saved)
+                    m.persistOnly()
+                    manager.applySettings(m.settings())
                 }
                 editingProfile = nil
+            }
+        }
+        .sheet(item: $presetSheet) { item in
+            let existing: SplashProfile? = {
+                if case .edit(let p) = item { return p }
+                return nil
+            }()
+            let initID: String = {
+                if case .create(let pid) = item { return pid }
+                return existing?.preset?.presetID ?? SplashPreset.qwen38_27B.id
+            }()
+            SplashPresetSheet(
+                existingProfile: existing,
+                initialPresetID: initID,
+                modelsDirectory: model?.storage?.modelsDirectory,
+                wiredLimitMB: wiredLimitMB,
+                chip: chipKind,
+                installedSplashVersion: installedToken
+            ) { saved, chosenModelsDir, startDownload in
+                guard let m = model else { return }
+                let isNew = !m.profiles.contains(where: { $0.id == saved.id })
+                m.upsertProfile(saved)
+                if isNew { m.activeProfileID = saved.id }
+                if let dir = chosenModelsDir, !dir.isEmpty {
+                    var s = m.storage ?? SplashStorage()
+                    s.modelsDirectory = dir
+                    m.storage = s
+                }
+                m.persistOnly()
+                manager.applySettings(m.settings())
+                fileRefreshTick += 1
+                if startDownload, let binding = saved.preset {
+                    Task {
+                        await downloader.download(
+                            binding: binding,
+                            modelsDirectory: m.storage?.modelsDirectory)
+                        fileRefreshTick += 1
+                    }
+                }
             }
         }
         .confirmationDialog(
@@ -258,7 +359,7 @@ struct SplashTabView: View {
         ) {
             Button("Delete", role: .destructive) {
                 if let m = model, let profile = deletingProfile {
-                    m.deleteProfile(id: profile.id)   // clears active if it was p (§5.2)
+                    m.deleteProfile(id: profile.id)
                     Task { await m.saveAndApply() }
                 }
                 deletingProfile = nil
@@ -278,10 +379,13 @@ struct SplashTabView: View {
     private var statusSection: some View {
         Section("Server") {
             if let m = model {
+                let _ = fileRefreshTick
+                let canStart = SplashTabModel.buttonStates(manager.state).start
+                    && m.canStartActiveProfile(
+                        installedVersion: installedToken,
+                        chip: chipKind,
+                        wiredLimitMB: wiredLimitMB)
                 HStack(spacing: 6) {
-                    // Same shape language as the popover's splash chip
-                    // (filled / half / dashed / alert) — state survives
-                    // color-blind viewing and both appearances.
                     Image(systemName: statusSymbol)
                         .font(.callout)
                         .foregroundStyle(statusColor)
@@ -293,16 +397,18 @@ struct SplashTabView: View {
                     Button("Start") {
                         Task { if let p = m.settings().activeProfile { await manager.start(profile: p) } }
                     }
-                    .disabled(!SplashTabModel.buttonStates(manager.state).start)
+                    .disabled(!canStart)
                     Button("Stop") { Task { await manager.stop() } }
                         .disabled(!manager.canStop)
                     Button("Restart") {
                         Task { if let p = m.settings().activeProfile { await manager.restart(profile: p) } }
                     }
-                    .disabled(!SplashTabModel.buttonStates(manager.state).restart)
+                    .disabled(!SplashTabModel.buttonStates(manager.state).restart
+                              || !m.canStartActiveProfile(
+                                  installedVersion: installedToken,
+                                  chip: chipKind,
+                                  wiredLimitMB: wiredLimitMB))
                 }
-                // Off → persist first, then stop ONLY our own child (spec §4;
-                // adopted/external instances are never ours to signal).
                 Toggle("Keep splash running", isOn: Binding(
                     get: { m.keepRunning },
                     set: { on in
@@ -321,8 +427,6 @@ struct SplashTabView: View {
                             set: { text in
                                 guard let p = Int(text.trimmingCharacters(in: .whitespaces)) else { return }
                                 m.port = p
-                                // Apply only VALID ports: mid-typing ("8",
-                                // "81", "812") must never persist or rebind.
                                 if m.portIsValid {
                                     Task { await m.saveAndApply() }
                                 }
@@ -354,30 +458,201 @@ struct SplashTabView: View {
     }
 
     private var profilesSection: some View {
-        Section("Model profiles") {
+        Section("Model profiles & Presets") {
             if let m = model {
-                Picker("Active", selection: Binding(
-                    get: { m.activeProfileID ?? UUID() },
-                    set: { m.activeProfileID = $0; Task { await m.saveAndApply() } })) {
-                    ForEach(m.profiles) { p in Text(p.name).tag(p.id) }
+                let _ = fileRefreshTick
+                if !m.profiles.isEmpty {
+                    Picker("Active", selection: Binding(
+                        get: { m.activeProfileID ?? UUID() },
+                        set: { m.activeProfileID = $0; Task { await m.saveAndApply() } })) {
+                        ForEach(m.profiles) { p in Text(p.name).tag(p.id) }
+                    }
                 }
+
+                activePresetStatusRows(m)
+
                 ForEach(m.profiles) { p in
-                    HStack {
+                    HStack(spacing: 8) {
                         Text(p.name).font(.callout)
+                        if let binding = p.preset {
+                            Text("Preset · \(binding.quant)")
+                                .font(.caption2)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(.quaternary, in: Capsule())
+                        }
                         Spacer()
                         Text(p.model).font(.callout).foregroundStyle(.secondary)
                     }
                     .contentShape(Rectangle())
-                    .onTapGesture { editingProfile = p }
+                    .onTapGesture {
+                        if p.preset != nil {
+                            presetSheet = .edit(p)
+                        } else {
+                            editingProfile = p
+                        }
+                    }
                     .contextMenu {
+                        if p.preset != nil {
+                            Button("Configure Preset…") { presetSheet = .edit(p) }
+                            Button("Edit Raw Flags…") { editingProfile = p }
+                        } else {
+                            Button("Edit…") { editingProfile = p }
+                        }
+                        Divider()
                         Button("Delete…", role: .destructive) {
                             deletingProfile = p
                         }
                     }
                 }
-                Button("Add profile…") {
-                    editingProfile = SplashProfile(name: "New profile", model: "")
+
+                HStack {
+                    Menu("Add from Preset…") {
+                        ForEach(SplashPreset.catalog) { preset in
+                            Button("\(preset.name) — \(preset.contextLength >= 1_000_000 ? "1M ctx" : "262K ctx")") {
+                                presetSheet = .create(presetID: preset.id)
+                            }
+                        }
+                    }
+                    .fixedSize()
+
+                    Button("Add Custom Profile…") {
+                        editingProfile = SplashProfile(name: "New profile", model: "")
+                    }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func activePresetStatusRows(_ m: SplashTabModel) -> some View {
+        if let active = m.settings().activeProfile,
+           let binding = active.preset,
+           let preset = SplashPreset.find(id: binding.presetID) {
+            let missing = m.activePresetMissingFiles()
+            let issues = m.activePresetIssues(
+                installedVersion: installedToken,
+                chip: chipKind,
+                wiredLimitMB: wiredLimitMB)
+
+            ForEach(issues) { issue in
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: issue.blocksStart ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(issue.blocksStart ? .red : .orange)
+                    Text(issue.message)
+                        .font(.caption)
+                        .foregroundStyle(issue.blocksStart ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                }
+            }
+
+            switch downloader.state {
+            case .preparing(let name):
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking Hugging Face manifest for \(name)…")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel") { downloader.pause() }
+                }
+            case .downloading(let prog):
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: prog.fraction)
+                    HStack {
+                        let doneStr = Self.byteString(prog.bytesCompleted)
+                        let totalStr = Self.byteString(prog.totalBytes)
+                        let speedStr = prog.speedBytesPerSec > 0
+                            ? " · \(Self.byteString(Int64(prog.speedBytesPerSec)))/s"
+                            : ""
+                        Text("File \(prog.fileIndex)/\(prog.totalFiles): \(prog.currentFileName) — \(doneStr) of \(totalStr)\(speedStr)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Button("Pause") { downloader.pause() }
+                            .controlSize(.small)
+                    }
+                }
+            case .verifying(let fileName, let idx, let total):
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Verifying SHA-256 (\(idx)/\(total)): \(fileName)…")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            case .paused(_, let done, let total):
+                HStack {
+                    Text("Download paused (\(Self.byteString(done)) of \(Self.byteString(total)) saved on disk).")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Resume Download") {
+                        startInlineDownload(m: m, binding: binding)
+                    }
+                }
+            case .failed(let message):
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(message).font(.caption).foregroundStyle(.red)
+                    if !missing.isEmpty {
+                        Button("Retry Download") {
+                            startInlineDownload(m: m, binding: binding)
+                        }
+                    }
+                }
+            case .idle, .completed:
+                if !missing.isEmpty {
+                    let missingBytes = missing.reduce(Int64(0)) { $0 + $1.sizeBytes }
+                    let hasDir = !(m.storage?.modelsDirectory?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(preset.name) (\(binding.quant)): \(missing.count) file(s) not downloaded yet (\(Self.byteString(missingBytes)))")
+                                .font(.callout)
+                                .foregroundStyle(.orange)
+                            Text(hasDir
+                                 ? "Target folder: \(m.storage?.modelsDirectory ?? "")"
+                                 : "Pick an external SSD or custom folder so downloads don't fill your system drive.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer()
+                        Button(hasDir ? "Download (\(Self.byteString(missingBytes)))" : "Choose Folder & Download…") {
+                            startInlineDownload(m: m, binding: binding)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+        }
+    }
+
+    private func startInlineDownload(m: SplashTabModel, binding: SplashPresetBinding) {
+        let currentDir = m.storage?.modelsDirectory?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if currentDir.isEmpty {
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.allowsMultipleSelection = false
+            panel.canCreateDirectories = true
+            panel.message = "Choose a folder for local model weights (e.g. external SSD)"
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            var s = m.storage ?? SplashStorage()
+            s.modelsDirectory = url.path
+            m.storage = s
+            m.persistOnly()
+            manager.applySettings(m.settings())
+        }
+        Task {
+            await downloader.download(
+                binding: binding,
+                modelsDirectory: m.storage?.modelsDirectory)
+            fileRefreshTick += 1
+        }
+    }
+
+    private var vramSection: some View {
+        Section("macOS GPU Memory (vRAM)") {
+            SplashWiredLimitSection { status in
+                wiredLimitMB = status.currentWiredLimitMB
             }
         }
     }
@@ -400,17 +675,12 @@ struct SplashTabView: View {
                 }
                 .disabled(installBusy || !installButton.enabled)
             }
-            // macOS floor (spec §5): below 26.4 splash can't install/update
-            // here, so the gate explains while the button above stays
-            // disabled; supported machines see no line at all.
             if let gate = SplashTabModel.macOSGateLine(os: ProcessInfo.processInfo.operatingSystemVersion) {
                 Text(gate).font(.callout).foregroundStyle(.secondary)
             }
         }
     }
 
-    /// Install-vs-Update verb follows the row's installed claim; the
-    /// macOS floor (both repos need 26.4) disables acting (spec §5).
     private var installButton: (label: String, enabled: Bool) {
         SplashTabModel.installButtonState(
             supportsOS: SplashChip.macOSSupportsSplash(ProcessInfo.processInfo.operatingSystemVersion),
@@ -423,27 +693,23 @@ struct SplashTabView: View {
 
     private func refreshInstallLine() {
         Task {
-            let chip = SplashChip.current   // cached identity; nil → fork rules everywhere below
+            let chip = SplashChip.current
             chipKind = chip
             let brand = SplashChip.currentBrandString() ?? "Unknown chip"
-            // Same derivation runInstall branches on — label and action agree.
             let variant = SplashTabModel.installVariant(chipKind: chip) == .brewOfficial
                 ? "official" : "fork"
             let binary = SplashManager.resolvedBinaryPath(override: model?.binaryPathOverride)
             let installed = await SplashInstaller.installedVersion(binaryPath: binary)
                 .flatMap(Self.versionToken)
-            installedToken = installed   // the button's Install/Update verb keys on it
+            installedToken = installed
             let latest = await SplashInstaller().latestRelease(for: chip)?.tag_name
             installLine = SplashTabModel.installLine(
                 chip: brand, variant: variant,
-                repo: (chip ?? .forkM1M2).repoSlug,   // same repo the check just queried
+                repo: (chip ?? .forkM1M2).repoSlug,
                 installed: installed, latest: latest)
         }
     }
 
-    /// `Splash 1.6.1-m1` (or a bare version token) → `1.6.1-m1` for the
-    /// install row; keeps the fork suffix, which `SplashVersion.parse`
-    /// orders as a 4th component.
     nonisolated private static func versionToken(_ output: String) -> String? {
         let tokens = output.split(whereSeparator: { $0.isWhitespace })
         guard let idx = tokens.firstIndex(of: "Splash"), idx + 1 < tokens.count else {
@@ -452,10 +718,10 @@ struct SplashTabView: View {
         return String(tokens[idx + 1])
     }
 
-    /// Companion fix (Task 3 review): the shim the tarball installer just
-    /// wrote must win resolution, but an existing override beats it — so a
-    /// legacy direct-binary override is dropped (persist-only, no restart)
-    /// unless it already names one of the managed shim paths.
+    nonisolated private static func byteString(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
     private func clearStaleOverrideIfUnmanaged(_ m: SplashTabModel) {
         let managed = [
             SplashTarballInstaller.defaultBinDir.appendingPathComponent("splash-m1").path,
@@ -470,8 +736,6 @@ struct SplashTabView: View {
     private func runInstall() async {
         installBusy = true
         defer { installBusy = false }
-        // Chip-gated branch (spec §5.3): fork binary on M1/M2, official
-        // Homebrew formula on M3+ — same variant the install row shows.
         switch SplashTabModel.installVariant(chipKind: chipKind) {
         case .fork:
             guard let m = model else { return }
@@ -488,25 +752,20 @@ struct SplashTabView: View {
             }
         case .brewOfficial:
             guard let m = model else { return }
-            // Same probe the install row's "installed" text uses, so the
-            // install/upgrade verb matches what the row claims.
             let binary = SplashManager.resolvedBinaryPath(override: m.binaryPathOverride)
             let installed = await SplashInstaller.installedVersion(binaryPath: binary) != nil
             do {
                 try await m.runBrew(SplashInstaller.brewArguments(installed: installed))
                 refreshInstallLine()
             } catch {
-                installLine += " · install failed"   // identical handling to fork
+                installLine += " · install failed"
             }
         }
     }
 }
 
-// MARK: - Profile editor sheet
+// MARK: - Profile editor sheet (manual / custom flags)
 
-/// Profile editor sheet: discovery dropdown + free text, flag fields,
-/// extraArgs as one whitespace-split line. Plain VStack + footer (the
-/// RuleEditorSheet arrangement), not a hypothetical `Sheet/footer` API.
 struct SplashProfileEditorView: View {
     @State var profile: SplashProfile
     let discovered: [SplashModelInfo]
@@ -557,7 +816,6 @@ struct SplashProfileEditorView: View {
         .onAppear { extraArgsRaw = profile.extraArgs.joined(separator: " ") }
     }
 
-    /// Empty text ⇄ nil (omitted flag).
     private func optionalBinding(_ source: Binding<String?>) -> Binding<String> {
         Binding(
             get: { source.wrappedValue ?? "" },
@@ -567,7 +825,6 @@ struct SplashProfileEditorView: View {
 
 // MARK: - Log tail
 
-/// Monospaced auto-scrolling tail of the manager's ring buffer.
 struct SplashLogTail: View {
     let lines: [String]
     var body: some View {
@@ -587,9 +844,6 @@ struct SplashLogTail: View {
             .onAppear {
                 if let last = lines.indices.last { proxy.scrollTo(last, anchor: .bottom) }
             }
-            // Key on the newest line, not the count: the ring holds the
-            // count constant at capacity, where a count-keyed follow would
-            // permanently stop tracking new output.
             .onChange(of: lines.last) { _, _ in
                 if let last = lines.indices.last { proxy.scrollTo(last, anchor: .bottom) }
             }

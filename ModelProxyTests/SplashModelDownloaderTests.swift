@@ -1,0 +1,211 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import ZGate
+
+@Suite @MainActor struct SplashModelDownloaderTests {
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zgate-dl-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    @Test func downloadsVerifiesSHA256AndPromotesIntoCustomModelsDir() async throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let ggufBytes = Data("fake-gguf-payload-for-test".utf8)
+        let mmprojBytes = Data("fake-mmproj-payload".utf8)
+        let cfgBytes = Data("{\"architectures\":[\"DFlash2\"]}".utf8)
+        let draftBytes = Data("fake-dflash2-safetensors".utf8)
+
+        let treeQ38 = """
+        [
+          {"type":"file","path":"Qwen3.8-27B-UD-Q4_K_XL.gguf","size":\(ggufBytes.count),"lfs":{"oid":"\(sha256Hex(ggufBytes))","size":\(ggufBytes.count)}},
+          {"type":"file","path":"mmproj-BF16.gguf","size":\(mmprojBytes.count),"lfs":{"oid":"\(sha256Hex(mmprojBytes))","size":\(mmprojBytes.count)}}
+        ]
+        """
+        let treeDraft = """
+        [
+          {"type":"file","path":"config.json","size":\(cfgBytes.count)},
+          {"type":"file","path":"model.safetensors","size":\(draftBytes.count),"lfs":{"oid":"\(sha256Hex(draftBytes))","size":\(draftBytes.count)}}
+        ]
+        """
+
+        let payloadsByPath: [String: Data] = [
+            "Qwen3.8-27B-UD-Q4_K_XL.gguf": ggufBytes,
+            "mmproj-BF16.gguf": mmprojBytes,
+            "config.json": cfgBytes,
+            "model.safetensors": draftBytes,
+        ]
+
+        let deps = SplashModelDownloader.Deps(
+            fetchTreeJSON: { url in
+                if url.absoluteString.contains("Qwen3.8-27B-GGUF") {
+                    return Data(treeQ38.utf8)
+                }
+                return Data(treeDraft.utf8)
+            },
+            openStream: { req in
+                let name = req.url!.lastPathComponent
+                let data = payloadsByPath[name] ?? Data()
+                let stream = AsyncThrowingStream<Data, Error> { cont in
+                    cont.yield(data)
+                    cont.finish()
+                }
+                return SplashHTTPChunkStream(statusCode: 200, chunks: stream)
+            },
+            availableVolumeBytes: { _ in 500 * 1_073_741_824 },
+            now: { Date(timeIntervalSince1970: 1_700_000_000) }
+        )
+
+        let downloader = SplashModelDownloader(deps: deps)
+        let binding = SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q4_K_XL")
+        await downloader.download(binding: binding, modelsDirectory: tmp.path)
+
+        #expect(downloader.state == .completed(presetName: "Qwen 3.8 27B", filesDownloaded: 4))
+
+        let presetRoot = tmp.appendingPathComponent("Qwen3.8-27B", isDirectory: true)
+        #expect(try Data(contentsOf: presetRoot.appendingPathComponent("Qwen3.8-27B-UD-Q4_K_XL.gguf")) == ggufBytes)
+        #expect(try Data(contentsOf: presetRoot.appendingPathComponent("mmproj-BF16.gguf")) == mmprojBytes)
+        #expect(try Data(contentsOf: presetRoot.appendingPathComponent("DFlash2/config.json")) == cfgBytes)
+        #expect(try Data(contentsOf: presetRoot.appendingPathComponent("DFlash2/model.safetensors")) == draftBytes)
+
+        // No lingering .zgate-part files.
+        let partPath = presetRoot.appendingPathComponent("Qwen3.8-27B-UD-Q4_K_XL.gguf.zgate-part").path
+        #expect(!FileManager.default.fileExists(atPath: partPath))
+    }
+
+    @Test func resumesPartialDownloadWithHTTPRange206() async throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let fullPayload = Data("0123456789ABCDEFGHIJ".utf8) // 20 bytes
+        let fullSHA = sha256Hex(fullPayload)
+        let firstHalf = fullPayload.prefix(10)
+        let secondHalf = fullPayload.suffix(10)
+
+        // Pre-seed `.zgate-part` + `.zgate-part.meta.json` simulating an interrupted download at byte 10.
+        let presetRoot = tmp.appendingPathComponent("Qwen3.8-27B", isDirectory: true)
+        try FileManager.default.createDirectory(at: presetRoot, withIntermediateDirectories: true)
+        let dest = presetRoot.appendingPathComponent("Qwen3.8-27B-UD-Q4_K_XL.gguf")
+        let (partURL, metaURL) = SplashModelDownloader.partURLs(for: dest)
+        try firstHalf.write(to: partURL)
+        let metaJSON = #"{"expectedBytes":20,"sha256":"\#(fullSHA)"}"#
+        try Data(metaJSON.utf8).write(to: metaURL)
+
+        let treeQ38 = """
+        [{"type":"file","path":"Qwen3.8-27B-UD-Q4_K_XL.gguf","size":20,"lfs":{"oid":"\(fullSHA)","size":20}}]
+        """
+
+        final class RangeRecorder: @unchecked Sendable {
+            var rangeHeaders: [String?] = []
+        }
+        let recorder = RangeRecorder()
+
+        let deps = SplashModelDownloader.Deps(
+            fetchTreeJSON: { _ in Data(treeQ38.utf8) },
+            openStream: { req in
+                recorder.rangeHeaders.append(req.value(forHTTPHeaderField: "Range"))
+                let stream = AsyncThrowingStream<Data, Error> { cont in
+                    cont.yield(Data(secondHalf))
+                    cont.finish()
+                }
+                return SplashHTTPChunkStream(statusCode: 206, chunks: stream)
+            },
+            availableVolumeBytes: { _ in 500 * 1_073_741_824 },
+            now: { Date() }
+        )
+
+        let downloader = SplashModelDownloader(deps: deps)
+        let binding = SplashPresetBinding(
+            presetID: "qwen3.8-27b", quant: "UD-Q4_K_XL",
+            visionEnabled: false, dflash2Enabled: false)
+        await downloader.download(binding: binding, modelsDirectory: tmp.path)
+
+        #expect(recorder.rangeHeaders == ["bytes=10-"])
+        #expect(downloader.state == .completed(presetName: "Qwen 3.8 27B", filesDownloaded: 1))
+        #expect(try Data(contentsOf: dest) == fullPayload)
+        #expect(!FileManager.default.fileExists(atPath: partURL.path))
+        #expect(!FileManager.default.fileExists(atPath: metaURL.path))
+    }
+
+    @Test func checksumMismatchDeletesCorruptPartAndFails() async throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let goodBytes = Data("expected-content".utf8)
+        let corruptBytes = Data("corrupt!-content".utf8) // same byte length, wrong SHA-256
+        let expectedSHA = sha256Hex(goodBytes)
+
+        let treeQ38 = """
+        [{"type":"file","path":"Qwen3.8-27B-UD-Q4_K_XL.gguf","size":\(goodBytes.count),"lfs":{"oid":"\(expectedSHA)","size":\(goodBytes.count)}}]
+        """
+
+        let deps = SplashModelDownloader.Deps(
+            fetchTreeJSON: { _ in Data(treeQ38.utf8) },
+            openStream: { _ in
+                let stream = AsyncThrowingStream<Data, Error> { cont in
+                    cont.yield(corruptBytes)
+                    cont.finish()
+                }
+                return SplashHTTPChunkStream(statusCode: 200, chunks: stream)
+            },
+            availableVolumeBytes: { _ in 500 * 1_073_741_824 },
+            now: { Date() }
+        )
+
+        let downloader = SplashModelDownloader(deps: deps)
+        let binding = SplashPresetBinding(
+            presetID: "qwen3.8-27b", quant: "UD-Q4_K_XL",
+            visionEnabled: false, dflash2Enabled: false)
+        await downloader.download(binding: binding, modelsDirectory: tmp.path)
+
+        if case .failed(let msg) = downloader.state {
+            #expect(msg.contains("SHA-256"))
+        } else {
+            Issue.record("Expected .failed state on SHA-256 mismatch, got \(downloader.state)")
+        }
+
+        let dest = tmp.appendingPathComponent("Qwen3.8-27B/Qwen3.8-27B-UD-Q4_K_XL.gguf")
+        let (part, _) = SplashModelDownloader.partURLs(for: dest)
+        #expect(!FileManager.default.fileExists(atPath: dest.path))
+        #expect(!FileManager.default.fileExists(atPath: part.path))
+    }
+
+    @Test func preflightSpaceGuardAbortsBeforeStreaming() async throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        final class Flag: @unchecked Sendable { var opened = false }
+        let flag = Flag()
+
+        let deps = SplashModelDownloader.Deps(
+            fetchTreeJSON: { _ in throw URLError(.notConnectedToInternet) }, // falls back to catalog size
+            openStream: { _ in
+                flag.opened = true
+                throw URLError(.cancelled)
+            },
+            availableVolumeBytes: { _ in 1_000_000_000 }, // 1 GB free < ~17.6 GB needed
+            now: { Date() }
+        )
+
+        let downloader = SplashModelDownloader(deps: deps)
+        let binding = SplashPresetBinding(
+            presetID: "qwen3.8-27b", quant: "UD-Q4_K_XL",
+            visionEnabled: false, dflash2Enabled: false)
+        await downloader.download(binding: binding, modelsDirectory: tmp.path)
+
+        #expect(!flag.opened)
+        if case .failed(let msg) = downloader.state {
+            #expect(msg.contains("Not enough free space"))
+        } else {
+            Issue.record("Expected insufficient disk space failure, got \(downloader.state)")
+        }
+    }
+}

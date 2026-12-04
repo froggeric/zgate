@@ -627,13 +627,13 @@ struct RouterTests {
         // relay-Flash failover — single-toggle local routing per tier,
         // positioned to WIN when enabled.
         #expect(mappings[2]["matchClass"] as? String == "sonnet")
-        #expect(mappings[2]["targetModel"] as? String == "local/qwen3.8-27b-q8")
+        #expect(mappings[2]["targetModel"] as? String == "local/qwen3.8-27b")
         #expect(mappings[2]["isEnabled"] as? Bool == false)
         #expect(mappings[2]["backupTargetModel"] as? String == "GLM-5.3-Flash")
         #expect(mappings[3]["matchClass"] as? String == "sonnet")
         #expect(mappings[3]["targetModel"] as? String == "GLM-5.4")
         #expect(mappings[4]["matchClass"] as? String == "haiku")
-        #expect(mappings[4]["targetModel"] as? String == "local/qwen3.8-27b-q8")
+        #expect(mappings[4]["targetModel"] as? String == "local/qwen3.8-27b")
         #expect(mappings[4]["isEnabled"] as? Bool == false)
         #expect(mappings[4]["backupTargetModel"] as? String == "GLM-5.3-Flash")
         #expect(mappings[5]["matchClass"] as? String == "haiku")
@@ -702,19 +702,19 @@ struct RouterTests {
 
         // Enable the haiku lever → haiku-class goes local qwen.
         if let i = config.modelMappings.firstIndex(where: {
-            $0.matchClass == .haiku && $0.targetModel == "local/qwen3.8-27b-q8"
+            $0.matchClass == .haiku && $0.targetModel == "local/qwen3.8-27b"
         }) {
             config.modelMappings[i].isEnabled = true
         }
-        #expect(firstTarget("glm-5.3-flash[1m]") == "local/qwen3.8-27b-q8")
+        #expect(firstTarget("glm-5.3-flash[1m]") == "local/qwen3.8-27b")
 
         // Enable the sonnet lever too → sonnet-class goes local qwen.
         if let i = config.modelMappings.firstIndex(where: {
-            $0.matchClass == .sonnet && $0.targetModel == "local/qwen3.8-27b-q8"
+            $0.matchClass == .sonnet && $0.targetModel == "local/qwen3.8-27b"
         }) {
             config.modelMappings[i].isEnabled = true
         }
-        #expect(firstTarget("claude-sonnet-4-5") == "local/qwen3.8-27b-q8")
+        #expect(firstTarget("claude-sonnet-4-5") == "local/qwen3.8-27b")
         // Unrelated tiers untouched.
         #expect(firstTarget("glm-5.3[1m]") == "GLM-5.4")
     }
@@ -912,7 +912,7 @@ struct RouterTests {
         #expect(cfg.modelMappings.count == 9)
         let twins = cfg.modelMappings.filter { !($0.conditions ?? []).isEmpty }
         #expect(twins.count == 2 && twins.allSatisfy { $0.isEnabled == false })
-        let qwenLevers = cfg.modelMappings.filter { $0.targetModel == "local/qwen3.8-27b-q8" }
+        let qwenLevers = cfg.modelMappings.filter { $0.targetModel == "local/qwen3.8-27b" }
         #expect(qwenLevers.count == 2 && qwenLevers.allSatisfy { !$0.isEnabled })
         #expect(target("glm-5.3[1m]", monday9) == "GLM-5.4")        // twins disabled → big model always
         #expect(target("glm-5.3-flash[1m]", monday9) == "GLM-5.3-Flash")

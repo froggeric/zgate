@@ -20,18 +20,34 @@ import Testing
             "--persistent-cache", "--max-cache-disk", "20G"])
     }
 
-    @Test func seededProfileMatchesCurrentInvocation() {
-        // Cache flags live in machine-level `storage` since 2026-11-19
-        // (spec §3.6) — the effective serve argv is unchanged.
-        let seeded = SplashSettings.defaultSeeded()
-        let argv = seeded.activeProfile!.serveArguments(port: seeded.port, storage: seeded.storage)
+    @Test func seededProfileUsesRecommendedPresetWithoutHardcodedPaths() throws {
+        let seeded = SplashSettings.defaultSeeded(
+            physicalRAMBytes: 96 * 1_073_741_824,
+            wiredLimitMB: 0,
+            chip: .forkM1M2)
+        #expect(seeded.keepRunning == false)
+        let active = try #require(seeded.activeProfile)
+        #expect(active.model == "local/qwen3.8-27b")
+        #expect(active.modelDir == nil)
+        #expect(active.draftModel == nil)
+        #expect(active.mmproj == nil)
+        #expect(active.preset?.presetID == "qwen3.8-27b")
+        #expect(active.preset?.quant == "UD-Q6_K_XL")
+        #expect(seeded.storage?.cacheDir == nil)
+
+        var customStorage = seeded.storage ?? SplashStorage()
+        customStorage.modelsDirectory = "/Volumes/ssd/ai/llm-models"
+        let argv = active.serveArguments(
+            port: seeded.port,
+            storage: customStorage,
+            fileExists: { _ in false })
         #expect(argv == [
             "serve",
-            "--model", "local/qwen3.8-27b-q8",
-            "--model-dir", "/Volumes/ssd/ai/llm-models/froggeric/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8_0.gguf",
-            "--draft-model", "/Volumes/ssd/ai/cache/misc/hub/models--incoai--Qwen3.8-27B-DFlash2/snapshots/015e795645c74b1a0eeef3b570031fb62e769bc5",
-            "--mmproj", "/Volumes/ssd/ai/llm-models/froggeric/Qwen3.8-27B-GGUF/mmproj-F16.gguf",
-            "--persistent-cache", "--cache-dir", "/Volumes/ssd/ai/cache/splash",
+            "--model", "local/qwen3.8-27b",
+            "--model-dir", "/Volumes/ssd/ai/llm-models/Qwen3.8-27B/Qwen3.8-27B-UD-Q6_K_XL.gguf",
+            "--draft-model", "/Volumes/ssd/ai/llm-models/Qwen3.8-27B/DFlash2",
+            "--mmproj", "/Volumes/ssd/ai/llm-models/Qwen3.8-27B/mmproj-BF16.gguf",
+            "--persistent-cache",
             "--max-cache-disk", "20G",
             "--port", "8123"])
     }
@@ -43,17 +59,23 @@ import Testing
 
     @Test func roundTripIsLossless() throws {
         var config = AppConfig()
-        config.splash = SplashSettings.defaultSeeded()
+        config.splash = SplashSettings.defaultSeeded(
+            physicalRAMBytes: 96 * 1_073_741_824,
+            wiredLimitMB: 0,
+            chip: .forkM1M2)
         let data = try JSONEncoder.prettyForTest.encode(config)
         let back = try JSONDecoder().decode(AppConfig.self, from: data)
         #expect(back.splash == config.splash)
     }
 
     @Test func danglingActiveProfileFallsBackToFirst() {
-        var s = SplashSettings.defaultSeeded()
+        var s = SplashSettings.defaultSeeded(
+            physicalRAMBytes: 96 * 1_073_741_824,
+            wiredLimitMB: 0,
+            chip: .forkM1M2)
         s.profiles.append(SplashProfile(name: "second", model: "x"))
         s.activeProfileID = UUID()  // dangling
-        #expect(s.activeProfile?.name == "Qwen3.8-27B Q8")
+        #expect(s.activeProfile?.model == "local/qwen3.8-27b")
     }
 
     @Test func decodeToleratesPartialSplashObject() throws {
@@ -63,11 +85,12 @@ import Testing
         """#)
         #expect(config.splash?.keepRunning == false)
         #expect(config.splash?.profiles.first?.extraArgs == [])
+        #expect(config.splash?.profiles.first?.preset == nil)
         #expect(config.splash?.binaryPathOverride == nil)
     }
 
     @Test func makeDefaultSeedsSplash() {
-        #expect(AppConfig.makeDefault().splash?.profiles.first?.model == "local/qwen3.8-27b-q8")
+        #expect(AppConfig.makeDefault().splash?.profiles.first?.model == "local/qwen3.8-27b")
     }
 }
 

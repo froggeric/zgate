@@ -304,6 +304,16 @@ final class SplashManager {
         suppressingRelaunch = false
         adoptedTask?.cancel(); adoptedTask = nil
         adoptedMisses = 0
+        // Guard preset-backed profiles whose local files are missing so we
+        // never spawn splash into a crash loop or trigger unwanted downloads
+        // into ~/.cache/huggingface/hub on the system drive.
+        let missing = profile.missingPresetFiles(storage: settings?.storage)
+        if !missing.isEmpty {
+            readinessTask?.cancel(); readinessTask = nil
+            log.append("cannot start \(profile.name): \(missing.count) preset file(s) missing — download in Settings → Splash")
+            state = .stopped
+            return
+        }
         // Fresh lifecycle: stability has not accrued yet. Without this, a
         // pre-readiness death would consult the PREVIOUS lifecycle's
         // stableSince and reset crashAttempts on every exit, defeating
