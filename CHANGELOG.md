@@ -4,6 +4,39 @@ User-facing changes to ZGate. Dates below are authoring dates. Version
 numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 2.6, CFBundleVersion 4).
 
+## 2.13 (1)
+
+### 2026-12-04 — Local model presets, custom-SSD downloads, and macOS GPU wired vRAM tool
+
+- **Built-in presets for Qwen 3.8 27B and Qwen 4 35B-A3B.** Settings → Splash
+  now offers **Qwen 3.8 27B** (262K native context) and **Qwen 4 35B-A3B** (1M
+  native context, 35B MoE / 3.8B active + 20.5B Engram/PLE), standardized on
+  Unsloth Dynamic GGUF (`UD-Q3_K_XL` through `UD-Q8_K_XL`, plus `Q8_0`) paired
+  with shared `mmproj-BF16.gguf` Vision and `DFlash2` draft models
+  (`incoai/Qwen3.8-27B-DFlash2` and `RadixArk/Qwen4-35B-A3B-Dflash2`). Fresh
+  installs seed the hardware-recommended Qwen 3.8 27B preset instead of
+  hardcoded machine paths; existing `config.json` profiles remain untouched.
+- **Custom-location downloads with HTTP `Range` resume and SHA-256 verify.**
+  Choose any target folder (such as an external SSD) so multi-GB model weights
+  never fill `~/.cache/huggingface/hub` on the system drive. Vision and
+  DFlash2 files are shared across quant tiers of the same family, downloads
+  resume from `.zgate-part` after interruption, and LFS blobs are verified in
+  4 MiB chunks before promotion.
+- **Hardware vRAM recommender, Engram SSD offload, and fork/version gates.**
+  ZGate calculates backbone + Engram RAM + Vision + DFlash2 + KV headroom
+  against your Mac's effective GPU wired memory limit, supports offloading
+  Qwen 4's Engram table to SSD via `--ple-memory` (`2G` / `4G` / `8G` / `off`),
+  caps automatic M1/M2 `paperniuk/splash` recommendations below 8-bit (with a
+  warning when 8-bit is selected manually), and gates serving Qwen 4 until
+  Splash `>= 1.7.6` is installed (while allowing pre-download today).
+- **macOS GPU Wired Memory Limit (`iogpu.wired_limit_mb`) tool.** Settings →
+  Splash → macOS GPU Memory inspects `hw.memsize`, live `iogpu.wired_limit_mb`,
+  and LaunchDaemon persistence (`/Library/LaunchDaemons/local.zgate.mac.wired-limit.plist`
+  plus read-detection of `/Library/LaunchDaemons/sysctl.plist`), calculates
+  `(TotalGB − ReserveGB) × 1024` MB (8 GB default OS reserve, 6 GB floor), and
+  applies limits for the current session, persistently across reboots, or
+  resets back to macOS defaults.
+
 ## 2.12 (2)
 
 ### 2026-11-24 — Dock icon after Settings

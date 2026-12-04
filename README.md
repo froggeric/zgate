@@ -31,7 +31,7 @@ editable in Settings → Rules.
 | `sonnet` class | zcode relay `GLM-5.4` | — | same serving as opus |
 | `opus` class, weekdays 07:00–11:00 Europe/Paris | zcode relay `GLM-5.3-Flash` | — | peak twin — **disabled** by default (3× peak metering; dormant cost lever) |
 | `opus` class | zcode relay `GLM-5.4` | — | |
-| `haiku`/`sonnet` (local qwen levers) | splash `local/qwen3.8-27b-q8` | relay `GLM-5.3-Flash` | **disabled** by default — one toggle in Settings → Rules takes that tier local (health-gated) |
+| `haiku`/`sonnet` (local qwen levers) | splash `local/qwen3.8-27b` | relay `GLM-5.3-Flash` | **disabled** by default — one toggle in Settings → Rules takes that tier local (health-gated) |
 | custom rule → `ZCode Off-Peak` (opt-in) | ZCode off-peak ticket plane | rule's backup | **no default rule targets it** — attach the seeded ZCode Off-Peak vendor to a rule (Settings → Rules); window open + surface enabled + `stream: true` → ticket plane, any gate closed → backup; non-streaming requests NEVER queue; no (non-off-peak) backup → 503 `off_peak_unavailable` |
 | fallback (catch-all, incl. unknown/local qwen ids) | zcode relay `GLM-5.3-Flash` | api.z.ai edge | no request is ever dropped |
 
@@ -41,6 +41,21 @@ rule-target edit in Settings → Rules, not a ZGate release: any `glm-` name
 without `flash` classifies as the main model's class. Existing installs
 whose three rows still match the untouched previous layout are moved once
 at launch; a row that was edited in any way is left alone.
+
+**v2.13 Splash local model presets, custom-SSD downloads & macOS GPU vRAM tool (2026-12-04):**
+Settings → Splash now ships built-in presets for **Qwen 3.8 27B** (262K ctx) and
+**Qwen 4 35B-A3B** (1M ctx, 35B MoE / 3.8B active + 20.5B Engram/PLE), using
+Unsloth Dynamic GGUF (`UD-Q3_K_XL` → `UD-Q8_K_XL`) paired with shared
+`mmproj-BF16.gguf` Vision and `DFlash2` draft models. Missing files stream
+directly into any custom folder (such as an external SSD) with HTTP `Range`
+resume and 4 MiB chunked SHA-256 verification, never filling
+`~/.cache/huggingface/hub`. ZGate recommends the optimal quant + Engram SSD
+offload (`--ple-memory`) for your Mac's Unified Memory and chip variant, and
+includes a built-in `iogpu.wired_limit_mb` configurator (session or persistent
+`/Library/LaunchDaemons` plist) — see
+[`docs/05-features/2026-12-04-splash-model-presets-downloads-vram.md`](docs/05-features/2026-12-04-splash-model-presets-downloads-vram.md)
+and
+[`docs/specs/2026-12-04-splash-presets-downloads-vram-design.md`](docs/specs/2026-12-04-splash-presets-downloads-vram-design.md).
 
 **v2.12 Claude Code settings configurator (2026-11-24):** Settings →
 Clients → "Claude Code settings file" reads Claude Code's own
@@ -299,8 +314,27 @@ automatically when stopped** on (General tab) they apply whenever the
 server isn't running — owned servers update on their next stop/start,
 adopted external instances are never touched.
 
-**Storage** (same tab) manages the two disk surfaces: the model cache
-(`HF_HUB_CACHE` — the multi-GB model downloads; relocate with Move, which
+**Model presets & downloads** (same tab) include ready-made presets for
+**Qwen 3.8 27B** (262K ctx) and **Qwen 4 35B-A3B** (1M ctx, 20.5B Engram/PLE,
+requires Splash `>= 1.7.6`), using Unsloth Dynamic GGUF (`UD-Q3_K_XL` →
+`UD-Q8_K_XL`) paired with `mmproj-BF16.gguf` Vision and `DFlash2` parallel
+speculative decoding (`incoai/Qwen3.8-27B-DFlash2` and
+`RadixArk/Qwen4-35B-A3B-Dflash2`). Downloads stream directly into a custom
+`modelsDirectory` (e.g. an external SSD) with HTTP `Range` resume and 4 MiB
+chunked SHA-256 verification so `~/.cache/huggingface/hub` on the system drive
+is never filled; Vision and DFlash2 files are shared across quant tiers. ZGate
+recommends the optimal quant + Engram SSD offload (`--ple-memory`) for your
+Mac's Unified Memory and chip variant (capping M1/M2 fork auto-recommendations
+below 8-bit).
+
+**macOS GPU Memory (vRAM)** (same tab) reads and adjusts Apple Silicon's
+`iogpu.wired_limit_mb` ceiling (`(TotalGB − ReserveGB) × 1024` MB, 8 GB default
+OS reserve, 6 GB minimum safety floor) either until reboot (`sysctl -w`) or
+persistently via `/Library/LaunchDaemons/local.zgate.mac.wired-limit.plist`,
+with one-click reset to macOS defaults.
+
+**Storage** (same tab) manages the disk surfaces: the preset models directory,
+the HF cache (`HF_HUB_CACHE` — relocate with Move, which
 copies + verifies and leaves a deletable backup) and the prefix cache
 (`--persistent-cache`, `--cache-dir`, quota, daily write budget, live
 usage from `/status`). A one-time migration lifts cache flags from the

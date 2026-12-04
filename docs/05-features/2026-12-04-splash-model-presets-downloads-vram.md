@@ -1,0 +1,41 @@
+# Splash Model Presets, Custom-SSD Downloader & macOS VRAM Tool
+
+Implements `docs/specs/2026-12-04-splash-presets-downloads-vram-design.md` (2026-12-04).
+
+## Expected Behavior
+
+| Behavior | When | What happens |
+|---|---|---|
+| Built-in presets | Splash tab → Add from Preset / Preset Editor | Offers **Qwen 3.8 27B** (`unsloth/Qwen3.8-27B-GGUF` + `mmproj-BF16.gguf` + `incoai/Qwen3.8-27B-DFlash2`, 262K ctx) and **Qwen 4 35B-A3B** (`unsloth/Qwen4-35B-A3B-GGUF` + `mmproj-BF16.gguf` + `RadixArk/Qwen4-35B-A3B-Dflash2`, 1M ctx, 20.5B Engram/PLE). Standardized on Unsloth Dynamic GGUF (`UD-Q3_K_XL` → `UD-Q8_K_XL` + `Q8_0`) for maximum coding/tool-call accuracy per GB inside Splash's repacked Metal kernels |
+| Custom models directory | Splash tab → Storage / Preset setup | User-chosen `SplashStorage.modelsDirectory` (e.g. external SSD `/Volumes/ssd/ai/llm-models`). Preset downloads place files under `<modelsDirectory>/<PresetFolder>/…` and wire `--model-dir`, `--draft-model`, and `--mmproj` explicitly so `~/.cache/huggingface/hub` on the system drive is never filled; `mmproj-BF16.gguf` and `DFlash2/` are shared across quant tiers of the same family |
+| Feature toggles (Vision, DFlash2, MTP, Engram) | Per-preset profile | **Vision** on → `--mmproj <mmproj-BF16.gguf>`; off → `--language-only` (saves ~1.5 GB VRAM). **DFlash 2** on → `--draft-model <DFlash2 dir>` (parallel 8-wide block speculation; supersedes sequential MTP heads in Splash, so unused `mtp-*.gguf` files are not downloaded). **Engram / PLE** (Qwen 4 only) → `Auto` (full RAM when possible, best for external SSDs), `SSD Offload (2G / 4G / 8G cache)` (`--ple-memory 2G|4G|8G`), or `Off` (`--ple-memory off`) |
+| Hardware VRAM recommender | Opening Preset sheet / Splash tab | Reads physical Unified Memory (`hw.memsize`), live macOS GPU wired ceiling (`sysctl iogpu.wired_limit_mb`, or 75% default), chip family (`SplashChip`), and installed Splash version. Recommends the highest-precision quant + Engram mode that fits with Vision, DFlash2, and 6 GB KV headroom |
+| Fork & version compatibility gates | M1/M2 (`paperniuk/splash`) or Splash < 1.7.6 | Auto-recommendations on M1/M2 cap at `UD-Q6_K_XL` and warn when an 8-bit quant (`Q8_0` / `UD-Q8_K_XL`) is selected manually. **Qwen 4 35B-A3B** checks installed Splash `>= 1.7.6`: if older (e.g. `1.7.3-m1`), pre-downloading to SSD works immediately while Start blocks/explains until Splash updates to `1.7.6+` |
+| Resumable verified downloader | Missing preset files / Download button | Queries HF `/api/models/<repo>/tree/main?recursive=true` for exact sizes and LFS SHA-256 (`lfs.oid`, with built-in catalog fallback), skips already-complete files on disk, checks target volume free space, streams to `.zgate-part` with HTTP `Range` resume (`206 Partial Content`), and verifies streaming 4 MiB chunked SHA-256 before atomic move |
+| Missing-files Start guard | Starting a preset profile with missing files or unset `modelsDirectory` | Refuses to spawn `splash` into a crash loop; surfaces the missing files and one-click folder picker + download action in the Splash tab |
+| macOS GPU Wired Memory Limit (`iogpu.wired_limit_mb`) tool | Splash tab → VRAM & Memory | Displays physical RAM, current kernel `iogpu.wired_limit_mb` (0 = ~75% macOS default), and LaunchDaemon persistence status (`/Library/LaunchDaemons/local.zgate.mac.wired-limit.plist` plus read-detection of `/Library/LaunchDaemons/sysctl.plist`). Offers recommended `(TotalGB - ReserveGB) * 1024` MB calculator (default 8 GB OS reserve, floor 6 GB), **Apply Until Reboot**, **Apply & Persist Across Reboots** (writes XML plist + loads daemon + sets `sysctl -w` immediately), **Reset to macOS Default**, and **Copy CLI Commands**, gated by an explicit "use at your own risk" confirmation |
+| Fresh-install seed | No existing `config.json` (`splash == nil`) | Seeds the hardware-recommended Qwen 3.8 27B preset (`local/qwen3.8-27b`) with no hardcoded `/Volumes/ssd/…` paths (`keepRunning: false` until files exist). Existing `config.json` installs keep their configured profiles untouched; switching the active profile keeps `ClaudeSetupLocalRule` (`local`) synced when already seeded |
+
+## Key Files
+
+| File | Responsibility |
+|---|---|
+| `ModelProxy/Models/SplashPreset.swift` | Preset catalog (`qwen3.8-27b`, `qwen4-35b-a3b`), verified HF file manifests, `SplashPresetBinding`, `SplashEngramMode`, custom-directory path resolution & missing-file inspection |
+| `ModelProxy/Models/SplashSettings.swift`, `ModelProxy/Models/SplashStorage.swift` | `SplashProfile.preset` binding, `SplashStorage.modelsDirectory`, dynamic `serveArguments(port:storage:)`, path-free `defaultSeeded` |
+| `ModelProxy/Services/SplashVRAMAdvisor.swift` | Unified Memory / wired-limit VRAM budget math, quant & Engram recommender, M1/M2 8-bit warning & Splash `>= 1.7.6` version gating |
+| `ModelProxy/Services/SplashModelDownloader.swift` | Live HF tree metadata resolution, free-space preflight, HTTP `Range` resumable `.zgate-part` streaming, chunked SHA-256 verification |
+| `ModelProxy/Services/WiredLimitService.swift` | `hw.memsize` & `iogpu.wired_limit_mb` probing, LaunchDaemon plist generation/inspection, admin-privileged session/persistent apply & reset |
+| `ModelProxy/Views/SplashPresetSheet.swift`, `ModelProxy/Views/SplashWiredLimitSection.swift`, `ModelProxy/Views/SplashTabView.swift`, `ModelProxy/Views/SplashStorageSection.swift` | Preset configurator & VRAM breakdown sheet, inline download progress & missing-file guard, custom models directory picker, macOS wired-VRAM adjustment UI |
+
+## Boundary Conditions
+
+- Custom/legacy profiles (`preset == nil`, including existing `/Volumes/ssd/ai/llm-models/froggeric/...` profiles) decode and launch identically to previous releases.
+- `extraArgs` on a preset-backed profile still emit last and override preset/storage flags.
+- `WiredLimitService` clamps OS reserve to `>= 6 GB` (and wired limit `>= 4096 MB`) so an accidental edit can never starve macOS kernel memory at boot.
+- All downloader network I/O and `WiredLimitService` privileged commands sit behind injectable `Deps` closures; unit tests never hit Hugging Face, `osascript`, `sysctl -w`, or `/Library/LaunchDaemons`.
+
+## Change History
+
+| Date | Change |
+|---|---|
+| 2026-12-04 | Initial implementation: Qwen 3.8 27B & Qwen 4 35B-A3B Unsloth Dynamic GGUF presets, custom-SSD resumable HF downloader, VRAM/Engram recommender, fork/version gates, and persistent `iogpu.wired_limit_mb` LaunchDaemon tool |
