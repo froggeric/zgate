@@ -42,6 +42,20 @@ without `flash` classifies as the main model's class. Existing installs
 whose three rows still match the untouched previous layout are moved once
 at launch; a row that was edited in any way is left alone.
 
+**v2.14 KV cache fidelity, per-model context & the engine's own memory budget (2026-12-16):**
+Each preset serves its own KV cache format and context window: **BF16 at
+262K** for **Qwen 3.8 27B**, **NVFP4 at 1M** for **Qwen 4 35B-A3B** (the
+engine's INT8 default before). The preset sheet has a KV cache picker; when
+memory is short the format drops to INT8 first and a line says so. Memory
+estimates count the cache's measured size, the budget is memory − 8 GB
+without a wired limit (6 GB, with a warning, when nothing else fits), and a
+wired limit you set is judged less the margin Splash keeps for itself.
+Claude Code's settings take the active preset's window, 8-bit is recommended
+on every chip, and Qwen 4 runs Inco's DFlash2 draft. With the window passed
+explicitly, Splash refuses to start when its budget cannot hold it — it does
+not serve a smaller window. See
+[`docs/05-features/2026-12-15-splash-kv-cache-context.md`](docs/05-features/2026-12-15-splash-kv-cache-context.md).
+
 **v2.13 Splash local model presets, custom-SSD downloads & macOS GPU vRAM tool (2026-12-04):**
 Settings → Splash now ships built-in presets for **Qwen 3.8 27B** (262K ctx) and
 **Qwen 4 35B-A3B** (1M ctx, 35B MoE / 3.8B active + 20.5B Engram/PLE), using
@@ -51,8 +65,8 @@ directly into any custom folder (such as an external SSD) with HTTP `Range`
 resume and 4 MiB chunked SHA-256 verification, never filling
 `~/.cache/huggingface/hub`. ZGate recommends the optimal quant + Engram SSD
 offload (`--ple-memory`) for your Mac's Unified Memory — against a budget of
-memory − 8 GB when no wired limit is set (2026-12-16); a wired limit you set is
-judged less the engine's own margin (2026-12-16) — and includes a built-in
+memory − 8 GB when no wired limit is set, and of the wired limit less the
+engine's own margin when one is set (2026-12-16) — and includes a built-in
 `iogpu.wired_limit_mb` configurator (session or persistent
 `/Library/LaunchDaemons` plist) — see
 [`docs/05-features/2026-12-04-splash-model-presets-downloads-vram.md`](docs/05-features/2026-12-04-splash-model-presets-downloads-vram.md),

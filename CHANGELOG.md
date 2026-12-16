@@ -4,6 +4,47 @@ User-facing changes to ZGate. Dates below are authoring dates. Version
 numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 2.6, CFBundleVersion 4).
 
+## 2.14 (1)
+
+### 2026-12-16 — KV cache fidelity, per-model context, and the engine's own memory budget
+
+- **KV cache format per model, BF16 by default.** ZGate passes Splash the KV
+  cache format each model is best with: **BF16** for Qwen 3.8 27B and
+  **NVFP4** (the format it was trained with) for Qwen 4 35B-A3B, in place of
+  the engine's INT8 default. The preset sheet has a KV cache picker (Auto /
+  BF16 / INT8, plus NVFP4 for Qwen 4) with each format's size. When memory is
+  short the format drops to INT8 before the quant tier, and a non-blocking
+  line says so: "KV cache runs at INT8 instead of BF16 — lower fidelity on
+  long contexts."
+- **Memory estimates that count the KV cache.** The flat 6 GiB / 3 GiB
+  headroom is replaced by the cache's measured size per token (Qwen 3.8:
+  65,536 B in BF16, 16.0 GB at 262K context; Qwen 4: 7,040 B in NVFP4), so
+  the preset sheet, the Splash tab and the ceiling warning judge the same
+  number, and the breakdown line reads "KV cache BF16 16.0 GB at 262K ctx".
+- **A budget the engine can honour.** Without a wired limit the budget is
+  memory − 8 GB; when nothing fits there, ZGate retries with 6 GB left and
+  says "6 GB left for macOS: close most other applications while the model
+  runs". A wired limit you set is judged less the margin Splash keeps for
+  itself (the greater of 1 GiB and 2% of its working set), and a plan above
+  what macOS wires by default gets a non-blocking line naming the limit to
+  set: "This plan needs 27.3 GB; raise the macOS Wired VRAM limit to 29 GB."
+- **Context per model.** `--max-context` is 262,144 for Qwen 3.8 27B and
+  1,000,000 for Qwen 4 35B-A3B (was 1,048,576), and Claude Code's settings
+  take the active preset's window: with Splash down, Qwen 3.8 is written as a
+  262,144 window instead of 1M. The menu label follows ("262K ctx" / "1M
+  ctx"). With the window passed explicitly, Splash refuses to start when its
+  budget cannot hold it; it does not serve a smaller window.
+- **8-bit on every chip.** `UD-Q8_K_XL` is recommended whenever it fits on
+  M1/M2 as on M3+ (`paperniuk/splash` 1.8.2-m1 runs the 8-bit kernels): the
+  M1/M2 cap and the 8-bit warning are gone. The quant picker shows a per-tier
+  fit marker instead of RAM tiers ("Fits" / "Fits with INT8 KV" / "Does not
+  fit").
+- **Qwen 4 runs Inco's DFlash2 draft.** `incoai/Qwen4-35B-A3B-DFlash2`,
+  Splash's default for Qwen 4 since 1.8.0-m1, replaces RadixArk's. A Mac that
+  still holds the old file lists a missing 0.79 GB download, and Start is
+  refused until it is fetched. The seven Qwen 4 shard-1 digests are re-pinned
+  to Unsloth's 2026-12-07 re-release.
+
 ## 2.13 (1)
 
 ### 2026-12-04 — Local model presets, custom-SSD downloads, and macOS GPU wired vRAM tool
