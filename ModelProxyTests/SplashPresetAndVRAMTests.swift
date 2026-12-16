@@ -336,6 +336,14 @@ import Testing
             preset: .qwen38_27B, binding: chosen,
             physicalRAMBytes: 96 * gib, wiredLimitMB: 0, chip: nil
         ) == [.kvCacheBelowBest(format: .int8, best: .bf16)])
+        // A user's lower format that still exceeds the ceiling lists both, notice first.
+        let both = SplashVRAMAdvisor.compatibilityIssues(
+            preset: .qwen38_27B,
+            binding: SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL", kvCache: .int8),
+            physicalRAMBytes: 32 * gib, wiredLimitMB: 0, chip: nil)
+        #expect(both.first == .kvCacheBelowBest(format: .int8, best: .bf16))
+        #expect(both.dropFirst().allSatisfy { if case .exceedsVRAMCeiling = $0 { return true }; return false })
+        #expect(both.count == 2)
     }
 
     @Test func qwen4ResolvesNvfp4AndNeverEmitsItForQwen38() {
@@ -395,6 +403,9 @@ import Testing
         let none = SplashVRAMAdvisor.tierFit(
             preset: .qwen38_27B, quant: "UD-Q6_K_XL", physicalRAMBytes: 24 * gib, wiredLimitMB: 0)
         #expect(none == .doesNotFit && none.label == "Does not fit")
+        // A quant the preset does not offer has no row to mark.
+        #expect(SplashVRAMAdvisor.tierFit(
+            preset: .qwen38_27B, quant: "no-such-quant", physicalRAMBytes: 96 * gib, wiredLimitMB: 0) == .doesNotFit)
         let q4 = SplashVRAMAdvisor.tierFit(
             preset: .qwen4_35B_A3B, quant: "UD-Q8_K_XL", physicalRAMBytes: 96 * gib, wiredLimitMB: 0)
         #expect(q4 == .fitsBestKV(.nvfp4) && q4.label == "Fits")

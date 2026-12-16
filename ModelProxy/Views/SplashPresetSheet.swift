@@ -19,6 +19,7 @@ struct SplashPresetSheet: View {
     @State private var visionEnabled: Bool
     @State private var dflash2Enabled: Bool
     @State private var engramMode: SplashEngramMode
+    @State private var kvCache: SplashKVChoice
     @State private var customName: String
     @State private var nameEditedManually: Bool
     @State private var extraArgsRaw: String
@@ -51,6 +52,7 @@ struct SplashPresetSheet: View {
             _visionEnabled = State(initialValue: binding.visionEnabled)
             _dflash2Enabled = State(initialValue: binding.dflash2Enabled)
             _engramMode = State(initialValue: binding.engramMode)
+            _kvCache = State(initialValue: binding.kvCache)
             let defaultTitle = "\(preset.name) (\(binding.quant))"
             _customName = State(initialValue: existing.name)
             _nameEditedManually = State(initialValue: existing.name != defaultTitle)
@@ -67,6 +69,7 @@ struct SplashPresetSheet: View {
             _visionEnabled = State(initialValue: rec.binding.visionEnabled)
             _dflash2Enabled = State(initialValue: rec.binding.dflash2Enabled)
             _engramMode = State(initialValue: rec.binding.engramMode)
+            _kvCache = State(initialValue: rec.binding.kvCache)
             _customName = State(initialValue: "\(preset.name) (\(rec.binding.quant))")
             _nameEditedManually = State(initialValue: false)
             _extraArgsRaw = State(initialValue: "")
@@ -79,12 +82,17 @@ struct SplashPresetSheet: View {
     }
 
     private var currentBinding: SplashPresetBinding {
-        SplashPresetBinding(
-            presetID: currentPreset.id,
-            quant: quant,
-            visionEnabled: visionEnabled,
-            dflash2Enabled: dflash2Enabled,
-            engramMode: currentPreset.supportsEngram ? engramMode : .auto)
+        // The picker's choice; a `--kv-format` typed under Extra args wins at
+        // the engine, so that format is judged instead.
+        Self.judgedBinding(
+            base: SplashPresetBinding(
+                presetID: currentPreset.id,
+                quant: quant,
+                visionEnabled: visionEnabled,
+                dflash2Enabled: dflash2Enabled,
+                engramMode: currentPreset.supportsEngram ? engramMode : .auto,
+                kvCache: kvCache),
+            extraArgs: SplashProfile.parseExtraArgs(extraArgsRaw))
     }
 
     private var recommendation: SplashVRAMAdvisor.Recommendation {
@@ -104,6 +112,15 @@ struct SplashPresetSheet: View {
     private var resolvedKVFormat: SplashKVFormat {
         SplashVRAMAdvisor.resolveKVFormat(
             preset: currentPreset, binding: currentBinding, ceilingBytes: ceilingBytes)
+    }
+
+    /// The option Auto resolves to on this Mac, whatever the picker says
+    /// (spec 2026-12-15 §4.5): the row that carries the ★.
+    private var autoKVFormat: SplashKVFormat {
+        var auto = currentBinding
+        auto.kvCache = .auto
+        return SplashVRAMAdvisor.resolveKVFormat(
+            preset: currentPreset, binding: auto, ceilingBytes: ceilingBytes)
     }
 
     private var ceilingBytes: Int64 {
@@ -175,6 +192,7 @@ struct SplashPresetSheet: View {
                     visionEnabled = rec.binding.visionEnabled
                     dflash2Enabled = rec.binding.dflash2Enabled
                     engramMode = rec.binding.engramMode
+                    kvCache = rec.binding.kvCache
                     syncAutoName()
                 })
             ) {
@@ -207,6 +225,7 @@ struct SplashPresetSheet: View {
                     visionEnabled = rec.visionEnabled
                     dflash2Enabled = rec.dflash2Enabled
                     engramMode = rec.engramMode
+                    kvCache = rec.kvCache
                     syncAutoName()
                 }
                 .disabled(matchesRecommendation)
@@ -222,7 +241,10 @@ struct SplashPresetSheet: View {
                 ForEach(currentPreset.quants) { q in
                     let sizeStr = Self.byteString(q.totalDiskBytes)
                     let star = (q.id == recommendation.binding.quant) ? " ★" : ""
-                    Text("\(q.label) (\(sizeStr))\(star)").tag(q.id)
+                    let fit = SplashVRAMAdvisor.tierFit(
+                        preset: currentPreset, quant: q.id,
+                        physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB)
+                    Text("\(q.label) (\(sizeStr)) — \(fit.label)\(star)").tag(q.id)
                 }
             }
 
@@ -282,6 +304,14 @@ struct SplashPresetSheet: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            Picker("KV cache", selection: $kvCache) {
+                ForEach(Self.kvOptions(preset: currentPreset, resolved: autoKVFormat)) { option in
+                    Text(option.label).tag(option.choice)
+                }
+            }
+            Text("KV cache fidelity on long contexts. Auto serves the best format that fits this Mac's GPU memory; a --kv-format in Extra args wins over this picker.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -454,6 +484,39 @@ struct SplashPresetSheet: View {
 
     nonisolated private static func memString(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .memory)
+    }
+
+    /// One row of the KV cache picker (spec 2026-12-15 §4.5).
+    nonisolated struct KVOption: Equatable, Identifiable, Sendable {
+        let choice: SplashKVChoice
+        let label: String
+        var id: String { choice.rawValue }
+    }
+
+    /// Picker rows: Auto names the format it resolves to, each format shows
+    /// its size at the model's native context, and the format Auto resolves to
+    /// carries the ★.
+    nonisolated static func kvOptions(preset: SplashPreset, resolved: SplashKVFormat) -> [KVOption] {
+        var rows = [KVOption(choice: .auto, label: "Auto (resolves to \(resolved.label))")]
+        for format in preset.kvFormats {
+            let size = String(format: "%.1f GB", Double(preset.kvBytes(for: format) ?? 0) / Double(SplashVRAMAdvisor.gib))
+            let star = (format == resolved) ? " ★" : ""
+            rows.append(KVOption(
+                choice: SplashKVChoice(format),
+                label: "\(format.label) · \(size) at \(preset.contextLabel)\(star)"))
+        }
+        return rows
+    }
+
+    /// The binding the sheet judges: the one on screen, with a `--kv-format`
+    /// pinned in Extra args applied, since the engine serves that format
+    /// whatever the picker says.
+    nonisolated static func judgedBinding(
+        base: SplashPresetBinding, extraArgs: [String]
+    ) -> SplashPresetBinding {
+        var b = base
+        if let pinned = SplashKVChoice(overrideIn: extraArgs) { b.kvCache = pinned }
+        return b
     }
 
     nonisolated static func breakdownLine(

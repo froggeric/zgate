@@ -75,6 +75,34 @@ import Testing
         #expect(SplashProfile.parseExtraArgs("  ") == [])
     }
 
+    /// A `--kv-format` pinned in extra args wins at the engine, so the tab's
+    /// notice follows it (spec 2026-12-15 §5).
+    @Test func activePresetIssuesFollowAKVFormatPinnedInExtraArgs() {
+        let manager = SplashManager(
+            binaryPathProvider: { URL(fileURLWithPath: "/nonexistent") },
+            clock: ManualSplashClock(), probe: { _ in false })
+        var profile = SplashProfile.fromPreset(SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL"))!
+        let roomy: UInt64 = 96 * 1_073_741_824
+
+        var settings = SplashSettings(keepRunning: false, activeProfileID: profile.id, profiles: [profile])
+        let auto = SplashTabModel(manager: manager, settings: settings, persist: { _ in })
+        #expect(auto.activePresetIssues(installedVersion: nil, chip: nil, wiredLimitMB: 0, physicalRAMBytes: roomy).isEmpty)
+
+        profile.extraArgs = ["--kv-format=int8"]
+        settings.profiles = [profile]
+        let pinned = SplashTabModel(manager: manager, settings: settings, persist: { _ in })
+        #expect(pinned.activePresetIssues(installedVersion: nil, chip: nil, wiredLimitMB: 0, physicalRAMBytes: roomy)
+            == [.kvCacheBelowBest(format: .int8, best: .bf16)])
+    }
+
+    @Test func customProfileKVLineOnlyForProfilesWithoutAPreset() {
+        let custom = SplashProfile(name: "c", model: "local/x")
+        #expect(SplashTabModel.customProfileKVLine(custom)
+            == "KV cache: engine default (INT8) — add --kv-format bf16 to extra arguments to change it")
+        let preset = SplashProfile.fromPreset(SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL"))!
+        #expect(SplashTabModel.customProfileKVLine(preset) == nil)
+    }
+
     @Test func installLineComposes() {
         #expect(SplashTabModel.installLine(
             chip: "M2 Max", variant: "fork", repo: "paperniuk/splash",

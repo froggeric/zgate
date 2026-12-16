@@ -106,8 +106,11 @@ final class SplashTabModel {
         physicalRAMBytes: UInt64 = SplashVRAMAdvisor.systemMemoryBytes()
     ) -> [SplashVRAMAdvisor.CompatibilityIssue] {
         guard let active = settings().activeProfile,
-              let binding = active.preset,
-              let preset = SplashPreset.find(id: binding.presetID) else { return [] }
+              let stored = active.preset,
+              let preset = SplashPreset.find(id: stored.presetID) else { return [] }
+        // A `--kv-format` pinned in extra args wins at the engine; judge that format.
+        var binding = stored
+        if let pinned = SplashKVChoice(overrideIn: active.extraArgs) { binding.kvCache = pinned }
         return SplashVRAMAdvisor.compatibilityIssues(
             preset: preset,
             binding: binding,
@@ -115,6 +118,13 @@ final class SplashTabModel {
             wiredLimitMB: wiredLimitMB,
             chip: chip,
             installedSplashVersion: installedVersion)
+    }
+
+    /// Spec 2026-12-15 §4.2: custom profiles get no KV flag (their geometry is
+    /// unknown), so the tab says how to change the engine default.
+    static func customProfileKVLine(_ profile: SplashProfile) -> String? {
+        guard profile.preset == nil else { return nil }
+        return "KV cache: engine default (INT8) — add --kv-format bf16 to extra arguments to change it"
     }
 
     func canStartActiveProfile(
@@ -509,7 +519,7 @@ struct SplashTabView: View {
                 HStack {
                     Menu("Add from Preset…") {
                         ForEach(SplashPreset.catalog) { preset in
-                            Button("\(preset.name) — \(preset.contextLength >= 1_000_000 ? "1M ctx" : "262K ctx")") {
+                            Button("\(preset.name) — \(preset.contextLabel)") {
                                 presetSheet = .create(presetID: preset.id)
                             }
                         }
@@ -526,6 +536,12 @@ struct SplashTabView: View {
 
     @ViewBuilder
     private func activePresetStatusRows(_ m: SplashTabModel) -> some View {
+        if let active = m.settings().activeProfile,
+           let line = SplashTabModel.customProfileKVLine(active) {
+            Text(line)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
         if let active = m.settings().activeProfile,
            let binding = active.preset,
            let preset = SplashPreset.find(id: binding.presetID) {
