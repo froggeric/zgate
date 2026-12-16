@@ -147,19 +147,19 @@ import Testing
 
     // MARK: - VRAM recommender across Mac Unified Memory tiers
 
-    @Test func recommenderRespectsChipEightBitGateAndEngramOffload() {
-        // 96 GB M2 Max (fork): caps at UD-Q6_K_XL (never 8-bit on fork); Qwen4 keeps full Engram in RAM.
+    @Test func recommendsEightBitOnEveryChip() {
+        // 96 GB M2 Max (fork): 8-bit is allowed on every chip (spec 2026-12-15 §4.1) → UD-Q8_K_XL.
         let m2Max96_q38 = SplashVRAMAdvisor.recommend(
             preset: .qwen38_27B, physicalRAMBytes: 96 * gib, wiredLimitMB: 0, chip: .forkM1M2)
-        #expect(m2Max96_q38.binding.quant == "UD-Q6_K_XL")
+        #expect(m2Max96_q38.binding.quant == "UD-Q8_K_XL")
         #expect(m2Max96_q38.binding.visionEnabled && m2Max96_q38.binding.dflash2Enabled)
 
         let m2Max96_q4 = SplashVRAMAdvisor.recommend(
             preset: .qwen4_35B_A3B, physicalRAMBytes: 96 * gib, wiredLimitMB: 0, chip: .forkM1M2)
-        #expect(m2Max96_q4.binding.quant == "UD-Q6_K_XL")
+        #expect(m2Max96_q4.binding.quant == "UD-Q8_K_XL")
         #expect(m2Max96_q4.binding.engramMode == .auto)
 
-        // 96 GB M3 Max (official): 8-bit unlocked → UD-Q8_K_XL!
+        // 96 GB M3 Max (official): the same UD-Q8_K_XL.
         let m3Max96_q38 = SplashVRAMAdvisor.recommend(
             preset: .qwen38_27B, physicalRAMBytes: 96 * gib, wiredLimitMB: 0, chip: .officialM3Plus)
         #expect(m3Max96_q38.binding.quant == "UD-Q8_K_XL")
@@ -193,9 +193,9 @@ import Testing
         #expect(mac24_q38.binding.quant == "UD-Q3_K_XL")
     }
 
-    // MARK: - Compatibility gates (Qwen4 Splash >= 1.7.6, M1/M2 8-bit warning)
+    // MARK: - Compatibility gates (Qwen4 Splash >= 1.7.6)
 
-    @Test func compatibilityGatesQwen4OnOlderForkAndWarnsEightBit() {
+    @Test func compatibilityGatesQwen4OnOlderFork() {
         let q4Binding = SplashPresetBinding(presetID: "qwen4-35b-a3b", quant: "UD-Q8_K_XL")
 
         let oldForkIssues = SplashVRAMAdvisor.compatibilityIssues(
@@ -212,12 +212,8 @@ import Testing
             return false
         })
         #expect(oldForkIssues.contains { $0.blocksStart })
-        #expect(oldForkIssues.contains {
-            if case .forkEightBitWarning("UD-Q8_K_XL") = $0 { return true }
-            return false
-        })
 
-        // Once fork updates to 1.7.6-m1 and quant is UD-Q6_K_XL, zero issues on 96 GB!
+        // Once fork updates to 1.7.6-m1 and the quant fits, zero issues on 96 GB.
         let updatedForkIssues = SplashVRAMAdvisor.compatibilityIssues(
             preset: .qwen4_35B_A3B,
             binding: SplashPresetBinding(presetID: "qwen4-35b-a3b", quant: "UD-Q6_K_XL"),

@@ -136,7 +136,6 @@ nonisolated struct SplashQuantOption: Equatable, Sendable, Identifiable {
     let id: String
     let label: String
     let summary: String
-    let isEightBit: Bool
     /// Main model backbone bytes (excluding separable Engram shard when sharded).
     let backboneBytes: Int64
     /// Per-Layer N-gram Embedding ("Engram" / PLE) shard bytes; 0 for dense models.
@@ -314,8 +313,7 @@ nonisolated extension SplashPreset {
             SplashQuantOption(
                 id: "UD-Q3_K_XL",
                 label: "UD-Q3_K_XL · Dynamic 3-bit XL",
-                summary: "Compact dynamic 3-bit for 24–32 GB Macs",
-                isEightBit: false,
+                summary: "Compact dynamic 3-bit",
                 backboneBytes: 13_146_393_504,
                 engramBytes: 0,
                 files: [
@@ -329,8 +327,7 @@ nonisolated extension SplashPreset {
             SplashQuantOption(
                 id: "UD-Q4_K_M",
                 label: "UD-Q4_K_M · Dynamic 4-bit M",
-                summary: "Fast, compact 4-bit dynamic quant for 32 GB+ Macs",
-                isEightBit: false,
+                summary: "Fast, compact 4-bit dynamic quant",
                 backboneBytes: 16_564_259_744,
                 engramBytes: 0,
                 files: [
@@ -344,8 +341,7 @@ nonisolated extension SplashPreset {
             SplashQuantOption(
                 id: "UD-Q4_K_XL",
                 label: "UD-Q4_K_XL · Dynamic 4-bit XL",
-                summary: "Calibrated 4-bit XL sweet spot for 36–48 GB Macs",
-                isEightBit: false,
+                summary: "Calibrated 4-bit XL sweet spot",
                 backboneBytes: 17_659_407_264,
                 engramBytes: 0,
                 files: [
@@ -359,8 +355,7 @@ nonisolated extension SplashPreset {
             SplashQuantOption(
                 id: "UD-Q5_K_XL",
                 label: "UD-Q5_K_XL · Dynamic 5-bit XL",
-                summary: "High-accuracy 5-bit dynamic quant for 48–64 GB Macs",
-                isEightBit: false,
+                summary: "High-accuracy 5-bit dynamic quant",
                 backboneBytes: 20_976_962_464,
                 engramBytes: 0,
                 files: [
@@ -374,8 +369,7 @@ nonisolated extension SplashPreset {
             SplashQuantOption(
                 id: "UD-Q6_K_XL",
                 label: "UD-Q6_K_XL · Dynamic 6-bit XL",
-                summary: "Near-lossless coding/agentic quality; top fork-safe tier for 64 GB+ Macs",
-                isEightBit: false,
+                summary: "Near-lossless coding and agentic quality",
                 backboneBytes: 25_299_061_664,
                 engramBytes: 0,
                 files: [
@@ -389,8 +383,7 @@ nonisolated extension SplashPreset {
             SplashQuantOption(
                 id: "Q8_0",
                 label: "Q8_0 · Standard 8-bit",
-                summary: "Uniform 8-bit quant (check splash-m1 fork compatibility on M1/M2)",
-                isEightBit: true,
+                summary: "Uniform 8-bit, all tensors",
                 backboneBytes: 29_047_086_048,
                 engramBytes: 0,
                 files: [
@@ -404,8 +397,7 @@ nonisolated extension SplashPreset {
             SplashQuantOption(
                 id: "UD-Q8_K_XL",
                 label: "UD-Q8_K_XL · Dynamic 8-bit XL",
-                summary: "Maximum-precision dynamic 8-bit for 64–96 GB+ M3+ Macs",
-                isEightBit: true,
+                summary: "Maximum-precision dynamic 8-bit",
                 backboneBytes: 31_457_991_680,
                 engramBytes: 0,
                 files: [
@@ -477,8 +469,7 @@ nonisolated extension SplashPreset {
             SplashQuantOption(
                 id: "UD-Q3_K_XL",
                 label: "UD-Q3_K_XL · Dynamic 3-bit XL",
-                summary: "Compact dynamic 3-bit + IQ4_NL Engram (best with SSD offload on 24–36 GB Macs)",
-                isEightBit: false,
+                summary: "Compact dynamic 3-bit + IQ4_NL Engram (best with SSD offload)",
                 backboneBytes: 19_360_743_520,
                 engramBytes: 11_520_258_240,
                 files: qwen4Shards(
@@ -490,8 +481,7 @@ nonisolated extension SplashPreset {
             SplashQuantOption(
                 id: "UD-Q4_K_M",
                 label: "UD-Q4_K_M · Dynamic 4-bit M",
-                summary: "Balanced dynamic 4-bit + IQ4_NL Engram for 36–48 GB+ Macs",
-                isEightBit: false,
+                summary: "Balanced dynamic 4-bit + IQ4_NL Engram",
                 backboneBytes: 23_664_328_800,
                 engramBytes: 11_520_258_240,
                 files: qwen4Shards(
@@ -503,8 +493,7 @@ nonisolated extension SplashPreset {
             SplashQuantOption(
                 id: "UD-Q4_K_XL",
                 label: "UD-Q4_K_XL · Dynamic 4-bit XL",
-                summary: "Calibrated 4-bit XL + IQ4_NL Engram (fits 36–48 GB w/ SSD offload, 64 GB+ full RAM)",
-                isEightBit: false,
+                summary: "Calibrated 4-bit XL + IQ4_NL Engram",
                 backboneBytes: 24_719_106_144,
                 engramBytes: 11_520_258_240,
                 files: qwen4Shards(
@@ -516,8 +505,7 @@ nonisolated extension SplashPreset {
             SplashQuantOption(
                 id: "UD-Q5_K_XL",
                 label: "UD-Q5_K_XL · Dynamic 5-bit XL",
-                summary: "High-accuracy 5-bit XL + Q5_1 Engram for 64 GB+ Macs",
-                isEightBit: false,
+                summary: "High-accuracy 5-bit XL + Q5_1 Engram",
                 backboneBytes: 27_838_636_640,
                 engramBytes: 15_360_344_256,
                 files: qwen4Shards(
@@ -529,8 +517,7 @@ nonisolated extension SplashPreset {
             SplashQuantOption(
                 id: "UD-Q6_K_XL",
                 label: "UD-Q6_K_XL · Dynamic 6-bit XL",
-                summary: "Near-lossless 6-bit XL + Q8_0 Engram; top fork-safe tier (64 GB w/ offload, 96 GB+ full RAM)",
-                isEightBit: false,
+                summary: "Near-lossless coding and agentic quality + Q8_0 Engram",
                 backboneBytes: 30_450_999_392,
                 engramBytes: 21_760_487_616,
                 files: qwen4Shards(
@@ -542,8 +529,7 @@ nonisolated extension SplashPreset {
             SplashQuantOption(
                 id: "Q8_0",
                 label: "Q8_0 · Standard 8-bit",
-                summary: "Uniform 8-bit + Q8_0 Engram (check splash-m1 fork compatibility on M1/M2)",
-                isEightBit: true,
+                summary: "Uniform 8-bit, all tensors + Q8_0 Engram",
                 backboneBytes: 38_232_743_776,
                 engramBytes: 21_760_487_616,
                 files: qwen4Shards(
@@ -555,8 +541,7 @@ nonisolated extension SplashPreset {
             SplashQuantOption(
                 id: "UD-Q8_K_XL",
                 label: "UD-Q8_K_XL · Dynamic 8-bit XL",
-                summary: "Maximum-precision dynamic 8-bit + Q8_0 Engram for 96–128 GB+ M3+ Macs",
-                isEightBit: true,
+                summary: "Maximum-precision dynamic 8-bit + Q8_0 Engram",
                 backboneBytes: 40_530_169_952,
                 engramBytes: 21_760_487_616,
                 files: qwen4Shards(

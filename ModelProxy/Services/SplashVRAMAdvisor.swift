@@ -29,15 +29,12 @@ nonisolated enum SplashVRAMAdvisor {
     enum CompatibilityIssue: Equatable, Sendable, Identifiable {
         /// Hard gate on Start (pre-downloading to disk remains allowed).
         case splashVersionTooOld(required: String, installed: String, isFork: Bool)
-        /// Advisory warning on M1/M2 fork when an 8-bit quant is chosen.
-        case forkEightBitWarning(quant: String)
         /// Selected configuration exceeds current Metal wired memory ceiling.
         case exceedsVRAMCeiling(requiredBytes: Int64, ceilingBytes: Int64, fitsIfWiredLimitRaised: Bool)
 
         var id: String {
             switch self {
             case .splashVersionTooOld(let req, let inst, _): return "ver-\(req)-\(inst)"
-            case .forkEightBitWarning(let q): return "fork8-\(q)"
             case .exceedsVRAMCeiling(let r, let c, _): return "vram-\(r)-\(c)"
             }
         }
@@ -54,8 +51,6 @@ nonisolated enum SplashVRAMAdvisor {
                     return "Requires Splash \(required)+ (installed fork: \(installed)). You can download files to your SSD now; serving unlocks automatically once paperniuk/splash updates to \(required)+."
                 }
                 return "Requires Splash \(required)+ (installed: \(installed)). Click Update in the Binary section above before starting."
-            case .forkEightBitWarning(let quant):
-                return "\(quant) is an 8-bit quant — the M1/M2 splash-m1 fork may not support all 8-bit kernels yet. UD-Q6_K_XL is recommended on M1/M2."
             case .exceedsVRAMCeiling(let req, let ceil, let fitsRaised):
                 let reqStr = ByteCountFormatter.string(fromByteCount: req, countStyle: .memory)
                 let ceilStr = ByteCountFormatter.string(fromByteCount: ceil, countStyle: .memory)
@@ -112,7 +107,7 @@ nonisolated enum SplashVRAMAdvisor {
     }
 
     /// Picks the highest-quality Unsloth Dynamic (`UD-*`) configuration that fits
-    /// within the Mac's effective GPU VRAM ceiling, respecting M1/M2 fork 8-bit limits.
+    /// within the Mac's effective GPU VRAM ceiling; 8-bit tiers are allowed on every chip.
     static func recommend(
         preset: SplashPreset,
         physicalRAMBytes: UInt64 = systemMemoryBytes(),
@@ -156,11 +151,10 @@ nonisolated enum SplashVRAMAdvisor {
         ceilingBytes: Int64,
         chip: SplashChip?
     ) -> (binding: SplashPresetBinding, estimate: VRAMEstimate, ceilingBytes: Int64, reason: String) {
-        let allowEightBit = (chip == .officialM3Plus)
-        // Prefer calibrated UD-* tiers from highest precision downward; exclude Q8_0
-        // from auto-pick because UD-Q8_K_XL / UD-Q6_K_XL offer superior dynamic allocation.
+        // UD-* tiers only, best first; Q8_0 stays out because UD-Q8_K_XL /
+        // UD-Q6_K_XL allocate better. 8-bit is allowed on every chip (spec 2026-12-15 §4.1).
         let orderedQuants = preset.quants
-            .filter { $0.id.hasPrefix("UD-") && (allowEightBit || !$0.isEightBit) }
+            .filter { $0.id.hasPrefix("UD-") }
             .reversed()
 
         // Pass 1 keeps at least a 2 GiB RAM row-cache for Engram tables so a
@@ -178,7 +172,7 @@ nonisolated enum SplashVRAMAdvisor {
                     visionEnabled: true, dflash2Enabled: true, engramMode: mode)
                 if let est = estimate(preset: preset, binding: b, kvHeadroomBytes: defaultKVHeadroomBytes),
                    est.totalBytes <= ceilingBytes {
-                    let reason = describeChoice(preset: preset, binding: b, chip: chip)
+                    let reason = describeChoice(preset: preset, binding: b)
                     return (b, est, ceilingBytes, reason)
                 }
             }
@@ -221,13 +215,9 @@ nonisolated enum SplashVRAMAdvisor {
 
     private static func describeChoice(
         preset: SplashPreset,
-        binding: SplashPresetBinding,
-        chip: SplashChip?
+        binding: SplashPresetBinding
     ) -> String {
         var parts = ["Best fit for local VRAM"]
-        if chip != .officialM3Plus, binding.quant == "UD-Q6_K_XL" {
-            parts.append("capped at 6-bit for M1/M2 fork compatibility")
-        }
         if preset.supportsEngram {
             if binding.engramMode == .auto {
                 parts.append("full Engram in RAM (no SSD read bottleneck)")
@@ -238,7 +228,7 @@ nonisolated enum SplashVRAMAdvisor {
         return parts.joined(separator: " · ")
     }
 
-    /// Evaluates version, fork, and memory diagnostics for a preset configuration.
+    /// Evaluates version and memory diagnostics for a preset configuration.
     static func compatibilityIssues(
         preset: SplashPreset,
         binding: SplashPresetBinding,
@@ -257,12 +247,6 @@ nonisolated enum SplashVRAMAdvisor {
             let reqStr = minVer.map(String.init).joined(separator: ".")
             issues.append(.splashVersionTooOld(
                 required: reqStr, installed: installedRaw, isFork: chip != .officialM3Plus))
-        }
-
-        if chip != .officialM3Plus,
-           let q = preset.quantOption(id: binding.quant),
-           q.isEightBit {
-            issues.append(.forkEightBitWarning(quant: q.id))
         }
 
         let ceiling = effectiveVRAMCeilingBytes(

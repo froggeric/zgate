@@ -32,7 +32,7 @@ import Testing
         #expect(active.draftModel == nil)
         #expect(active.mmproj == nil)
         #expect(active.preset?.presetID == "qwen3.8-27b")
-        #expect(active.preset?.quant == "UD-Q6_K_XL")
+        #expect(active.preset?.quant == "UD-Q8_K_XL")
         #expect(seeded.storage?.cacheDir == nil)
 
         var customStorage = seeded.storage ?? SplashStorage()
@@ -44,7 +44,7 @@ import Testing
         #expect(argv == [
             "serve",
             "--model", "local/qwen3.8-27b",
-            "--model-dir", "/Volumes/ssd/ai/llm-models/Qwen3.8-27B/Qwen3.8-27B-UD-Q6_K_XL.gguf",
+            "--model-dir", "/Volumes/ssd/ai/llm-models/Qwen3.8-27B/Qwen3.8-27B-UD-Q8_K_XL.gguf",
             "--draft-model", "/Volumes/ssd/ai/llm-models/Qwen3.8-27B/DFlash2",
             "--mmproj", "/Volumes/ssd/ai/llm-models/Qwen3.8-27B/mmproj-BF16.gguf",
             "--persistent-cache",
