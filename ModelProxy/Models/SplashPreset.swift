@@ -65,33 +65,87 @@ nonisolated enum SplashEngramMode: String, Codable, CaseIterable, Equatable, Sen
     }
 }
 
+// MARK: - KV cache format
+
+/// Splash's `--kv-format` (spec 2026-12-15 §4.2); raw values are the flag's.
+nonisolated enum SplashKVFormat: String, Codable, CaseIterable, Equatable, Sendable, Identifiable {
+    case bf16
+    case int8
+    case nvfp4
+
+    var id: String { rawValue }
+
+    /// Upper-case form for labels and notices ("BF16").
+    var label: String { rawValue.uppercased() }
+}
+
+/// The KV cache choice stored on a preset binding. `auto` lets the advisor
+/// serve the best format that fits; a binding saved before the field existed
+/// decodes as `auto`.
+nonisolated enum SplashKVChoice: String, Codable, CaseIterable, Equatable, Sendable, Identifiable {
+    case auto
+    case bf16
+    case int8
+    case nvfp4
+
+    var id: String { rawValue }
+
+    init(_ format: SplashKVFormat) {
+        self = SplashKVChoice(rawValue: format.rawValue) ?? .auto
+    }
+
+    /// The format this choice names; nil for `auto`.
+    var format: SplashKVFormat? {
+        SplashKVFormat(rawValue: rawValue)
+    }
+
+    /// The format `extraArgs` pins, in the `--flag X` or `--flag=X` form
+    /// (the last one wins, as at the engine); nil when `extraArgs` name none.
+    init?(overrideIn extraArgs: [String]) {
+        var raw: String?
+        for (i, arg) in extraArgs.enumerated() {
+            if arg == "--kv-format", i + 1 < extraArgs.count { raw = extraArgs[i + 1] }
+            if arg.hasPrefix("--kv-format=") { raw = String(arg.dropFirst("--kv-format=".count)) }
+        }
+        guard let value = raw?.trimmingCharacters(in: .whitespaces),
+              value.lowercased() != "auto",
+              let choice = SplashKVChoice(rawValue: value) else { return nil }
+        self = choice
+    }
+}
+
 // MARK: - Persisted preset binding on SplashProfile
 
 /// Binds a `SplashProfile` to a built-in preset so quant, Vision, DFlash2,
-/// and Engram settings resolve dynamically against `SplashStorage.modelsDirectory`.
+/// Engram settings and the KV cache format resolve dynamically against
+/// `SplashStorage.modelsDirectory`.
 nonisolated struct SplashPresetBinding: Codable, Equatable, Sendable {
     var presetID: String
     var quant: String
     var visionEnabled: Bool
     var dflash2Enabled: Bool
     var engramMode: SplashEngramMode
+    /// KV cache format; `auto` follows the advisor (spec 2026-12-15 §4.2).
+    var kvCache: SplashKVChoice
 
     init(
         presetID: String,
         quant: String,
         visionEnabled: Bool = true,
         dflash2Enabled: Bool = true,
-        engramMode: SplashEngramMode = .auto
+        engramMode: SplashEngramMode = .auto,
+        kvCache: SplashKVChoice = .auto
     ) {
         self.presetID = presetID
         self.quant = quant
         self.visionEnabled = visionEnabled
         self.dflash2Enabled = dflash2Enabled
         self.engramMode = engramMode
+        self.kvCache = kvCache
     }
 
     enum CodingKeys: String, CodingKey {
-        case presetID, quant, visionEnabled, dflash2Enabled, engramMode
+        case presetID, quant, visionEnabled, dflash2Enabled, engramMode, kvCache
     }
 
     init(from decoder: Decoder) throws {
@@ -101,6 +155,7 @@ nonisolated struct SplashPresetBinding: Codable, Equatable, Sendable {
         visionEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .visionEnabled)) ?? true
         dflash2Enabled = (try? c.decodeIfPresent(Bool.self, forKey: .dflash2Enabled)) ?? true
         engramMode = (try? c.decodeIfPresent(SplashEngramMode.self, forKey: .engramMode)) ?? .auto
+        kvCache = (try? c.decodeIfPresent(SplashKVChoice.self, forKey: .kvCache)) ?? .auto
     }
 }
 
@@ -170,6 +225,12 @@ nonisolated struct SplashPreset: Equatable, Sendable, Identifiable {
     let folderName: String
     let architectureSummary: String
     let contextLength: Int
+    /// KV cache formats in fidelity order; the first is the model's best
+    /// (BF16 for Qwen 3.8 27B, NVFP4 for Qwen 4 35B-A3B — spec 2026-12-15 §4.2).
+    let kvFormats: [SplashKVFormat]
+    /// KV cache bytes per token per format, from GGUF geometry and calibrated
+    /// against `/status` (spec §4.7).
+    let kvBytesPerToken: [SplashKVFormat: Double]
     let supportsEngram: Bool
     /// Minimum Splash semver (`[1, 7, 6]` for Qwen 4); nil when all supported Splash builds run it.
     let minimumSplashVersion: [Int]?
@@ -191,6 +252,23 @@ nonisolated struct SplashPreset: Equatable, Sendable, Identifiable {
 
     func quantOption(id quantID: String) -> SplashQuantOption? {
         quants.first { $0.id == quantID }
+    }
+
+    /// KV cache bytes one format needs at `contextTokens` (the preset's window
+    /// by default): `ceil(bytesPerToken × tokens)`; nil for a format this
+    /// model does not offer.
+    func kvBytes(for format: SplashKVFormat, contextTokens: Int? = nil) -> Int64? {
+        guard let perToken = kvBytesPerToken[format] else { return nil }
+        return Int64((perToken * Double(contextTokens ?? contextLength)).rounded(.up))
+    }
+
+    /// "262K ctx" / "1M ctx": thousands and millions of tokens, as the menu
+    /// has always shown them (262,144 prints 262K, not 256K).
+    var contextLabel: String { Self.contextLabel(contextLength) }
+
+    static func contextLabel(_ tokens: Int) -> String {
+        if tokens >= 1_000_000 { return "\(tokens / 1_000_000)M ctx" }
+        return "\(tokens / 1_000)K ctx"
     }
 
     func presetRoot(modelsDirectory: String) -> URL {
@@ -307,6 +385,8 @@ nonisolated extension SplashPreset {
         folderName: "Qwen3.8-27B",
         architectureSummary: "Dense 27B multimodal · Gated DeltaNet + Attention · 262K native context",
         contextLength: 262_144,
+        kvFormats: [.bf16, .int8],
+        kvBytesPerToken: [.bf16: 65_536, .int8: 32_768],
         supportsEngram: false,
         minimumSplashVersion: nil,
         quants: [
@@ -462,7 +542,9 @@ nonisolated extension SplashPreset {
         servedModelID: "local/qwen4-35b-a3b",
         folderName: "Qwen4-35B-A3B",
         architectureSummary: "MoE 35B (3.8B active) + 20.5B Engram/PLE · Gated DeltaNet + QSA · 1M native context",
-        contextLength: 1_048_576,
+        contextLength: 1_000_000,
+        kvFormats: [.nvfp4, .bf16, .int8],
+        kvBytesPerToken: [.nvfp4: 6_400, .bf16: 21_120, .int8: 11_040],
         supportsEngram: true,
         minimumSplashVersion: [1, 7, 6],
         quants: [

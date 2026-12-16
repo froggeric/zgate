@@ -89,6 +89,28 @@ import Testing
         #expect(config.splash?.binaryPathOverride == nil)
     }
 
+    @Test func bindingWithoutKVCacheKeyDecodesAsAuto() throws {
+        // The owner's stored bindings carry exactly these five keys (spec 2026-12-15 §5).
+        let stored = #"{"presetID":"qwen3.8-27b","quant":"UD-Q8_K_XL","visionEnabled":true,"dflash2Enabled":true,"engramMode":"auto"}"#
+        #expect(try JSONDecoder().decode(SplashPresetBinding.self, from: Data(stored.utf8)).kvCache == .auto)
+        // A value this build does not know (a future format) is tolerated too.
+        let future = #"{"presetID":"qwen3.8-27b","quant":"UD-Q8_K_XL","kvCache":"fp8"}"#
+        #expect(try JSONDecoder().decode(SplashPresetBinding.self, from: Data(future.utf8)).kvCache == .auto)
+    }
+
+    @Test func kvChoiceRoundTripsThroughTheConfig() throws {
+        var config = AppConfig()
+        var profile = SplashProfile(name: "Q4", model: "local/qwen4-35b-a3b")
+        profile.preset = SplashPresetBinding(
+            presetID: "qwen4-35b-a3b", quant: "UD-Q8_K_XL", engramMode: .auto, kvCache: .nvfp4)
+        config.splash = SplashSettings(keepRunning: false, activeProfileID: profile.id, profiles: [profile])
+        let data = try JSONEncoder.prettyForTest.encode(config)
+        let back = try JSONDecoder().decode(AppConfig.self, from: data)
+        #expect(back.splash == config.splash)
+        #expect(back.splash?.profiles.first?.preset?.kvCache == .nvfp4)
+        #expect(String(decoding: data, as: UTF8.self).contains("\"kvCache\":\"nvfp4\""))
+    }
+
     @Test func makeDefaultSeedsSplash() {
         #expect(AppConfig.makeDefault().splash?.profiles.first?.model == "local/qwen3.8-27b")
     }
