@@ -373,8 +373,8 @@ nonisolated enum SplashVRAMAdvisor {
 
         // Floor (spec §4.4, "as today"): the smallest quant with Engram off,
         // Vision on then off, the best KV format that fits. When nothing fits
-        // the fewest-bytes format goes out anyway: the engine then serves a
-        // smaller window (spec §4.6).
+        // the fewest-bytes format goes out anyway; with the window asked for
+        // explicitly, Splash 1.8.2-m1 then refuses to start (spec §4.6).
         let smallest = preset.quants.first?.id ?? "UD-Q3_K_XL"
         let floorEngram: SplashEngramMode = preset.supportsEngram ? .off : .auto
         for vision in [true, false] {

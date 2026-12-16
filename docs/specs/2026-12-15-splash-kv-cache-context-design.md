@@ -86,7 +86,7 @@ for quant in best … worst:                         // weight precision: gives 
     for kv in preset.kvFormats:                    // fidelity: gives way second, with notice
       Vision on, DFlash2 on → first estimate that fits the ceiling wins
 Floor (as today): smallest quant, Engram off, then Vision off, best KV format that fits,
-returned even when it does not fit (the engine then serves a smaller window, §4.6).
+returned even when it does not fit (with the window asked for explicitly, Splash 1.8.2-m1 then refuses to start; corrected 2026-12-16, §4.6).
 ```
 
 *Dated 2026-12-16 (§4.8): "the ceiling" of the list and the floor above is memory − 8 GB when no wired limit is set, and a pick that fits nowhere is retried at 6 GB.*
@@ -103,7 +103,7 @@ Worked on a 48 GiB Mac (36 GiB ceiling), Qwen 3.8 27B: Q8 and Q6 do not fit at a
 ### 4.6 Context (item 3)
 
 - `SplashPreset.contextLength` becomes the window ZGate serves and writes: 262,144 for Qwen 3.8 27B; **1,000,000** for Qwen 4 35B-A3B (was 1,048,576). 1,000,000 is what Splash's `1M` means and what Claude Code assumes for a `[1m]` id; the 48,576-token difference sits below the compaction threshold. Both are at or below the native window, so YaRN never turns on.
-- `serveArguments` passes `--max-context <contextLength>` (§4.2). If Splash's own budget cannot hold it, the engine serves what fits and `/v1/models` reports the smaller window.
+- `serveArguments` passes `--max-context <contextLength>` (§4.2). If Splash's own budget cannot hold it, the engine refuses to start: with an explicit `--max-context`, Splash 1.8.2-m1 exits with `--max-context 262144 exceeds the 69681 tokens the model and --max-memory allow; omit it or pass at most 69681` (Qwen 3.8 BF16 under a `--max-memory` of the fixed runtime plus a quarter of the KV; verified 2026-12-16). It serves a smaller window only when `--max-context` is omitted. An earlier draft of this line promised a served smaller window. The advisor's fit judgment is what keeps a start alive, and its ceilings sit above the engine's hard budget (its recommended working set less max(1 GiB, 2%), measured the same day) by that margin: a follow-up this plan does not close.
 - The Claude Code settings writer gains one fallback rung: live Splash `context_length` > **active preset's `contextLength`** > `defaultContextWindow`. With Splash down, Qwen 3.8 is now written as a 262,144 window instead of 1M.
 - Menu label: "262K ctx" / "1M ctx" derived from `contextLength` (K = 1024, M = 1,000,000) instead of the literal.
 
