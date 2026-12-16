@@ -444,7 +444,7 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
             try? "".write(toFile: dump, atomically: true, encoding: .utf8)
             let m = SplashManager(
                 binaryPathProvider: { stub }, clock: ManualClock(), probe: { _ in true },
-                launchCeilingBytes: { ceiling })
+                launchCeilingBytes: { _, _ in ceiling })
             m.applySettings(SplashSettings(keepRunning: true, activeProfileID: profile.id, profiles: [profile]))
             await m.start(profile: profile)
             let deadline = Date().addingTimeInterval(10)

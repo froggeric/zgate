@@ -119,8 +119,9 @@ final class SplashManager {
     private let clock: any SplashClock
     private let probe: @Sendable (Int) async -> Bool
     /// GPU memory ceiling a spawn resolves a preset's KV format against
-    /// (spec 2026-12-15 §4.2). Injectable; the default reads the Mac.
-    private let launchCeilingBytes: @Sendable () -> Int64
+    /// (spec 2026-12-15 §4.2): the level that judges the binding being launched
+    /// (owner 2026-12-16). Injectable; the default reads the Mac.
+    private let launchCeilingBytes: @Sendable (SplashPreset, SplashPresetBinding) -> Int64
 
     /// Awaited before spawning when a start may apply a pending splash
     /// update (spec §3.4). Crash relaunch passes applyPendingUpdate: false
@@ -138,10 +139,11 @@ final class SplashManager {
         },
         clock: any SplashClock = SystemSplashClock(),
         probe: @escaping @Sendable (Int) async -> Bool = { await SplashPortProbe.answers(on: $0) },
-        launchCeilingBytes: @escaping @Sendable () -> Int64 = {
-            SplashVRAMAdvisor.effectiveVRAMCeilingBytes(
+        launchCeilingBytes: @escaping @Sendable (SplashPreset, SplashPresetBinding) -> Int64 = {
+            SplashVRAMAdvisor.judgingCeiling(
+                preset: $0, binding: $1,
                 physicalRAMBytes: SplashVRAMAdvisor.systemMemoryBytes(),
-                wiredLimitMB: WiredLimitService.liveWiredLimitMB())
+                wiredLimitMB: WiredLimitService.liveWiredLimitMB()).ceilingBytes
         }
     ) {
         self.binaryPathProvider = binaryPathProvider
@@ -360,16 +362,18 @@ final class SplashManager {
     }
 
     /// Spec 2026-12-15 §4.2: a preset-backed profile serves its preset's window
-    /// and KV format — the binding's choice, else the best that fits the current
-    /// ceiling. A `--kv-format` pinned in `extraArgs` wins at the engine, so it
-    /// is resolved against. Custom profiles get neither flag: their geometry is
-    /// unknown, so their fit cannot be judged.
+    /// and KV format — the binding's choice, else the best that fits the ceiling
+    /// that judges this binding: the first reserve level its plan fits (owner
+    /// 2026-12-16), the same one the sheet and the tab use. A `--kv-format`
+    /// pinned in `extraArgs` wins at the engine, so it is resolved against.
+    /// Custom profiles get neither flag: their geometry is unknown, so their fit
+    /// cannot be judged.
     private func launchContext(_ profile: SplashProfile) -> (kvFormat: SplashKVFormat?, maxContext: Int?) {
         guard let stored = profile.preset,
               let preset = SplashPreset.find(id: stored.presetID) else { return (nil, nil) }
         let binding = stored.applyingKVOverride(from: profile.extraArgs)
         return (SplashVRAMAdvisor.resolveKVFormat(
-                    preset: preset, binding: binding, ceilingBytes: launchCeilingBytes()),
+                    preset: preset, binding: binding, ceilingBytes: launchCeilingBytes(preset, binding)),
                 preset.contextLength)
     }
 

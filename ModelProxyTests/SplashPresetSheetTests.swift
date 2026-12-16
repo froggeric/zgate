@@ -14,8 +14,10 @@ import Testing
         #expect(bf16 == .bf16)
         #expect(SplashPresetSheet.kvOptions(preset: q38, resolved: bf16).map { $0.label } == [
             "Auto (resolves to BF16)", "BF16 · 16.0 GB at 262K ctx ★", "INT8 · 8.1 GB at 262K ctx"])
+        // A 47,000 MiB wired limit on 64 GiB: BF16 does not fit, INT8 does (with no
+        // limit the 56 GiB budget takes BF16 since 2026-12-16).
         let int8 = SplashVRAMAdvisor.resolveKVFormat(
-            preset: q38, binding: q38Q8, physicalRAMBytes: 64 * gib, wiredLimitMB: 0)
+            preset: q38, binding: q38Q8, physicalRAMBytes: 64 * gib, wiredLimitMB: 47_000)
         #expect(int8 == .int8)
         #expect(SplashPresetSheet.kvOptions(preset: q38, resolved: int8).map { $0.label } == [
             "Auto (resolves to INT8)", "BF16 · 16.0 GB at 262K ctx", "INT8 · 8.1 GB at 262K ctx ★"])

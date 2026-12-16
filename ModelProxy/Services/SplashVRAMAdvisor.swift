@@ -43,12 +43,16 @@ nonisolated enum SplashVRAMAdvisor {
         case exceedsVRAMCeiling(requiredBytes: Int64, ceilingBytes: Int64, fitsIfWiredLimitRaised: Bool)
         /// The KV cache runs below the model's best format (spec 2026-12-15 §4.5). Advisory.
         case kvCacheBelowBest(format: SplashKVFormat, best: SplashKVFormat)
+        /// The binding's plan fits only with less than 8 GB left for macOS
+        /// (owner 2026-12-16). Advisory; the ladder stops at 6 GB.
+        case tightMemoryReserve(reserveGB: Int)
 
         var id: String {
             switch self {
             case .splashVersionTooOld(let req, let inst, _): return "ver-\(req)-\(inst)"
             case .exceedsVRAMCeiling(let r, let c, _): return "vram-\(r)-\(c)"
             case .kvCacheBelowBest(let f, let b): return "kv-\(f.rawValue)-\(b.rawValue)"
+            case .tightMemoryReserve(let reserve): return "reserve-\(reserve)"
             }
         }
 
@@ -73,6 +77,8 @@ nonisolated enum SplashVRAMAdvisor {
                 return "Estimated \(reqStr) exceeds available \(ceilStr) GPU memory — pick a smaller quant, enable Engram SSD offload, or turn off Vision."
             case .kvCacheBelowBest(let format, let best):
                 return "KV cache runs at \(format.label) instead of \(best.label) — lower fidelity on long contexts. A lower quant tier or a higher wired limit restores \(best.label)."
+            case .tightMemoryReserve(let reserve):
+                return "\(reserve) GB left for macOS: close most other applications while the model runs."
             }
         }
     }
@@ -100,24 +106,99 @@ nonisolated enum SplashVRAMAdvisor {
         let estimate: VRAMEstimate
         let ceilingBytes: Int64
         let reason: String
-        /// Non-nil when `wiredLimitMB == 0` and raising `iogpu.wired_limit_mb`
-        /// unlocks a better tier, keeps the Engram table in RAM, or restores a
-        /// better KV format.
+        /// GB left for macOS by the budget that judged the pick (owner
+        /// 2026-12-16): 8 whenever a wired limit is set, else the first level
+        /// of `reserveLadderGB` at which a pick that fit nowhere with 8 GB comes to fit.
+        let reserveGB: Int
+        /// Non-nil when `wiredLimitMB == 0` and a plan that fits needs more than
+        /// the 75% of memory ZGate models as macOS's default wiring: names the
+        /// wired limit to set.
         let wiredLimitUpgradeHint: String?
+    }
+
+    /// How a `pickBest` result was reached (spec §4.4). The reason strings say
+    /// it in words; code compares this.
+    enum PickOutcome: Equatable, Sendable {
+        /// A candidate of the ordered list fits the ceiling.
+        case list
+        /// The smallest quant with Engram off fits, Vision on or off.
+        case floor
+        /// Nothing fits: the minimum footprint goes out anyway (spec §4.6).
+        case minimumFootprint
+
+        var fits: Bool { self != .minimumFootprint }
     }
 
     static func systemMemoryBytes() -> UInt64 {
         ProcessInfo.processInfo.physicalMemory
     }
 
-    /// Effective Metal wired allocation ceiling: explicit `iogpu.wired_limit_mb`
-    /// when `> 0`, else macOS's default ~75% of physical Unified Memory.
-    static func effectiveVRAMCeilingBytes(physicalRAMBytes: UInt64, wiredLimitMB: Int) -> Int64 {
+    /// GB left for macOS when no wired limit is set (owner 2026-12-16): 8
+    /// first, then 6 — the lowest level; there is no 4 GB level.
+    static let reserveLadderGB: [Int] = [WiredLimitService.defaultOSReserveGB,
+                                         WiredLimitService.minimumOSReserveGB]
+
+    /// Effective Metal wired allocation ceiling: an explicit `iogpu.wired_limit_mb`
+    /// when `> 0` (the owner's budget, exact), else physical memory minus
+    /// `reserveGB` for macOS.
+    static func ceilingBytes(
+        physicalRAMBytes: UInt64, wiredLimitMB: Int, reserveGB: Int
+    ) -> Int64 {
         let physical = Int64(min(physicalRAMBytes, UInt64(Int64.max)))
         if wiredLimitMB > 0 {
             return min(physical, Int64(wiredLimitMB) * mib)
         }
-        return Int64(Double(physical) * 0.75)
+        return max(0, physical - Int64(reserveGB) * gib)
+    }
+
+    /// Level 0 of the ladder: a wired limit when set, else memory − 8 GB.
+    static func effectiveVRAMCeilingBytes(physicalRAMBytes: UInt64, wiredLimitMB: Int) -> Int64 {
+        ceilingBytes(physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB,
+                     reserveGB: reserveLadderGB[0])
+    }
+
+    /// What macOS wires by default in ZGate's model: ~75% of physical memory.
+    static func defaultWiredBytes(physicalRAMBytes: UInt64) -> Int64 {
+        Int64(Double(Int64(min(physicalRAMBytes, UInt64(Int64.max)))) * 0.75)
+    }
+
+    /// The level that judges a plan (owner 2026-12-16): with a wired limit set
+    /// there is one, the limit; without one, the first level of `reserveLadderGB`
+    /// at which `fits(ceiling)` holds — 8 GB left, then 6 GB. When no level
+    /// holds it, level 0 is returned, so a warning carries the full gap.
+    static func judgingLevel(
+        physicalRAMBytes: UInt64,
+        wiredLimitMB: Int,
+        fits: (Int64) -> Bool
+    ) -> (ceilingBytes: Int64, reserveGB: Int) {
+        let first = reserveLadderGB[0]
+        for level in wiredLimitMB > 0 ? [first] : reserveLadderGB {
+            let ceiling = ceilingBytes(
+                physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB, reserveGB: level)
+            if fits(ceiling) {
+                return (ceiling, level)
+            }
+        }
+        return (ceilingBytes(
+            physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB, reserveGB: first), first)
+    }
+
+    /// The level that judges one binding: the first at which its plan fits —
+    /// the format it names, else any format the model offers. `reserveGB` 6
+    /// means the plan fits only with 6 GB left for macOS.
+    static func judgingCeiling(
+        preset: SplashPreset,
+        binding: SplashPresetBinding,
+        physicalRAMBytes: UInt64,
+        wiredLimitMB: Int
+    ) -> (ceilingBytes: Int64, reserveGB: Int) {
+        judgingLevel(physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB) { ceiling in
+            let named = binding.kvCache.format.flatMap { preset.kvFormats.contains($0) ? $0 : nil }
+            return (named.map { [$0] } ?? preset.kvFormats).contains { format in
+                guard let est = estimate(preset: preset, binding: binding, kvFormat: format) else { return false }
+                return est.totalBytes <= ceiling
+            }
+        }
     }
 
     /// Memory footprint of `binding` with the KV cache in `kvFormat` (spec
@@ -177,8 +258,9 @@ nonisolated enum SplashVRAMAdvisor {
     ) -> SplashKVFormat {
         resolveKVFormat(
             preset: preset, binding: binding,
-            ceilingBytes: effectiveVRAMCeilingBytes(
-                physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB))
+            ceilingBytes: judgingCeiling(
+                preset: preset, binding: binding,
+                physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB).ceilingBytes)
     }
 
     /// Picks the highest-quality Unsloth Dynamic (`UD-*`) configuration that
@@ -190,36 +272,42 @@ nonisolated enum SplashVRAMAdvisor {
         wiredLimitMB: Int = 0,
         chip: SplashChip? = SplashChip.current
     ) -> Recommendation {
-        let ceiling = effectiveVRAMCeilingBytes(
-            physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB)
-        let primary = pickBest(preset: preset, ceilingBytes: ceiling)
-
-        var hint: String?
-        if wiredLimitMB <= 0 {
-            let boostedMB = WiredLimitService.recommendedLimitMB(
-                physicalRAMBytes: physicalRAMBytes, osReserveGB: 8)
-            let boostedCeiling = effectiveVRAMCeilingBytes(
-                physicalRAMBytes: physicalRAMBytes, wiredLimitMB: boostedMB)
-            if boostedCeiling > ceiling {
-                let boosted = pickBest(preset: preset, ceilingBytes: boostedCeiling)
-                if boosted.binding.quant != primary.binding.quant {
-                    hint = "Raising macOS Wired VRAM to \(boostedMB / 1024) GB unlocks \(boosted.binding.quant)."
-                } else if preset.supportsEngram,
-                          primary.binding.engramMode != .auto,
-                          boosted.binding.engramMode == .auto {
-                    hint = "Raising macOS Wired VRAM to \(boostedMB / 1024) GB keeps the full Engram table in RAM without SSD streaming."
-                } else if boosted.kvFormat != primary.kvFormat {
-                    hint = "Raising macOS Wired VRAM to \(boostedMB / 1024) GB restores \(boosted.kvFormat.label) KV cache."
+        var pick = pickBest(preset: preset, ceilingBytes: ceilingBytes(
+            physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB,
+            reserveGB: reserveLadderGB[0]))
+        var reserveGB = reserveLadderGB[0]
+        // No wired limit and nothing fits with 8 GB left (owner 2026-12-16):
+        // try the lower levels and keep the first pick that fits. A plan that
+        // fits at level 0 — list or floor — is never pushed; a minimum-footprint
+        // result again changes nothing: level 0's stays.
+        if wiredLimitMB <= 0, pick.outcome == .minimumFootprint {
+            for level in reserveLadderGB.dropFirst() {
+                let retry = pickBest(preset: preset, ceilingBytes: ceilingBytes(
+                    physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB, reserveGB: level))
+                if retry.outcome.fits {
+                    (pick, reserveGB) = (retry, level)
+                    break
                 }
             }
         }
 
+        // A plan that fits but needs more than macOS wires by default in
+        // ZGate's model: the owner has to raise the wired limit for it.
+        var hint: String?
+        if wiredLimitMB <= 0, pick.outcome.fits,
+           pick.estimate.totalBytes > defaultWiredBytes(physicalRAMBytes: physicalRAMBytes) {
+            let need = Double(pick.estimate.totalBytes) / Double(gib)
+            hint = "This plan needs \(String(format: "%.1f GB", need)); raise the macOS Wired VRAM limit to \(Int(need.rounded(.up))) GB."
+        }
+
         return Recommendation(
-            binding: primary.binding,
-            kvFormat: primary.kvFormat,
-            estimate: primary.estimate,
-            ceilingBytes: ceiling,
-            reason: primary.reason,
+            binding: pick.binding,
+            kvFormat: pick.kvFormat,
+            estimate: pick.estimate,
+            ceilingBytes: ceilingBytes(
+                physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB, reserveGB: reserveGB),
+            reason: pick.reason,
+            reserveGB: reserveGB,
             wiredLimitUpgradeHint: hint)
     }
 
@@ -255,7 +343,7 @@ nonisolated enum SplashVRAMAdvisor {
     private static func pickBest(
         preset: SplashPreset,
         ceilingBytes: Int64
-    ) -> (binding: SplashPresetBinding, kvFormat: SplashKVFormat, estimate: VRAMEstimate, reason: String) {
+    ) -> (binding: SplashPresetBinding, kvFormat: SplashKVFormat, estimate: VRAMEstimate, reason: String, outcome: PickOutcome) {
         // UD-* tiers only, best first; Q8_0 stays out because UD-Q8_K_XL /
         // UD-Q6_K_XL allocate better. 8-bit is allowed on every chip (spec 2026-12-15 §4.1).
         let orderedQuants = preset.quants
@@ -266,7 +354,7 @@ nonisolated enum SplashVRAMAdvisor {
         for q in orderedQuants {
             if let fit = firstFit(preset: preset, quant: q, ceilingBytes: ceilingBytes) {
                 return (fit.binding, fit.kvFormat, fit.estimate,
-                        describeChoice(preset: preset, binding: fit.binding))
+                        describeChoice(preset: preset, binding: fit.binding), outcome: .list)
             }
         }
 
@@ -286,7 +374,7 @@ nonisolated enum SplashVRAMAdvisor {
                 let reason = vision
                     ? "Compact fit for tight Unified Memory"
                     : "Vision disabled (--language-only) to fit within Unified Memory"
-                return (b, kv, est, reason)
+                return (b, kv, est, reason, outcome: .floor)
             }
         }
         let floorBinding = SplashPresetBinding(
@@ -303,9 +391,9 @@ nonisolated enum SplashVRAMAdvisor {
                                  engramRAMBytes: 0, engramDiskBytes: 0, visionBytes: 0,
                                  dflash2Bytes: preset.dflash2RuntimeBytes, kvFormat: floorKV,
                                  kvBytes: 0, contextTokens: preset.contextLength),
-                    minimumReason)
+                    minimumReason, outcome: .minimumFootprint)
         }
-        return (floorBinding, floorKV, floorEst, minimumReason)
+        return (floorBinding, floorKV, floorEst, minimumReason, outcome: .minimumFootprint)
     }
 
     private static func describeChoice(
@@ -334,9 +422,12 @@ nonisolated enum SplashVRAMAdvisor {
     ) -> TierFit {
         guard let q = preset.quantOption(id: quant),
               let best = preset.kvFormats.first else { return .doesNotFit }
-        let ceiling = effectiveVRAMCeilingBytes(
-            physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB)
-        guard let fit = firstFit(preset: preset, quant: q, ceilingBytes: ceiling) else {
+        // The marker is judged like the recommendation (owner 2026-12-16): at
+        // the first level at which the tier's plan fits.
+        let judged = judgingLevel(physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB) { ceiling in
+            firstFit(preset: preset, quant: q, ceilingBytes: ceiling) != nil
+        }
+        guard let fit = firstFit(preset: preset, quant: q, ceilingBytes: judged.ceilingBytes) else {
             return .doesNotFit
         }
         return fit.kvFormat == best ? .fitsBestKV(fit.kvFormat) : .fitsLowerKV(fit.kvFormat)
@@ -363,25 +454,32 @@ nonisolated enum SplashVRAMAdvisor {
                 required: reqStr, installed: installedRaw, isFork: chip != .officialM3Plus))
         }
 
-        let ceiling = effectiveVRAMCeilingBytes(
+        // One fit basis (spec §4.3) and one judging level (owner 2026-12-16):
+        // the first reserve level at which the binding's plan fits — the one
+        // the sheet and the spawn use.
+        let judged = judgingCeiling(
+            preset: preset, binding: binding,
             physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB)
-        let kvFormat = resolveKVFormat(preset: preset, binding: binding, ceilingBytes: ceiling)
+        let kvFormat = resolveKVFormat(preset: preset, binding: binding, ceilingBytes: judged.ceilingBytes)
         if let best = preset.kvFormats.first, kvFormat != best {
             // Whenever the served format is not the model's best, whether the
             // advisor chose it or the user did (spec §4.5).
             issues.append(.kvCacheBelowBest(format: kvFormat, best: best))
         }
+        if wiredLimitMB <= 0, judged.reserveGB != reserveLadderGB[0] {
+            // The plan fits only with less than 8 GB left for macOS.
+            issues.append(.tightMemoryReserve(reserveGB: judged.reserveGB))
+        }
 
-        // One fit basis (spec §4.3): the same computed estimate the sheet shows.
         if let est = estimate(preset: preset, binding: binding, kvFormat: kvFormat),
-           est.totalBytes > ceiling {
+           est.totalBytes > judged.ceilingBytes {
             let maxWiredMB = WiredLimitService.recommendedLimitMB(
                 physicalRAMBytes: physicalRAMBytes, osReserveGB: 8)
             let maxCeiling = effectiveVRAMCeilingBytes(
                 physicalRAMBytes: physicalRAMBytes, wiredLimitMB: maxWiredMB)
             issues.append(.exceedsVRAMCeiling(
                 requiredBytes: est.totalBytes,
-                ceilingBytes: ceiling,
+                ceilingBytes: judged.ceilingBytes,
                 fitsIfWiredLimitRaised: wiredLimitMB <= 0 && est.totalBytes <= maxCeiling))
         }
 

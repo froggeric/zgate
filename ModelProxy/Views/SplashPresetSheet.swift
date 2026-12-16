@@ -120,12 +120,17 @@ struct SplashPresetSheet: View {
         var auto = currentBinding
         auto.kvCache = .auto
         return SplashVRAMAdvisor.resolveKVFormat(
-            preset: currentPreset, binding: auto, ceilingBytes: ceilingBytes)
+            preset: currentPreset, binding: auto,
+            physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB)
     }
 
+    /// The ceiling that judges the binding on screen (owner 2026-12-16): a
+    /// wired limit when one is set, else the first reserve level its plan fits —
+    /// the one the tab and the spawn use.
     private var ceilingBytes: Int64 {
-        SplashVRAMAdvisor.effectiveVRAMCeilingBytes(
-            physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB)
+        SplashVRAMAdvisor.judgingCeiling(
+            preset: currentPreset, binding: currentBinding,
+            physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB).ceilingBytes
     }
 
     private var issues: [SplashVRAMAdvisor.CompatibilityIssue] {

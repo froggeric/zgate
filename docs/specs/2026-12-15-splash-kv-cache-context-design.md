@@ -72,9 +72,9 @@ Related and specified elsewhere: the MLX-vs-GGUF and Flash Next benchmark (throw
 ### 4.3 Memory Model (item 2)
 
 - `estimate(preset:binding:kvFormat:)` replaces the two headroom constants. `kvBytes = ceil(bytesPerToken × contextLength)`; `VRAMEstimate` gains `kvFormat`, `kvBytes` and `contextTokens`, and the breakdown line prints "KV cache BF16 16.0 GB at 262K ctx".
-- `SplashVRAMAdvisor.resolveKVFormat(preset:binding:…)` turns `auto` into a format: the first entry of `kvFormats` whose estimate fits the ceiling, holding the user's quant and Engram mode; if none fits, the best format and the existing `.exceedsVRAMCeiling` advisory (ruled 2026-12-16: when nothing fits, the fewest-bytes format, so the engine gets the most room; the floor of §4.4 and the spawn follow this one rule).
+- `SplashVRAMAdvisor.resolveKVFormat(preset:binding:…)` turns `auto` into a format: the first entry of `kvFormats` whose estimate fits the ceiling, holding the user's quant and Engram mode; if none fits, the fewest-bytes format and the existing `.exceedsVRAMCeiling` advisory (ruled 2026-12-16; the floor of §4.4 and the spawn follow this one rule). *Dated 2026-12-16 (§4.8): "the ceiling" is the first level of the reserve ladder at which the binding's plan fits — 8 GB left, then 6 GB with the §4.5 tight-memory notice.*
 - The sheet's fit test and the `.exceedsVRAMCeiling` check use the same computed estimate (today they disagree: 6 GiB vs 3 GiB).
-- The wired-limit hint also fires when the recommended wired limit would let a better KV format fit.
+- The wired-limit hint also fires when the recommended wired limit would let a better KV format fit. *Superseded 2026-12-16 (§4.8): with no wired limit set the hint fires when a plan that fits needs more than the 75% of memory ZGate models as macOS's default, and names the limit to set.*
 
 ### 4.4 Recommender Order (item 2, decision D2)
 
@@ -89,14 +89,16 @@ Floor (as today): smallest quant, Engram off, then Vision off, best KV format th
 returned even when it does not fit (the engine then serves a smaller window, §4.6).
 ```
 
-Worked on a 48 GiB Mac (36 GiB ceiling), Qwen 3.8 27B: Q8 and Q6 do not fit at any KV format; **Q5 + INT8 + Vision + DFlash2 fits** and is recommended, with the notice of §4.5. On the owner's Mac nothing changes except the KV format: Qwen 3.8 Q8 + BF16 ≈ 51 GiB, Qwen 4 Q8 + full Engram + NVFP4 ≈ 66 GiB.
+*Dated 2026-12-16 (§4.8): "the ceiling" of the list and the floor above is memory − 8 GB when no wired limit is set, and a pick that fits nowhere is retried at 6 GB.*
+
+Worked on a 48 GiB Mac (36 GiB ceiling), Qwen 3.8 27B: Q8 and Q6 do not fit at any KV format; **Q5 + INT8 + Vision + DFlash2 fits** and is recommended, with the notice of §4.5. *Superseded 2026-12-16: at 40 GiB (48 − 8) Q6 + INT8 + Vision + DFlash2 fits and is recommended.* On the owner's Mac nothing changes except the KV format: Qwen 3.8 Q8 + BF16 ≈ 51 GiB, Qwen 4 Q8 + full Engram + NVFP4 ≈ 66 GiB.
 
 ### 4.5 Notice (item 2, awareness)
 
 - New non-blocking `CompatibilityIssue.kvCacheBelowBest(format:best:)`: "KV cache runs at INT8 instead of BF16 — lower fidelity on long contexts. A lower quant tier or a higher wired limit restores BF16." It is emitted whenever the resolved format is not `kvFormats[0]`, whether the advisor chose it or the user did.
 - It renders through the existing issue rows in the preset sheet (`SplashPresetSheet.swift:295-303`) and the Splash tab (`SplashTabView.swift:538-546`); no new view.
 - The preset sheet gets a "KV cache" picker (Auto / BF16 / INT8 / NVFP4 for Qwen 4). Each option shows its size at the model's native context ("BF16 · 16.0 GB at 262K"); the option Auto resolves to carries the ★.
-- The quant picker shows a per-tier fit marker computed by the advisor ("Fits" / "Fits with INT8 KV" / "Does not fit") in place of the RAM tiers removed from the summaries.
+- The quant picker shows a per-tier fit marker computed by the advisor ("Fits" / "Fits with INT8 KV" / "Does not fit") in place of the RAM tiers removed from the summaries. *Since 2026-12-16 (§4.8) a tier is judged at the first reserve level at which its plan fits.*
 
 ### 4.6 Context (item 3)
 
@@ -108,6 +110,16 @@ Worked on a 48 GiB Mac (36 GiB ceiling), Qwen 3.8 27B: Q8 and Q6 do not fit at a
 ### 4.7 Calibration Against the Engine
 
 The bytes-per-token constants are derived from GGUF geometry. The overnight benchmark reads `/status` for `UD-Q8_K_XL` at INT8, BF16 and NVFP4 with `--max-context` pinned. Its first task is to compare measured KV bytes with the table in §2 and replace any constant that differs by more than 5 percent, in the catalog and in this spec. `qwen4exp.attention.compress_ratios = 4` could lower the Qwen 4 figures; the measurement decides.
+
+### 4.8 Model Budget Without a Wired Limit (owner, 2026-12-16)
+
+1. No wired limit set (`iogpu.wired_limit_mb` = 0): the model budget is memory − 8 GB (until 2026-12-16: 75% of memory). 28 GB on a 36 GB Mac, so Qwen 4 at 1M context keeps Vision.
+2. If nothing fits with 8 GB left, the pick is retried with 6 GB left and the later level is kept only when its pick fits, with the non-blocking notice `tightMemoryReserve`: "6 GB left for macOS: close most other applications while the model runs." A plan that fits with 8 GB left — a list fit or the floor — is never pushed. 6 GB is the lowest level: there is no 4 GB level.
+3. A wired limit set by the owner stays the budget, exactly as before: no band above it.
+4. The wired-limit hint stays, on a new condition: no limit set, a plan that fits, and an estimate over the 75% of memory ZGate models as macOS's default wiring. "This plan needs X GB; raise the macOS Wired VRAM limit to N GB.", N the need rounded up to whole GB. The 75% figure is not printed: it is ZGate's model of macOS's default wiring (unverified above 36 GB; owner follow-up).
+5. One level judges a binding everywhere — the sheet, the tab, the tier markers and the spawn: the first level at which its plan fits. A binding that fits nowhere keeps the `.exceedsVRAMCeiling` advisory at level 0's ceiling.
+
+Budget in GiB with no wired limit, first level then second: 16 GB → 8 then 10; 24 → 16 then 18; 32 → 24 then 26; 36 → 28 then 30; 48 → 40 then 42; 64 → 56 then 58; 96 → 88 then 90.
 
 ## 5. Boundary Conditions
 
@@ -154,3 +166,10 @@ Verification, one script, run once per change: `xcodebuild test -project ZGate.x
 ## 9. Open Question for Review
 
 On a 48 GiB Mac the order of §4.4 recommends Q5 + INT8 + Vision on. Keeping the weight tier above Vision would instead give Q6 + INT8 + Vision off. The spec follows the example shown when decision D2 was made; say if Q6 without Vision is preferred.
+
+## Change History
+
+| Date | Change |
+|---|---|
+| 2026-12-15 | Spec written and approved |
+| 2026-12-16 | §4.8 added: without a wired limit the model budget is memory − 8 GB, retried at 6 GB with a notice; dated notes in §4.3, §4.4 and §4.5 |

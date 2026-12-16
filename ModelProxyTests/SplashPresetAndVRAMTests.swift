@@ -244,26 +244,26 @@ import Testing
             preset: .qwen4_35B_A3B, physicalRAMBytes: 96 * gib, wiredLimitMB: 0, chip: .officialM3Plus)
         #expect(m3Max96_q4.binding.quant == "UD-Q8_K_XL")
 
-        // 64 GB M2 Max (fork, 48 GiB default ceiling): Qwen4 picks UD-Q6_K_XL with 8G Engram cache.
+        // 64 GB M2 Max (fork, 56 GiB budget): Qwen4 picks UD-Q8_K_XL with an 8G Engram cache.
         let m2Max64_q4 = SplashVRAMAdvisor.recommend(
             preset: .qwen4_35B_A3B, physicalRAMBytes: 64 * gib, wiredLimitMB: 0, chip: .forkM1M2)
-        #expect(m2Max64_q4.binding.quant == "UD-Q6_K_XL")
+        #expect(m2Max64_q4.binding.quant == "UD-Q8_K_XL")
         #expect(m2Max64_q4.binding.engramMode == .ssdCache8G)
 
-        // 64 GB M3 Max (official, 48 GiB default ceiling): picks UD-Q6_K_XL by default, AND surfaces
-        // wiredLimitUpgradeHint showing raising wired VRAM to 56 GB unlocks UD-Q8_K_XL!
+        // 64 GB M3 Max (official, 56 GiB budget): the same UD-Q8_K_XL; the hint names the
+        // wired limit the plan needs (54.8 GiB is over the 48 GiB macOS wires by default).
         let m3Max64_q4 = SplashVRAMAdvisor.recommend(
             preset: .qwen4_35B_A3B, physicalRAMBytes: 64 * gib, wiredLimitMB: 0, chip: .officialM3Plus)
-        #expect(m3Max64_q4.binding.quant == "UD-Q6_K_XL")
-        #expect(m3Max64_q4.wiredLimitUpgradeHint?.contains("UD-Q8_K_XL") == true)
+        #expect(m3Max64_q4.binding.quant == "UD-Q8_K_XL")
+        #expect(m3Max64_q4.wiredLimitUpgradeHint == "This plan needs 54.8 GB; raise the macOS Wired VRAM limit to 55 GB.")
 
-        // 48 GB Mac: Qwen4 fits UD-Q4_K_XL with Engram SSD offload.
+        // 48 GB Mac: Qwen4 fits UD-Q6_K_XL with a 2G Engram cache.
         let mac48_q4 = SplashVRAMAdvisor.recommend(
             preset: .qwen4_35B_A3B, physicalRAMBytes: 48 * gib, wiredLimitMB: 0, chip: .officialM3Plus)
-        #expect(mac48_q4.binding.quant == "UD-Q4_K_XL")
-        #expect(mac48_q4.binding.engramMode != .auto)
+        #expect(mac48_q4.binding.quant == "UD-Q6_K_XL")
+        #expect(mac48_q4.binding.engramMode == .ssdCache2G)
 
-        // 24 GB Mac: Qwen3.8 picks compact UD-Q3_K_XL.
+        // 24 GB Mac: nothing fits Qwen3.8; the minimum footprint is UD-Q3_K_XL.
         let mac24_q38 = SplashVRAMAdvisor.recommend(
             preset: .qwen38_27B, physicalRAMBytes: 24 * gib, wiredLimitMB: 0, chip: .officialM3Plus)
         #expect(mac24_q38.binding.quant == "UD-Q3_K_XL")
@@ -303,11 +303,11 @@ import Testing
     // MARK: - KV format and context window (spec 2026-12-15 §4.3-4.5)
 
     @Test func kvFormatDropsBeforeTheWeightTier() {
-        // 48 GiB Mac (36 GiB ceiling), Qwen 3.8: Q8 and Q6 fit at no KV format;
-        // Q5 + INT8 + Vision + DFlash2 does (decision D2).
+        // 48 GiB Mac (40 GiB budget), Qwen 3.8: Q8 fits at no KV format;
+        // Q6 + INT8 + Vision + DFlash2 does (decision D2).
         let rec = SplashVRAMAdvisor.recommend(
             preset: .qwen38_27B, physicalRAMBytes: 48 * gib, wiredLimitMB: 0, chip: .forkM1M2)
-        #expect(rec.binding.quant == "UD-Q5_K_XL")
+        #expect(rec.binding.quant == "UD-Q6_K_XL")
         #expect(rec.binding.visionEnabled && rec.binding.dflash2Enabled)
         #expect(rec.binding.kvCache == .auto)
         #expect(rec.kvFormat == .int8)
@@ -322,12 +322,12 @@ import Testing
 
     @Test func resolveKVFormatHoldsTheUsersQuant() {
         let forcedQ8 = SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL")
-        // 64 GiB (48 GiB ceiling): BF16 needs 54.5 GB, so INT8 it is — with the notice.
+        // 64 GiB with a 47,000 MiB wired limit: BF16 needs 54.5 GB, so INT8 it is — with the notice.
         #expect(SplashVRAMAdvisor.resolveKVFormat(
-            preset: .qwen38_27B, binding: forcedQ8, physicalRAMBytes: 64 * gib, wiredLimitMB: 0) == .int8)
+            preset: .qwen38_27B, binding: forcedQ8, physicalRAMBytes: 64 * gib, wiredLimitMB: 47_000) == .int8)
         #expect(SplashVRAMAdvisor.compatibilityIssues(
             preset: .qwen38_27B, binding: forcedQ8,
-            physicalRAMBytes: 64 * gib, wiredLimitMB: 0, chip: nil
+            physicalRAMBytes: 64 * gib, wiredLimitMB: 47_000, chip: nil
         ).contains { $0 == .kvCacheBelowBest(format: .int8, best: .bf16) })
         // 96 GiB (72 GiB ceiling): BF16, nothing to report.
         #expect(SplashVRAMAdvisor.resolveKVFormat(
@@ -400,21 +400,118 @@ import Testing
         #expect(!notice.blocksStart)
     }
 
-    @Test func wiredLimitHintAlsoReportsABetterKVFormat() {
-        // 64 GiB (48 GiB ceiling): Q8 fits with INT8 only; 56 GB wired brings BF16.
-        let rec = SplashVRAMAdvisor.recommend(
-            preset: .qwen38_27B, physicalRAMBytes: 64 * gib, wiredLimitMB: 0, chip: .officialM3Plus)
-        #expect(rec.binding.quant == "UD-Q8_K_XL" && rec.kvFormat == .int8)
-        #expect(rec.wiredLimitUpgradeHint == "Raising macOS Wired VRAM to 56 GB restores BF16 KV cache.")
+    @Test func budgetWithoutAWiredLimitIsMemoryMinusEightThenSixGigabytes() {
+        // Owner 2026-12-16: 8 GB for macOS first; 6 GB is the lowest level.
+        #expect(SplashVRAMAdvisor.reserveLadderGB == [8, 6])
+        #expect(SplashVRAMAdvisor.ceilingBytes(
+            physicalRAMBytes: 36 * gib, wiredLimitMB: 0, reserveGB: 8) == 28 * 1_073_741_824)
+        #expect(SplashVRAMAdvisor.ceilingBytes(
+            physicalRAMBytes: 36 * gib, wiredLimitMB: 0, reserveGB: 6) == 30 * 1_073_741_824)
+        // A wired limit set by the owner is the budget exactly: no band above it.
+        #expect(SplashVRAMAdvisor.ceilingBytes(
+            physicalRAMBytes: 36 * gib, wiredLimitMB: 26_000, reserveGB: 6) == 26_000 * 1_048_576)
+        // Level 0 of the ladder.
+        #expect(SplashVRAMAdvisor.effectiveVRAMCeilingBytes(
+            physicalRAMBytes: 96 * gib, wiredLimitMB: 0) == 88 * 1_073_741_824)
+        // What macOS wires by default in ZGate's model.
+        #expect(SplashVRAMAdvisor.defaultWiredBytes(physicalRAMBytes: 36 * gib) == 27 * 1_073_741_824)
+    }
+
+    @Test func recommendRetriesTheSixGigabyteLevelOnlyWhenNothingFits() {
+        // 36 GiB, Qwen 4: the floor fits at 28 GiB (Vision on, Engram off), so it
+        // stays: a plan that fits with 8 GB left is never pushed to 6 GB, though
+        // 30 GiB would fit a list candidate (a 2G Engram cache).
+        let compact = SplashVRAMAdvisor.recommend(
+            preset: .qwen4_35B_A3B, physicalRAMBytes: 36 * gib, wiredLimitMB: 0, chip: nil)
+        #expect(compact.reserveGB == 8 && compact.ceilingBytes == 28 * 1_073_741_824)
+        #expect(compact.reason == "Compact fit for tight Unified Memory")
+
+        // 32 GiB, Qwen 3.8: nothing fits at 24 GiB; at 26 GiB the list does.
+        let visionOn = SplashVRAMAdvisor.recommend(
+            preset: .qwen38_27B, physicalRAMBytes: 32 * gib, wiredLimitMB: 0, chip: nil)
+        #expect(visionOn.binding.quant == "UD-Q3_K_XL" && visionOn.binding.visionEnabled)
+        #expect(visionOn.kvFormat == .int8 && visionOn.reason == "Best fit for local VRAM")
+        #expect(visionOn.estimate.totalBytes == 27_776_125_856 && visionOn.reserveGB == 6)
+        // Fitting only at 6 GB is what the warning reports, after the below-best notice.
+        #expect(SplashVRAMAdvisor.compatibilityIssues(
+            preset: .qwen38_27B, binding: visionOn.binding,
+            physicalRAMBytes: 32 * gib, wiredLimitMB: 0, chip: nil)
+            == [.kvCacheBelowBest(format: .int8, best: .bf16), .tightMemoryReserve(reserveGB: 6)])
+        let warning = SplashVRAMAdvisor.CompatibilityIssue.tightMemoryReserve(reserveGB: 6)
+        #expect(warning.message == "6 GB left for macOS: close most other applications while the model runs.")
+        #expect(!warning.blocksStart && warning.id == "reserve-6")
+
+        // A minimum-footprint result again changes nothing: level 0 stays.
+        let minimum = SplashVRAMAdvisor.recommend(
+            preset: .qwen38_27B, physicalRAMBytes: 24 * gib, wiredLimitMB: 0, chip: .officialM3Plus)
+        #expect(minimum.reason == "Minimum footprint preset (exceeds current GPU memory budget)")
+        #expect(minimum.reserveGB == 8 && minimum.ceilingBytes == 16 * 1_073_741_824)
+
+        // A wired limit set is the budget: one level, no retry above it.
+        let limited = SplashVRAMAdvisor.recommend(
+            preset: .qwen4_35B_A3B, physicalRAMBytes: 36 * gib, wiredLimitMB: 26_000, chip: nil)
+        #expect(limited.reason == "Minimum footprint preset (exceeds current GPU memory budget)")
+        #expect(limited.reserveGB == 8 && limited.ceilingBytes == 26_000 * 1_048_576)
+    }
+
+    @Test func wiredLimitHintNamesTheLimitThePlanNeeds() {
+        // 64 GiB, Qwen 4: Q8 with an 8G Engram cache fits the 56 GiB budget but
+        // needs more than the 48 GiB macOS wires by default in ZGate's model.
+        let q4 = SplashVRAMAdvisor.recommend(
+            preset: .qwen4_35B_A3B, physicalRAMBytes: 64 * gib, wiredLimitMB: 0, chip: .officialM3Plus)
+        #expect(q4.binding.quant == "UD-Q8_K_XL")
+        #expect(q4.wiredLimitUpgradeHint == "This plan needs 54.8 GB; raise the macOS Wired VRAM limit to 55 GB.")
+        // 36 GiB, Qwen 3.8: 25.9 GiB, under the 27 GiB default: nothing to say.
+        let q38 = SplashVRAMAdvisor.recommend(
+            preset: .qwen38_27B, physicalRAMBytes: 36 * gib, wiredLimitMB: 0, chip: nil)
+        #expect(q38.wiredLimitUpgradeHint == nil)
+        // A wired limit set: no hint. A plan that fits nowhere: none either, since
+        // no limit the owner could set would hold it.
+        #expect(SplashVRAMAdvisor.recommend(
+            preset: .qwen4_35B_A3B, physicalRAMBytes: 64 * gib, wiredLimitMB: 50_000,
+            chip: nil).wiredLimitUpgradeHint == nil)
+        #expect(SplashVRAMAdvisor.recommend(
+            preset: .qwen38_27B, physicalRAMBytes: 24 * gib, wiredLimitMB: 0,
+            chip: nil).wiredLimitUpgradeHint == nil)
+    }
+
+    @Test func judgedBindingTakesTheFirstLevelItsPlanFits() {
+        let q4 = SplashPreset.qwen4_35B_A3B
+        let floor = SplashPresetBinding(
+            presetID: q4.id, quant: "UD-Q3_K_XL", visionEnabled: false, dflash2Enabled: true, engramMode: .off)
+        // The floor with Vision off fits nowhere at 24 GiB and fits at 26 GiB.
+        #expect(SplashVRAMAdvisor.judgingCeiling(
+            preset: q4, binding: floor, physicalRAMBytes: 32 * gib, wiredLimitMB: 0)
+            == (ceilingBytes: 26 * 1_073_741_824, reserveGB: 6))
+        // Q8 with the full Engram table fits nowhere: level 0 judges it.
+        let q8 = SplashPresetBinding(presetID: q4.id, quant: "UD-Q8_K_XL")
+        #expect(SplashVRAMAdvisor.judgingCeiling(
+            preset: q4, binding: q8, physicalRAMBytes: 32 * gib, wiredLimitMB: 0)
+            == (ceilingBytes: 24 * 1_073_741_824, reserveGB: 8))
+        // A wired limit is one level, whatever the reserve.
+        #expect(SplashVRAMAdvisor.judgingCeiling(
+            preset: q4, binding: floor, physicalRAMBytes: 36 * gib, wiredLimitMB: 26_000)
+            == (ceilingBytes: 26_000 * 1_048_576, reserveGB: 8))
+        // The issue list follows: the warning, not the ceiling advisory.
+        #expect(SplashVRAMAdvisor.compatibilityIssues(
+            preset: q4, binding: floor, physicalRAMBytes: 32 * gib, wiredLimitMB: 0, chip: nil)
+            == [.tightMemoryReserve(reserveGB: 6)])
+        // A tier marker is judged the same way: this tier fits only at 6 GB.
+        #expect(SplashVRAMAdvisor.tierFit(
+            preset: .qwen38_27B, quant: "UD-Q3_K_XL", physicalRAMBytes: 32 * gib, wiredLimitMB: 0)
+            == .fitsLowerKV(.int8))
     }
 
     @Test func tierFitMarksEachQuantRow() {
         let best = SplashVRAMAdvisor.tierFit(
             preset: .qwen38_27B, quant: "UD-Q8_K_XL", physicalRAMBytes: 96 * gib, wiredLimitMB: 0)
         #expect(best == .fitsBestKV(.bf16) && best.label == "Fits")
+        // 48 GiB (40 GiB budget): Q6 fits with INT8 only; Q8 at 64 GiB now fits with BF16.
         let lower = SplashVRAMAdvisor.tierFit(
-            preset: .qwen38_27B, quant: "UD-Q8_K_XL", physicalRAMBytes: 64 * gib, wiredLimitMB: 0)
+            preset: .qwen38_27B, quant: "UD-Q6_K_XL", physicalRAMBytes: 48 * gib, wiredLimitMB: 0)
         #expect(lower == .fitsLowerKV(.int8) && lower.label == "Fits with INT8 KV")
+        #expect(SplashVRAMAdvisor.tierFit(
+            preset: .qwen38_27B, quant: "UD-Q8_K_XL", physicalRAMBytes: 64 * gib, wiredLimitMB: 0) == .fitsBestKV(.bf16))
         let none = SplashVRAMAdvisor.tierFit(
             preset: .qwen38_27B, quant: "UD-Q6_K_XL", physicalRAMBytes: 24 * gib, wiredLimitMB: 0)
         #expect(none == .doesNotFit && none.label == "Does not fit")
@@ -431,14 +528,23 @@ import Testing
     }
 
     @Test func floorTriesEngramOffThenVisionOffAtTheSmallestQuant() {
-        // Qwen 4 on 36 GiB (27 GiB ceiling): no list candidate fits with Vision on;
-        // the smallest quant with Engram off and Vision off does.
+        // Qwen 4 on 36 GiB (28 GiB budget): no list candidate fits; the smallest
+        // quant with Engram off and Vision on does, so nothing is retried (owner
+        // 2026-12-16). On 32 GiB nothing fits at 24 GiB; at 26 GiB the floor with
+        // Vision off does.
         let compact = SplashVRAMAdvisor.recommend(
             preset: .qwen4_35B_A3B, physicalRAMBytes: 36 * gib, wiredLimitMB: 0, chip: nil)
         #expect(compact.binding.quant == "UD-Q3_K_XL" && compact.binding.engramMode == .off)
-        #expect(!compact.binding.visionEnabled && compact.binding.dflash2Enabled)
-        #expect(compact.kvFormat == .nvfp4)
-        #expect(compact.reason == "Vision disabled (--language-only) to fit within Unified Memory")
+        #expect(compact.binding.visionEnabled && compact.binding.dflash2Enabled)
+        #expect(compact.kvFormat == .nvfp4 && compact.reserveGB == 8)
+        #expect(compact.estimate.totalBytes == 29_353_533_536)
+        #expect(compact.reason == "Compact fit for tight Unified Memory")
+        let visionOff = SplashVRAMAdvisor.recommend(
+            preset: .qwen4_35B_A3B, physicalRAMBytes: 32 * gib, wiredLimitMB: 0, chip: nil)
+        #expect(visionOff.binding.quant == "UD-Q3_K_XL" && visionOff.binding.engramMode == .off)
+        #expect(!visionOff.binding.visionEnabled && visionOff.binding.dflash2Enabled)
+        #expect(visionOff.kvFormat == .nvfp4 && visionOff.reserveGB == 6)
+        #expect(visionOff.reason == "Vision disabled (--language-only) to fit within Unified Memory")
 
         // A 26,000 MiB wired ceiling: nothing fits, Vision off included; the minimum is
         // returned instead.
