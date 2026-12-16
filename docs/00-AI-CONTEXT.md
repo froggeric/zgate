@@ -134,7 +134,9 @@ external SSD) with HTTP `Range` resume and 4 MiB chunked SHA-256 verification,
 never filling `~/.cache/huggingface/hub`. `SplashVRAMAdvisor` recommends the
 optimal quant + Engram SSD offload mode (`--ple-memory`) for the Mac's Unified
 Memory against a budget of memory − 8 GB without a wired limit, retried at 6 GB
-with a warning (2026-12-16), 8-bit tiers allowed on every chip and the KV cache
+with a warning, and of the limit less the engine's own margin with one set, so
+the wired-limit hint names the smallest whole-GB limit whose budget holds the
+plan (2026-12-16); 8-bit tiers allowed on every chip and the KV cache
 term computed per model, format and window; it gates Qwen 4 on Splash `>= 1.7.6`
 (2026-12-15). `WiredLimitService`
 adjusts macOS `iogpu.wired_limit_mb` for the current session or persistently via

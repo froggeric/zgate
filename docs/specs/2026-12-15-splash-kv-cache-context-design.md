@@ -118,6 +118,7 @@ The bytes-per-token constants are derived from GGUF geometry. The overnight benc
 3. A wired limit set by the owner stays the budget, exactly as before: no band above it.
 4. The wired-limit hint stays, on a new condition: no limit set, a plan that fits, and an estimate over the 75% of memory ZGate models as macOS's default wiring. "This plan needs X GB; raise the macOS Wired VRAM limit to N GB.", N the need rounded up to whole GB. It is an advisory of the binding on screen (`wiredLimitBelowPlan`, non-blocking): the Splash tab and the preset sheet both show it, for the recommended plan and for one the owner chose alike; the sheet does not repeat it beside the recommended plan when the binding on screen already carries it. The 75% figure is not printed: it is ZGate's model of macOS's default wiring (unverified above 36 GB; owner follow-up).
 5. One level judges a binding everywhere — the sheet, the tab, the tier markers and the spawn: the first level at which its plan fits. A binding that fits nowhere keeps the `.exceedsVRAMCeiling` advisory at level 0's ceiling.
+6. *Dated 2026-12-16; it supersedes "exactly as before" in item 3 and "N the need rounded up to whole GB" in item 4.* Splash keeps a margin for itself — its budget is the working set less max(1 GiB, 2%); the engine's own log line, measured 2026-12-16 (80 GiB less 1.72 GB on a 96 GiB Mac). ZGate judges a wired limit you set by that budget, and its "raise the Wired VRAM limit" line names the smallest whole-GB limit whose budget holds the plan. Without a limit the hint fires where that budget ends on the 75% wiring (47 GiB on a 64 GB Mac).
 
 Budget in GiB with no wired limit, first level then second: 16 GB → 8 then 10; 24 → 16 then 18; 32 → 24 then 26; 36 → 28 then 30; 48 → 40 then 42; 64 → 56 then 58; 96 → 88 then 90.
 
@@ -173,3 +174,4 @@ On a 48 GiB Mac the order of §4.4 recommends Q5 + INT8 + Vision on. Keeping the
 |---|---|
 | 2026-12-15 | Spec written and approved |
 | 2026-12-16 | §4.8 added: without a wired limit the model budget is memory − 8 GB, retried at 6 GB with a notice; dated notes in §4.3, §4.4 and §4.5 |
+| 2026-12-16 | §4.8 item 6: a wired limit set is judged as the engine's budget, the working set less max(1 GiB, 2%), and the hint names the smallest whole-GB limit whose budget holds the plan |

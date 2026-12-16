@@ -284,7 +284,7 @@ import Testing
         let m3Max64_q4 = SplashVRAMAdvisor.recommend(
             preset: .qwen4_35B_A3B, physicalRAMBytes: 64 * gib, wiredLimitMB: 0, chip: .officialM3Plus)
         #expect(m3Max64_q4.binding.quant == "UD-Q8_K_XL")
-        #expect(m3Max64_q4.wiredLimitUpgradeHint == "This plan needs 54.8 GB; raise the macOS Wired VRAM limit to 55 GB.")
+        #expect(m3Max64_q4.wiredLimitUpgradeHint == "This plan needs 54.8 GB; raise the macOS Wired VRAM limit to 56 GB.")
         #expect(m3Max64_q4.estimate.totalBytes == 58_844_459_104)
 
         // 64 GiB, Qwen 3.8 (56 GiB budget): Q8 with BF16, Vision on; over the 48 GiB
@@ -446,9 +446,10 @@ import Testing
             physicalRAMBytes: 36 * gib, wiredLimitMB: 0, reserveGB: 8) == 28 * 1_073_741_824)
         #expect(SplashVRAMAdvisor.ceilingBytes(
             physicalRAMBytes: 36 * gib, wiredLimitMB: 0, reserveGB: 6) == 30 * 1_073_741_824)
-        // A wired limit set by the owner is the budget exactly: no band above it.
+        // A wired limit set by the owner is the budget less the engine's margin: no
+        // band above it (26,000 MiB less the 1 GiB floor).
         #expect(SplashVRAMAdvisor.ceilingBytes(
-            physicalRAMBytes: 36 * gib, wiredLimitMB: 26_000, reserveGB: 6) == 26_000 * 1_048_576)
+            physicalRAMBytes: 36 * gib, wiredLimitMB: 26_000, reserveGB: 6) == 26_189_234_176)
         // Level 0 of the ladder.
         #expect(SplashVRAMAdvisor.effectiveVRAMCeilingBytes(
             physicalRAMBytes: 96 * gib, wiredLimitMB: 0) == 88 * 1_073_741_824)
@@ -471,7 +472,7 @@ import Testing
         #expect(visionOn.binding.quant == "UD-Q3_K_XL" && visionOn.binding.visionEnabled)
         #expect(visionOn.kvFormat == .int8 && visionOn.reason == "Best fit for local VRAM")
         #expect(visionOn.estimate.totalBytes == 27_776_125_856 && visionOn.reserveGB == 6)
-        #expect(visionOn.wiredLimitUpgradeHint == "This plan needs 25.9 GB; raise the macOS Wired VRAM limit to 26 GB.")
+        #expect(visionOn.wiredLimitUpgradeHint == "This plan needs 25.9 GB; raise the macOS Wired VRAM limit to 27 GB.")
         // Fitting only at 6 GB is what the warning reports, after the below-best notice.
         // The plan is over what macOS wires by default, so the advisory ends the list.
         #expect(SplashVRAMAdvisor.compatibilityIssues(
@@ -489,11 +490,12 @@ import Testing
         #expect(minimum.reason == "Minimum footprint preset (exceeds current GPU memory budget)")
         #expect(minimum.reserveGB == 8 && minimum.ceilingBytes == 16 * 1_073_741_824)
 
-        // A wired limit set is the budget: one level, no retry above it.
+        // A wired limit set is the budget less the engine's margin: one level, no retry
+        // above it.
         let limited = SplashVRAMAdvisor.recommend(
             preset: .qwen4_35B_A3B, physicalRAMBytes: 36 * gib, wiredLimitMB: 26_000, chip: nil)
         #expect(limited.reason == "Minimum footprint preset (exceeds current GPU memory budget)")
-        #expect(limited.reserveGB == 8 && limited.ceilingBytes == 26_000 * 1_048_576)
+        #expect(limited.reserveGB == 8 && limited.ceilingBytes == 26_189_234_176)
     }
 
     @Test func wiredLimitHintNamesTheLimitThePlanNeeds() {
@@ -502,7 +504,7 @@ import Testing
         let q4 = SplashVRAMAdvisor.recommend(
             preset: .qwen4_35B_A3B, physicalRAMBytes: 64 * gib, wiredLimitMB: 0, chip: .officialM3Plus)
         #expect(q4.binding.quant == "UD-Q8_K_XL")
-        #expect(q4.wiredLimitUpgradeHint == "This plan needs 54.8 GB; raise the macOS Wired VRAM limit to 55 GB.")
+        #expect(q4.wiredLimitUpgradeHint == "This plan needs 54.8 GB; raise the macOS Wired VRAM limit to 56 GB.")
         // 36 GiB, Qwen 3.8: 25.9 GiB, under the 27 GiB default: nothing to say.
         let q38 = SplashVRAMAdvisor.recommend(
             preset: .qwen38_27B, physicalRAMBytes: 36 * gib, wiredLimitMB: 0, chip: nil)
@@ -529,13 +531,19 @@ import Testing
         // 27.3 GiB fits the 28 GiB budget and is over the 27 GiB macOS wires by default.
         #expect(issues == [.wiredLimitBelowPlan(needBytes: 29_353_533_536)])
         let advisory = issues.first
-        #expect(advisory?.message == "This plan needs 27.3 GB; raise the macOS Wired VRAM limit to 28 GB.")
+        #expect(advisory?.message == "This plan needs 27.3 GB; raise the macOS Wired VRAM limit to 29 GB.")
         #expect(advisory?.id == "wired-29353533536" && advisory?.blocksStart == false)
-        // The same binding under a wired limit at its need (28,672 MiB): the limit is
-        // the budget and there is nothing to raise.
+        // The same binding under a wired limit at its need (28,672 MiB): the engine's
+        // margin leaves the plan 362,504,288 B short, so the list is the ceiling
+        // advisory, never a wired-limit one. At 29,696 MiB — the smallest whole-GB
+        // limit whose budget holds the plan — there is nothing to say.
         #expect(SplashVRAMAdvisor.compatibilityIssues(
             preset: q4, binding: recommended,
-            physicalRAMBytes: 36 * gib, wiredLimitMB: 28_672, chip: nil).isEmpty)
+            physicalRAMBytes: 36 * gib, wiredLimitMB: 28_672, chip: nil)
+            == [.exceedsVRAMCeiling(requiredBytes: 29_353_533_536, ceilingBytes: 28_991_029_248)])
+        #expect(SplashVRAMAdvisor.compatibilityIssues(
+            preset: q4, binding: recommended,
+            physicalRAMBytes: 36 * gib, wiredLimitMB: 29_696, chip: nil).isEmpty)
         // 36 GiB, Qwen 3.8: 25.9 GiB is under the 27 GiB default. The below-best
         // notice stays; there is no wired-limit advisory.
         let q38 = SplashVRAMAdvisor.recommend(
@@ -556,6 +564,36 @@ import Testing
         #expect(!tight.contains { if case .wiredLimitBelowPlan = $0 { return true }; return false })
     }
 
+    @Test func engineBudgetIsTheWorkingSetLessItsMargin() {
+        // Measured on 1.8.2-m1 with the limit at 80 GiB (2026-12-16):
+        // 85,899,345,920 less 1,717,986,918.
+        #expect(SplashVRAMAdvisor.engineBudgetBytes(workingSetBytes: Int64(80 * gib)) == 84_181_359_002)
+        // Below a 50 GiB working set the margin is its 1 GiB floor.
+        #expect(SplashVRAMAdvisor.engineBudgetBytes(workingSetBytes: Int64(26 * gib)) == 25 * 1_073_741_824)
+        #expect(SplashVRAMAdvisor.engineBudgetBytes(workingSetBytes: Int64(gib)) == 0)
+        // 26,000 MiB on a 36 GiB Mac: 27,262,976,000 less 1,073,741,824.
+        #expect(SplashVRAMAdvisor.ceilingBytes(
+            physicalRAMBytes: 36 * gib, wiredLimitMB: 26_000, reserveGB: 6) == 26_189_234_176)
+        // No wired limit: the owner's budget, unchanged.
+        #expect(SplashVRAMAdvisor.ceilingBytes(
+            physicalRAMBytes: 36 * gib, wiredLimitMB: 0, reserveGB: 8) == 28 * gib)
+    }
+
+    @Test func wiredLimitHintNamesTheSmallestLimitThatHoldsThePlan() {
+        // 27.33 GiB: 28 GB leaves the engine 27 GiB, short by a third; 29 GB leaves 28 GiB.
+        #expect(SplashVRAMAdvisor.wiredLimitGB(for: 29_353_533_536) == 29)
+        // 25.86 GiB: 26 GB leaves 25 GiB; 27 GB leaves 26 GiB.
+        #expect(SplashVRAMAdvisor.wiredLimitGB(for: 27_776_125_856) == 27)
+        // 54.78 GiB: 55 GB leaves 53.9 GiB; 56 GB leaves 54.88 GiB.
+        #expect(SplashVRAMAdvisor.wiredLimitGB(for: 58_844_459_104) == 56)
+        // Without a wired limit the advisory starts where the engine's budget on the
+        // default wiring ends: 75% of 64 GiB less the 1 GiB floor.
+        #expect(SplashVRAMAdvisor.wiredLimitHint(
+            estimateBytes: Int64(47 * gib) + 1, physicalRAMBytes: 64 * gib, wiredLimitMB: 0) != nil)
+        #expect(SplashVRAMAdvisor.wiredLimitHint(
+            estimateBytes: Int64(47 * gib), physicalRAMBytes: 64 * gib, wiredLimitMB: 0) == nil)
+    }
+
     @Test func judgedBindingTakesTheFirstLevelItsPlanFits() {
         let q4 = SplashPreset.qwen4_35B_A3B
         let floor = SplashPresetBinding(
@@ -572,7 +610,7 @@ import Testing
         // A wired limit is one level, whatever the reserve.
         #expect(SplashVRAMAdvisor.judgingCeiling(
             preset: q4, binding: floor, physicalRAMBytes: 36 * gib, wiredLimitMB: 26_000)
-            == (ceilingBytes: 26_000 * 1_048_576, reserveGB: 8))
+            == (ceilingBytes: 26_189_234_176, reserveGB: 8))
         // The issue list follows: the warning, not the ceiling advisory; the plan is
         // over what macOS wires by default, so the advisory ends the list.
         #expect(SplashVRAMAdvisor.compatibilityIssues(

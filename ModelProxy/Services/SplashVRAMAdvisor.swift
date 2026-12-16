@@ -82,7 +82,7 @@ nonisolated enum SplashVRAMAdvisor {
                 return "\(reserve) GB left for macOS: close most other applications while the model runs."
             case .wiredLimitBelowPlan(let need):
                 let gb = Double(need) / Double(SplashVRAMAdvisor.gib)
-                return "This plan needs \(String(format: "%.1f GB", gb)); raise the macOS Wired VRAM limit to \(Int(gb.rounded(.up))) GB."
+                return "This plan needs \(String(format: "%.1f GB", gb)); raise the macOS Wired VRAM limit to \(wiredLimitGB(for: need)) GB."
             }
         }
     }
@@ -115,9 +115,10 @@ nonisolated enum SplashVRAMAdvisor {
         /// of `reserveLadderGB` at which a pick that fit nowhere with 8 GB comes to fit.
         let reserveGB: Int
         /// Non-nil when `wiredLimitMB == 0` and a plan that fits needs more than
-        /// the 75% of memory ZGate models as macOS's default wiring: names the
-        /// wired limit to set. The issue list of the preset sheet carries the same
-        /// advisory for the binding on screen.
+        /// the budget Splash gives itself on macOS's default wiring (75% of memory less
+        /// its margin): names the smallest wired limit to set whose budget holds the
+        /// plan. The issue list of the preset sheet carries the same advisory for the
+        /// binding on screen.
         let wiredLimitUpgradeHint: String?
     }
 
@@ -143,15 +144,32 @@ nonisolated enum SplashVRAMAdvisor {
     static let reserveLadderGB: [Int] = [WiredLimitService.defaultOSReserveGB,
                                          WiredLimitService.minimumOSReserveGB]
 
+    /// The budget Splash gives itself: its working set less a margin of
+    /// `max(1 GiB, 2%)` (the engine's own log line, "working-set margin (max of
+    /// 1 GiB or 2%)"; measured 2026-12-16 on 1.8.2-m1: 80 GiB less
+    /// 1,717,986,918 B). The working set is the wired limit when one is set.
+    static func engineBudgetBytes(workingSetBytes: Int64) -> Int64 {
+        max(0, workingSetBytes - max(gib, Int64(Double(workingSetBytes) * 0.02)))
+    }
+
+    /// The smallest whole-GB wired limit whose engine budget holds `estimateBytes`.
+    static func wiredLimitGB(for estimateBytes: Int64) -> Int {
+        var gb = max(1, Int((Double(estimateBytes) / Double(gib)).rounded(.up)))
+        while gb < 4096 && engineBudgetBytes(workingSetBytes: Int64(gb) * gib) < estimateBytes {
+            gb += 1
+        }
+        return gb
+    }
+
     /// Effective Metal wired allocation ceiling: an explicit `iogpu.wired_limit_mb`
-    /// when `> 0` (the owner's budget, exact), else physical memory minus
-    /// `reserveGB` for macOS.
+    /// when `> 0`, less the engine's margin (owner 2026-12-16), else physical
+    /// memory minus `reserveGB` for macOS.
     static func ceilingBytes(
         physicalRAMBytes: UInt64, wiredLimitMB: Int, reserveGB: Int
     ) -> Int64 {
         let physical = Int64(min(physicalRAMBytes, UInt64(Int64.max)))
         if wiredLimitMB > 0 {
-            return min(physical, Int64(wiredLimitMB) * mib)
+            return engineBudgetBytes(workingSetBytes: min(physical, Int64(wiredLimitMB) * mib))
         }
         return max(0, physical - Int64(reserveGB) * gib)
     }
@@ -168,18 +186,21 @@ nonisolated enum SplashVRAMAdvisor {
     }
 
     /// The advisory that names the wired limit a fitting plan needs: nil when a
-    /// limit is set or the plan needs no more than macOS wires by default in
-    /// ZGate's model. The caller judges whether the plan fits (§4.8, item 4).
+    /// limit is set, or the plan fits the budget Splash gives itself on macOS's
+    /// default wiring in ZGate's model (75% of memory, less the engine's margin).
+    /// The caller judges whether the plan fits (§4.8, item 4).
     static func wiredLimitHint(
         estimateBytes: Int64, physicalRAMBytes: UInt64, wiredLimitMB: Int
     ) -> CompatibilityIssue? {
-        guard wiredLimitMB <= 0,
-              estimateBytes > defaultWiredBytes(physicalRAMBytes: physicalRAMBytes) else { return nil }
+        guard wiredLimitMB <= 0 else { return nil }
+        let defaultBudget = engineBudgetBytes(
+            workingSetBytes: defaultWiredBytes(physicalRAMBytes: physicalRAMBytes))
+        guard estimateBytes > defaultBudget else { return nil }
         return .wiredLimitBelowPlan(needBytes: estimateBytes)
     }
 
     /// The level that judges a plan (owner 2026-12-16): with a wired limit set
-    /// there is one, the limit; without one, the first level of `reserveLadderGB`
+    /// there is one, the limit less the engine's margin; without one, the first level of `reserveLadderGB`
     /// at which `fits(ceiling)` holds — 8 GB left, then 6 GB. When no level
     /// holds it, level 0 is returned, so a warning carries the full gap.
     static func judgingLevel(
