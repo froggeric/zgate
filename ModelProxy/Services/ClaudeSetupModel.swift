@@ -15,6 +15,8 @@ final class ClaudeSetupModel {
         /// Where each id Claude Code asks for is routed right now.
         var targets: [String: ClaudeSetupTarget] = [:]
         var splashPort = 8123
+        /// The active Splash preset's window, nil for a custom or absent profile.
+        var splashPresetContextLength: Int? = nil
 
         /// From the live config: the Claude client's port, and each id's
         /// primary target as a routing snapshot built from the config resolves it.
@@ -25,7 +27,9 @@ final class ClaudeSetupModel {
                 settings: settings,
                 configuredPort: client?.port ?? 8787,
                 boundPort: client.flatMap { boundPorts[$0.clientName] },
-                splashPort: config.splash?.port ?? 8123)
+                splashPort: config.splash?.port ?? 8123,
+                splashPresetContextLength: config.splash?.activeProfile?.preset
+                    .flatMap { SplashPreset.find(id: $0.presetID)?.contextLength })
             guard let client else { return context }
             let vendors = AppConfig.syncingSplashVendor(config.vendors, splashPort: config.splash?.port)
             let snapshot = RoutingSnapshot(from: config, for: client, vendors: vendors)
@@ -80,7 +84,8 @@ final class ClaudeSetupModel {
         }
         let recommendation = ClaudeSetupRecommendation.make(
             settings: context.settings, boundPort: context.boundPort, configuredPort: context.configuredPort,
-            target: { context.targets[$0] }, splashModels: splashModels)
+            target: { context.targets[$0] }, splashModels: splashModels,
+            presetContextLength: context.splashPresetContextLength)
         do {
             let snapshot = try store.read()
             fingerprint = snapshot.fingerprint

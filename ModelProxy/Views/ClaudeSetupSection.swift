@@ -157,6 +157,7 @@ struct ClaudeSetupSection: View {
         switch source {
         case .setHere: return "window set here"
         case .splash: return "window from splash"
+        case .preset: return "window from active preset"
         case .defaultWindow: return "default window"
         }
     }

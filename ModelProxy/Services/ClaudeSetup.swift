@@ -34,6 +34,8 @@ struct ClaudeSetupRecommendation: Equatable, Sendable {
             case setHere
             /// Read from splash for the routed model.
             case splash
+            /// The active Splash preset's own window, when splash cannot be asked.
+            case preset
             /// ZGate's default window for a model it knows no window for.
             case defaultWindow
         }
@@ -93,13 +95,15 @@ struct ClaudeSetupRecommendation: Equatable, Sendable {
     }
 
     /// An id's window: a window set in ZGate wins, then the context length
-    /// splash reports for the routed model, then the default.
+    /// splash reports for the routed model, then the active preset's window
+    /// (`presetContextLength`, spec 2026-12-15 §4.6), then the default.
     static func make(
         settings: ClaudeSetupSettings,
         boundPort: Int?,
         configuredPort: Int,
         target: (String) -> ClaudeSetupTarget?,
-        splashModels: [SplashModelInfo]
+        splashModels: [SplashModelInfo],
+        presetContextLength: Int? = nil
     ) -> ClaudeSetupRecommendation {
         let roles = ClaudeSetupSettings.roles.filter { $0 != "local" || settings.localIDEnabled }
         var windows: [String: Window] = [:]
@@ -113,6 +117,9 @@ struct ClaudeSetupRecommendation: Equatable, Sendable {
             } else if let route = target(base), route.isSplash, let model = route.model,
                       let length = splashModels.first(where: { $0.id == model })?.contextLength {
                 window = Window(tokens: max(length, minimumWindow), source: .splash)
+            } else if let route = target(base), route.isSplash, let length = presetContextLength {
+                // Splash down or not listing the model: the active preset's window.
+                window = Window(tokens: max(length, minimumWindow), source: .preset)
             } else {
                 window = Window(tokens: max(settings.defaultContextWindow, minimumWindow), source: .defaultWindow)
             }

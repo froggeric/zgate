@@ -15,9 +15,11 @@ import Testing
     private func make(_ settings: ClaudeSetupSettings = ClaudeSetupSettings(),
                       targets: [String: ClaudeSetupTarget] = [:],
                       splash: [SplashModelInfo]? = nil,
-                      boundPort: Int? = 8787) -> ClaudeSetupRecommendation {
+                      boundPort: Int? = 8787,
+                      preset: Int? = nil) -> ClaudeSetupRecommendation {
         ClaudeSetupRecommendation.make(settings: settings, boundPort: boundPort, configuredPort: 8787,
-                                       target: { targets[$0] }, splashModels: splash ?? [qwen])
+                                       target: { targets[$0] }, splashModels: splash ?? [qwen],
+                                       presetContextLength: preset)
     }
 
     private func splashTarget(_ model: String) -> ClaudeSetupTarget {
@@ -64,6 +66,64 @@ import Testing
         let rec = make(targets: ["haiku": splashTarget("some/other-model")])
         #expect(rec.windows["haiku[1m]"] == .init(tokens: 1_000_000, source: .defaultWindow))
         #expect(rec.haikuID == "haiku[1m]")
+    }
+
+    @Test func localWindowFallsBackToTheActivePresetWhenSplashIsDown() {
+        // Splash down: `/v1/models` lists nothing. The active preset's window
+        // is the rung above the default (spec 2026-12-15 §4.6).
+        let q38 = make(ClaudeSetupSettings(localIDEnabled: true),
+                      targets: ["local": splashTarget("local/qwen3.8-27b")],
+                      splash: [], preset: 262_144)
+        #expect(q38.windows["local"] == .init(tokens: 262_144, source: .preset))
+        #expect(q38.windows["local[1m]"] == nil)     // under a million the id stays bare
+        #expect(q38.contextCap == 262_144)
+
+        let q4 = make(ClaudeSetupSettings(localIDEnabled: true),
+                      targets: ["local": splashTarget("local/qwen4-35b-a3b")],
+                      splash: [], preset: 1_000_000)
+        #expect(q4.windows["local[1m]"] == .init(tokens: 1_000_000, source: .preset))
+        #expect(q4.windows["local"] == nil)
+        #expect(q4.contextCap == nil)     // local[1m] ignores the cap: nothing for it to protect
+
+        // No active preset (a custom profile): the default rung, as before.
+        let custom = make(ClaudeSetupSettings(localIDEnabled: true),
+                          targets: ["local": splashTarget("local/qwen3.8-27b-q8")],
+                          splash: [], preset: nil)
+        #expect(custom.windows["local[1m]"] == .init(tokens: 1_000_000, source: .defaultWindow))
+    }
+
+    @Test func theServedWindowStillWinsOverThePreset() {
+        // Splash up but its budget clamped the window to 131,072: what it
+        // reports wins, so Claude Code compacts at the served window.
+        let clamped = SplashModelInfo(id: "local/qwen3.8-27b", contextLength: 131_072, vision: true, reasoningEfforts: [])
+        let rec = make(ClaudeSetupSettings(localIDEnabled: true),
+                       targets: ["local": splashTarget("local/qwen3.8-27b")],
+                       splash: [clamped], preset: 262_144)
+        #expect(rec.windows["local"] == .init(tokens: 131_072, source: .splash))
+    }
+
+    @Test func contextTakesThePresetWindowFromTheActiveProfile() {
+        // The rung is fed from the live config: a preset-backed active
+        // profile carries its window; a custom profile, or none, carries none.
+        let q38 = SplashProfile(name: "q38", model: "local/qwen3.8-27b",
+                                preset: SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL"))
+        let custom = SplashProfile(name: "custom", model: "local/x")
+        var config = AppConfig()
+        func length() -> Int? {
+            ClaudeSetupModel.Context.from(config: config, boundPorts: [:]).splashPresetContextLength
+        }
+        #expect(length() == nil)
+
+        config.splash = SplashSettings(activeProfileID: q38.id, profiles: [q38, custom])
+        #expect(length() == 262_144)
+
+        config.splash?.activeProfileID = custom.id
+        #expect(length() == nil)
+
+        let q4 = SplashProfile(name: "q4", model: "local/qwen4-35b-a3b",
+                               preset: SplashPresetBinding(presetID: "qwen4-35b-a3b", quant: "UD-Q8_K_XL"))
+        config.splash = SplashSettings(activeProfileID: q4.id, profiles: [q4])
+        #expect(length() == 1_000_000)
     }
 
     @Test func aSmallModelIsRaisedToTheSmallestWindowClaudeCodeAccepts() {
