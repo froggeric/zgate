@@ -109,7 +109,7 @@ nonisolated enum SplashKVChoice: String, Codable, CaseIterable, Equatable, Senda
         }
         guard let value = raw?.trimmingCharacters(in: .whitespaces),
               value.lowercased() != "auto",
-              let choice = SplashKVChoice(rawValue: value) else { return nil }
+              let choice = SplashKVChoice(rawValue: value.lowercased()) else { return nil }
         self = choice
     }
 }
@@ -256,10 +256,13 @@ nonisolated struct SplashPreset: Equatable, Sendable, Identifiable {
 
     /// KV cache bytes one format needs at `contextTokens` (the preset's window
     /// by default): `ceil(bytesPerToken × tokens)`; nil for a format this
-    /// model does not offer.
+    /// model does not offer, or for a negative window or one that overflows
+    /// an Int64.
     func kvBytes(for format: SplashKVFormat, contextTokens: Int? = nil) -> Int64? {
-        guard let perToken = kvBytesPerToken[format] else { return nil }
-        return Int64((perToken * Double(contextTokens ?? contextLength)).rounded(.up))
+        let tokens = contextTokens ?? contextLength
+        guard let perToken = kvBytesPerToken[format], tokens >= 0,
+              perToken * Double(tokens) < Double(Int64.max) else { return nil }
+        return Int64((perToken * Double(tokens)).rounded(.up))
     }
 
     /// "262K ctx" / "1M ctx": thousands and millions of tokens, as the menu
@@ -386,7 +389,7 @@ nonisolated extension SplashPreset {
         architectureSummary: "Dense 27B multimodal · Gated DeltaNet + Attention · 262K native context",
         contextLength: 262_144,
         kvFormats: [.bf16, .int8],
-        kvBytesPerToken: [.bf16: 65_536, .int8: 32_768],
+        kvBytesPerToken: [.bf16: 65_536, .int8: 33_280],
         supportsEngram: false,
         minimumSplashVersion: nil,
         quants: [
@@ -544,7 +547,7 @@ nonisolated extension SplashPreset {
         architectureSummary: "MoE 35B (3.8B active) + 20.5B Engram/PLE · Gated DeltaNet + QSA · 1M native context",
         contextLength: 1_000_000,
         kvFormats: [.nvfp4, .bf16, .int8],
-        kvBytesPerToken: [.nvfp4: 6_400, .bf16: 21_120, .int8: 11_040],
+        kvBytesPerToken: [.nvfp4: 7_040, .bf16: 21_760, .int8: 11_680],
         supportsEngram: true,
         minimumSplashVersion: [1, 7, 6],
         quants: [

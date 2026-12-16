@@ -14,8 +14,12 @@ import Testing
         #expect(q38.contextLength == 262_144)
         #expect(q38.kvFormats == [.bf16, .int8])
         #expect(q38.kvBytes(for: .bf16) == 17_179_869_184)        // 16 GiB at 262,144
-        #expect(q38.kvBytes(for: .int8) == 8_589_934_592)         // 8 GiB
+        #expect(q38.kvBytes(for: .int8) == 8_724_152_320)         // 8.1 GiB
         #expect(q38.kvBytes(for: .nvfp4) == nil)                  // Qwen 3.8 has no NVFP4
+
+        // A window that overflows an Int64 gives nil, never a trap.
+        #expect(q38.kvBytes(for: .bf16, contextTokens: .max) == nil)
+        #expect(q38.kvBytes(for: .bf16, contextTokens: 0) == 0)
         #expect(q38.contextLabel == "262K ctx")
         #expect(!q38.supportsEngram)
         #expect(q38.minimumSplashVersion == nil)
@@ -24,9 +28,9 @@ import Testing
         let q4 = SplashPreset.qwen4_35B_A3B
         #expect(q4.contextLength == 1_000_000)                    // what Splash's 1M means (spec §4.6)
         #expect(q4.kvFormats == [.nvfp4, .bf16, .int8])
-        #expect(q4.kvBytes(for: .nvfp4) == 6_400_000_000)
-        #expect(q4.kvBytes(for: .bf16) == 21_120_000_000)
-        #expect(q4.kvBytes(for: .int8) == 11_040_000_000)
+        #expect(q4.kvBytes(for: .nvfp4) == 7_040_000_000)
+        #expect(q4.kvBytes(for: .bf16) == 21_760_000_000)
+        #expect(q4.kvBytes(for: .int8) == 11_680_000_000)
         #expect(q4.contextLabel == "1M ctx")
         #expect(q4.supportsEngram)
         #expect(q4.minimumSplashVersion == [1, 7, 6])
@@ -165,6 +169,9 @@ import Testing
         #expect(SplashKVChoice(overrideIn: ["--kv-format", "fp8"]) == nil)
         #expect(SplashKVChoice(overrideIn: ["--max-context", "1M"]) == nil)
         #expect(SplashKVChoice(overrideIn: []) == nil)
+        // Format names match as case-insensitively as `auto` does.
+        #expect(SplashKVChoice(overrideIn: ["--kv-format=BF16"]) == .bf16)
+        #expect(SplashKVChoice(overrideIn: ["--kv-format", "Int8"]) == .int8)
         #expect(SplashKVChoice(.int8).format == .int8)
         #expect(SplashKVChoice.auto.format == nil)
     }
@@ -304,7 +311,7 @@ import Testing
         #expect(rec.binding.visionEnabled && rec.binding.dflash2Enabled)
         #expect(rec.binding.kvCache == .auto)
         #expect(rec.kvFormat == .int8)
-        #expect(rec.estimate.kvBytes == 8_589_934_592)
+        #expect(rec.estimate.kvBytes == 8_724_152_320)
         let issues = SplashVRAMAdvisor.compatibilityIssues(
             preset: .qwen38_27B, binding: rec.binding,
             physicalRAMBytes: 48 * gib, wiredLimitMB: 0, chip: .forkM1M2)
@@ -416,29 +423,38 @@ import Testing
     }
 
     @Test func floorTriesEngramOffThenVisionOffAtTheSmallestQuant() {
-        // Qwen 4 on 36 GiB (27 GiB ceiling): no list candidate fits; the
-        // smallest quant with Engram off and Vision on does.
+        // Qwen 4 on 36 GiB (27 GiB ceiling): no list candidate fits with Vision on;
+        // the smallest quant with Engram off and Vision off does.
         let compact = SplashVRAMAdvisor.recommend(
             preset: .qwen4_35B_A3B, physicalRAMBytes: 36 * gib, wiredLimitMB: 0, chip: nil)
         #expect(compact.binding.quant == "UD-Q3_K_XL" && compact.binding.engramMode == .off)
-        #expect(compact.binding.visionEnabled && compact.binding.dflash2Enabled)
+        #expect(!compact.binding.visionEnabled && compact.binding.dflash2Enabled)
         #expect(compact.kvFormat == .nvfp4)
-        #expect(compact.reason == "Compact fit for tight Unified Memory")
+        #expect(compact.reason == "Vision disabled (--language-only) to fit within Unified Memory")
 
-        // A 25.6 GiB wired ceiling: Vision goes too.
+        // A 26,000 MiB wired ceiling: nothing fits, Vision off included; the minimum is
+        // returned instead.
         let noVision = SplashVRAMAdvisor.recommend(
             preset: .qwen4_35B_A3B, physicalRAMBytes: 36 * gib, wiredLimitMB: 26_000, chip: nil)
         #expect(noVision.binding.quant == "UD-Q3_K_XL" && noVision.binding.engramMode == .off)
         #expect(!noVision.binding.visionEnabled && noVision.binding.dflash2Enabled)
-        #expect(noVision.reason == "Vision disabled (--language-only) to fit within Unified Memory")
+        #expect(noVision.reason == "Minimum footprint preset (exceeds current GPU memory budget)")
 
         // 24 GiB Qwen 3.8 (18 GiB ceiling): nothing fits; the minimum is returned anyway.
         let minimum = SplashVRAMAdvisor.recommend(
             preset: .qwen38_27B, physicalRAMBytes: 24 * gib, wiredLimitMB: 0, chip: .officialM3Plus)
         #expect(minimum.binding.quant == "UD-Q3_K_XL" && !minimum.binding.visionEnabled)
         #expect(minimum.kvFormat == .int8)
-        #expect(minimum.estimate.totalBytes == 26_031_295_392)
+        #expect(minimum.estimate.totalBytes == 26_165_513_120)
         #expect(minimum.reason == "Minimum footprint preset (exceeds current GPU memory budget)")
+    }
+
+    /// The invariant `pickBest`'s floor and the catalog tests stand on: every
+    /// format a preset lists has its bytes-per-token row, and no row is orphaned.
+    @Test func everyCatalogKVFormatHasItsBytesPerToken() {
+        for preset in SplashPreset.catalog {
+            #expect(Set(preset.kvBytesPerToken.keys) == Set(preset.kvFormats), "\(preset.id)")
+        }
     }
 
     // MARK: - Manager missing-files startup guard

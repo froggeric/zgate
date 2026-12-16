@@ -13,12 +13,12 @@ import Testing
             preset: q38, binding: q38Q8, physicalRAMBytes: 96 * gib, wiredLimitMB: 0)
         #expect(bf16 == .bf16)
         #expect(SplashPresetSheet.kvOptions(preset: q38, resolved: bf16).map { $0.label } == [
-            "Auto (resolves to BF16)", "BF16 · 16.0 GB at 262K ctx ★", "INT8 · 8.0 GB at 262K ctx"])
+            "Auto (resolves to BF16)", "BF16 · 16.0 GB at 262K ctx ★", "INT8 · 8.1 GB at 262K ctx"])
         let int8 = SplashVRAMAdvisor.resolveKVFormat(
             preset: q38, binding: q38Q8, physicalRAMBytes: 64 * gib, wiredLimitMB: 0)
         #expect(int8 == .int8)
         #expect(SplashPresetSheet.kvOptions(preset: q38, resolved: int8).map { $0.label } == [
-            "Auto (resolves to INT8)", "BF16 · 16.0 GB at 262K ctx", "INT8 · 8.0 GB at 262K ctx ★"])
+            "Auto (resolves to INT8)", "BF16 · 16.0 GB at 262K ctx", "INT8 · 8.1 GB at 262K ctx ★"])
         #expect(SplashPresetSheet.kvOptions(preset: q38, resolved: int8).map { $0.choice } == [.auto, .bf16, .int8])
 
         let q4 = SplashPreset.qwen4_35B_A3B
@@ -27,8 +27,8 @@ import Testing
             physicalRAMBytes: 96 * gib, wiredLimitMB: 0)
         #expect(nvfp4 == .nvfp4)
         #expect(SplashPresetSheet.kvOptions(preset: q4, resolved: nvfp4).map { $0.label } == [
-            "Auto (resolves to NVFP4)", "NVFP4 · 6.0 GB at 1M ctx ★",
-            "BF16 · 19.7 GB at 1M ctx", "INT8 · 10.3 GB at 1M ctx"])
+            "Auto (resolves to NVFP4)", "NVFP4 · 6.6 GB at 1M ctx ★",
+            "BF16 · 20.3 GB at 1M ctx", "INT8 · 10.9 GB at 1M ctx"])
     }
 
     @Test func breakdownLinePrintsTheKVCacheTerm() {

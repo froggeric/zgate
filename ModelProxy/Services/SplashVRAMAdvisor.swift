@@ -295,8 +295,17 @@ nonisolated enum SplashVRAMAdvisor {
         let floorKV = preset.kvFormats.min {
             (preset.kvBytes(for: $0) ?? Int64.max) < (preset.kvBytes(for: $1) ?? Int64.max)
         } ?? .int8
-        // The smallest catalog quant with a catalog format always estimates.
-        let floorEst = estimate(preset: preset, binding: floorBinding, kvFormat: floorKV)!
+        // Every catalog format has its bytes-per-token row
+        // (everyCatalogKVFormatHasItsBytesPerToken). If one ever does not, the
+        // floor goes out without a KV term rather than trapping the proxy.
+        guard let floorEst = estimate(preset: preset, binding: floorBinding, kvFormat: floorKV) else {
+            return (floorBinding, floorKV,
+                    VRAMEstimate(backboneBytes: preset.quantOption(id: smallest)?.backboneBytes ?? 0,
+                                 engramRAMBytes: 0, engramDiskBytes: 0, visionBytes: 0,
+                                 dflash2Bytes: preset.dflash2RuntimeBytes, kvFormat: floorKV,
+                                 kvBytes: 0, contextTokens: preset.contextLength),
+                    "Minimum footprint preset (exceeds current GPU memory budget)")
+        }
         return (floorBinding, floorKV, floorEst,
                 "Minimum footprint preset (exceeds current GPU memory budget)")
     }

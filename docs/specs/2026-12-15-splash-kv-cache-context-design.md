@@ -38,8 +38,8 @@ Derived KV sizes (to be replaced by measured values, §4.7). Qwen 3.8 comes from
 
 | Model | Context | INT8 | BF16 | NVFP4 |
 |---|---|---|---|---|
-| Qwen 3.8 27B | 262,144 | 8 GiB | 16 GiB | not supported |
-| Qwen 4 35B-A3B | 1,000,000 | 10.3 GiB | 19.7 GiB | 6.0 GiB |
+| Qwen 3.8 27B | 262,144 | 8.1 GiB | 16 GiB | not supported |
+| Qwen 4 35B-A3B | 1,000,000 | 10.9 GiB | 20.3 GiB | 6.6 GiB |
 
 ## 3. Decisions (owner, 2026-12-15)
 
@@ -63,8 +63,8 @@ Related and specified elsewhere: the MLX-vs-GGUF and Flash Next benchmark (throw
 ### 4.2 KV Cache Setting (item 2)
 
 - New `SplashPreset.kvFormats: [SplashKVFormat]` in fidelity order and `kvBytesPerToken: [SplashKVFormat: Double]`:
-  - Qwen 3.8 27B: `[.bf16, .int8]`, 65,536 / 32,768 bytes.
-  - Qwen 4 35B-A3B: `[.nvfp4, .bf16, .int8]`, 6,400 / 21,120 / 11,040 bytes.
+  - Qwen 3.8 27B: `[.bf16, .int8]`, 65,536 / 33,280 bytes.
+  - Qwen 4 35B-A3B: `[.nvfp4, .bf16, .int8]`, 7,040 / 21,760 / 11,680 bytes.
 - New binding field `SplashPresetBinding.kvCache: SplashKVChoice` with `case auto, bf16, int8, nvfp4`. `auto` decodes when the key is absent, so the owner's stored bindings (five keys) keep decoding and get the new default. `roundTripIsLossless` covers it.
 - `serveArguments` and `launchArguments` gain an optional `kvFormat: SplashKVFormat?` and `maxContext: Int?`. When non-nil they emit `--kv-format <f>` and `--max-context <n>` after the `--ple-memory` block and before the storage flags, each de-duplicated against `extraArgs` in both the `--flag X` and `--flag=X` forms (the `--ple-memory` pattern, `SplashSettings.swift:108-113`). With both nil the output is byte-identical to today, so plain profiles are unchanged (`ConfigMigrationTests.swift:353-362`).
 - `SplashManager.beginStart` passes `preset.kvFormats`-resolved format and `preset.contextLength`. Custom profiles (`preset == nil`) get neither flag: their geometry is unknown, so their fit cannot be judged. The Splash tab shows one line for them: "KV cache: engine default (INT8) — add `--kv-format bf16` to extra arguments to change it".
