@@ -50,8 +50,9 @@ Unsloth Dynamic GGUF (`UD-Q3_K_XL` → `UD-Q8_K_XL`) paired with shared
 directly into any custom folder (such as an external SSD) with HTTP `Range`
 resume and 4 MiB chunked SHA-256 verification, never filling
 `~/.cache/huggingface/hub`. ZGate recommends the optimal quant + Engram SSD
-offload (`--ple-memory`) for your Mac's Unified Memory, and
-includes a built-in `iogpu.wired_limit_mb` configurator (session or persistent
+offload (`--ple-memory`) for your Mac's Unified Memory — against a budget of
+memory − 8 GB when no wired limit is set (2026-12-16) — and includes a built-in
+`iogpu.wired_limit_mb` configurator (session or persistent
 `/Library/LaunchDaemons` plist) — see
 [`docs/05-features/2026-12-04-splash-model-presets-downloads-vram.md`](docs/05-features/2026-12-04-splash-model-presets-downloads-vram.md),
 [`docs/05-features/2026-12-15-splash-kv-cache-context.md`](docs/05-features/2026-12-15-splash-kv-cache-context.md)

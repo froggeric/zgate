@@ -40,19 +40,23 @@ nonisolated enum SplashVRAMAdvisor {
         /// Hard gate on Start (pre-downloading to disk remains allowed).
         case splashVersionTooOld(required: String, installed: String, isFork: Bool)
         /// Selected configuration exceeds current Metal wired memory ceiling.
-        case exceedsVRAMCeiling(requiredBytes: Int64, ceilingBytes: Int64, fitsIfWiredLimitRaised: Bool)
+        case exceedsVRAMCeiling(requiredBytes: Int64, ceilingBytes: Int64)
         /// The KV cache runs below the model's best format (spec 2026-12-15 §4.5). Advisory.
         case kvCacheBelowBest(format: SplashKVFormat, best: SplashKVFormat)
         /// The binding's plan fits only with less than 8 GB left for macOS
         /// (owner 2026-12-16). Advisory; the ladder stops at 6 GB.
         case tightMemoryReserve(reserveGB: Int)
+        /// The binding's plan fits the budget but needs more than macOS wires by
+        /// default in ZGate's model (spec §4.8, item 4). Advisory.
+        case wiredLimitBelowPlan(needBytes: Int64)
 
         var id: String {
             switch self {
             case .splashVersionTooOld(let req, let inst, _): return "ver-\(req)-\(inst)"
-            case .exceedsVRAMCeiling(let r, let c, _): return "vram-\(r)-\(c)"
+            case .exceedsVRAMCeiling(let r, let c): return "vram-\(r)-\(c)"
             case .kvCacheBelowBest(let f, let b): return "kv-\(f.rawValue)-\(b.rawValue)"
             case .tightMemoryReserve(let reserve): return "reserve-\(reserve)"
+            case .wiredLimitBelowPlan(let need): return "wired-\(need)"
             }
         }
 
@@ -68,17 +72,17 @@ nonisolated enum SplashVRAMAdvisor {
                     return "Requires Splash \(required)+ (installed fork: \(installed)). You can download files to your SSD now; serving unlocks automatically once paperniuk/splash updates to \(required)+."
                 }
                 return "Requires Splash \(required)+ (installed: \(installed)). Click Update in the Binary section above before starting."
-            case .exceedsVRAMCeiling(let req, let ceil, let fitsRaised):
+            case .exceedsVRAMCeiling(let req, let ceil):
                 let reqStr = ByteCountFormatter.string(fromByteCount: req, countStyle: .memory)
                 let ceilStr = ByteCountFormatter.string(fromByteCount: ceil, countStyle: .memory)
-                if fitsRaised {
-                    return "Estimated \(reqStr) exceeds macOS's current \(ceilStr) GPU wired limit — raise the macOS Wired VRAM limit below (or pick a smaller quant / Engram SSD offload)."
-                }
                 return "Estimated \(reqStr) exceeds available \(ceilStr) GPU memory — pick a smaller quant, enable Engram SSD offload, or turn off Vision."
             case .kvCacheBelowBest(let format, let best):
                 return "KV cache runs at \(format.label) instead of \(best.label) — lower fidelity on long contexts. A lower quant tier or a higher wired limit restores \(best.label)."
             case .tightMemoryReserve(let reserve):
                 return "\(reserve) GB left for macOS: close most other applications while the model runs."
+            case .wiredLimitBelowPlan(let need):
+                let gb = Double(need) / Double(SplashVRAMAdvisor.gib)
+                return "This plan needs \(String(format: "%.1f GB", gb)); raise the macOS Wired VRAM limit to \(Int(gb.rounded(.up))) GB."
             }
         }
     }
@@ -112,7 +116,8 @@ nonisolated enum SplashVRAMAdvisor {
         let reserveGB: Int
         /// Non-nil when `wiredLimitMB == 0` and a plan that fits needs more than
         /// the 75% of memory ZGate models as macOS's default wiring: names the
-        /// wired limit to set.
+        /// wired limit to set. The issue list of the preset sheet carries the same
+        /// advisory for the binding on screen.
         let wiredLimitUpgradeHint: String?
     }
 
@@ -160,6 +165,17 @@ nonisolated enum SplashVRAMAdvisor {
     /// What macOS wires by default in ZGate's model: ~75% of physical memory.
     static func defaultWiredBytes(physicalRAMBytes: UInt64) -> Int64 {
         Int64(Double(Int64(min(physicalRAMBytes, UInt64(Int64.max)))) * 0.75)
+    }
+
+    /// The advisory that names the wired limit a fitting plan needs: nil when a
+    /// limit is set or the plan needs no more than macOS wires by default in
+    /// ZGate's model. The caller judges whether the plan fits (§4.8, item 4).
+    static func wiredLimitHint(
+        estimateBytes: Int64, physicalRAMBytes: UInt64, wiredLimitMB: Int
+    ) -> CompatibilityIssue? {
+        guard wiredLimitMB <= 0,
+              estimateBytes > defaultWiredBytes(physicalRAMBytes: physicalRAMBytes) else { return nil }
+        return .wiredLimitBelowPlan(needBytes: estimateBytes)
     }
 
     /// The level that judges a plan (owner 2026-12-16): with a wired limit set
@@ -293,12 +309,9 @@ nonisolated enum SplashVRAMAdvisor {
 
         // A plan that fits but needs more than macOS wires by default in
         // ZGate's model: the owner has to raise the wired limit for it.
-        var hint: String?
-        if wiredLimitMB <= 0, pick.outcome.fits,
-           pick.estimate.totalBytes > defaultWiredBytes(physicalRAMBytes: physicalRAMBytes) {
-            let need = Double(pick.estimate.totalBytes) / Double(gib)
-            hint = "This plan needs \(String(format: "%.1f GB", need)); raise the macOS Wired VRAM limit to \(Int(need.rounded(.up))) GB."
-        }
+        let hint: String? = pick.outcome.fits ? wiredLimitHint(
+            estimateBytes: pick.estimate.totalBytes,
+            physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB)?.message : nil
 
         return Recommendation(
             binding: pick.binding,
@@ -471,16 +484,16 @@ nonisolated enum SplashVRAMAdvisor {
             issues.append(.tightMemoryReserve(reserveGB: judged.reserveGB))
         }
 
-        if let est = estimate(preset: preset, binding: binding, kvFormat: kvFormat),
-           est.totalBytes > judged.ceilingBytes {
-            let maxWiredMB = WiredLimitService.recommendedLimitMB(
-                physicalRAMBytes: physicalRAMBytes, osReserveGB: 8)
-            let maxCeiling = effectiveVRAMCeilingBytes(
-                physicalRAMBytes: physicalRAMBytes, wiredLimitMB: maxWiredMB)
-            issues.append(.exceedsVRAMCeiling(
-                requiredBytes: est.totalBytes,
-                ceilingBytes: judged.ceilingBytes,
-                fitsIfWiredLimitRaised: wiredLimitMB <= 0 && est.totalBytes <= maxCeiling))
+        if let est = estimate(preset: preset, binding: binding, kvFormat: kvFormat) {
+            if est.totalBytes > judged.ceilingBytes {
+                issues.append(.exceedsVRAMCeiling(
+                    requiredBytes: est.totalBytes, ceilingBytes: judged.ceilingBytes))
+            } else if let hint = wiredLimitHint(
+                estimateBytes: est.totalBytes,
+                physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB) {
+                // It fits the budget, but macOS wires less than that by default.
+                issues.append(hint)
+            }
         }
 
         return issues

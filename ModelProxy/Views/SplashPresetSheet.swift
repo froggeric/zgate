@@ -217,7 +217,8 @@ struct SplashPresetSheet: View {
                     Text(recommendation.reason)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    if let hint = recommendation.wiredLimitUpgradeHint {
+                    if let hint = recommendation.wiredLimitUpgradeHint,
+                       !issues.contains(where: { if case .wiredLimitBelowPlan = $0 { return true }; return false }) {
                         Text(hint)
                             .font(.caption)
                             .foregroundStyle(.orange)
