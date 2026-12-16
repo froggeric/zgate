@@ -46,8 +46,9 @@ nonisolated enum SplashVRAMAdvisor {
         /// The binding's plan fits only with less than 8 GB left for macOS
         /// (owner 2026-12-16). Advisory; the ladder stops at 6 GB.
         case tightMemoryReserve(reserveGB: Int)
-        /// The binding's plan fits the budget but needs more than macOS wires by
-        /// default in ZGate's model (spec §4.8, item 4). Advisory.
+        /// The binding's plan fits the budget but needs more than the engine's
+        /// budget on what macOS wires by default in ZGate's model (spec §4.8,
+        /// item 4). Advisory.
         case wiredLimitBelowPlan(needBytes: Int64)
 
         var id: String {
@@ -200,9 +201,10 @@ nonisolated enum SplashVRAMAdvisor {
     }
 
     /// The level that judges a plan (owner 2026-12-16): with a wired limit set
-    /// there is one, the limit less the engine's margin; without one, the first level of `reserveLadderGB`
-    /// at which `fits(ceiling)` holds — 8 GB left, then 6 GB. When no level
-    /// holds it, level 0 is returned, so a warning carries the full gap.
+    /// there is one, the limit less the engine's margin; without one, the first
+    /// level of `reserveLadderGB` at which `fits(ceiling)` holds — 8 GB left,
+    /// then 6 GB. When no level holds it, level 0 is returned, so a warning
+    /// carries the full gap.
     static func judgingLevel(
         physicalRAMBytes: UInt64,
         wiredLimitMB: Int,
@@ -328,8 +330,9 @@ nonisolated enum SplashVRAMAdvisor {
             }
         }
 
-        // A plan that fits but needs more than macOS wires by default in
-        // ZGate's model: the owner has to raise the wired limit for it.
+        // A plan that fits but needs more than the engine's budget on what
+        // macOS wires by default in ZGate's model: the owner has to raise the
+        // wired limit for it.
         let hint: String? = pick.outcome.fits ? wiredLimitHint(
             estimateBytes: pick.estimate.totalBytes,
             physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB)?.message : nil
