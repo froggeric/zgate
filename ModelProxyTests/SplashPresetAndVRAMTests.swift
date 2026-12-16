@@ -68,7 +68,9 @@ import Testing
             cacheDir: "/Volumes/ssd/ai/cache/splash",
             maxCacheDisk: "20G")
 
-        let argv = profile.serveArguments(port: 8123, storage: storage, fileExists: { _ in false })
+        let argv = profile.serveArguments(
+            port: 8123, storage: storage, kvFormat: .nvfp4, maxContext: 1_000_000,
+            fileExists: { _ in false })
         #expect(argv == [
             "serve",
             "--model", "local/qwen4-35b-a3b",
@@ -76,6 +78,8 @@ import Testing
             "--draft-model", "/Volumes/ssd/ai/llm-models/Qwen4-35B-A3B/DFlash2",
             "--mmproj", "/Volumes/ssd/ai/llm-models/Qwen4-35B-A3B/mmproj-BF16.gguf",
             "--ple-memory", "4G",
+            "--kv-format", "nvfp4",
+            "--max-context", "1000000",
             "--persistent-cache", "--cache-dir", "/Volumes/ssd/ai/cache/splash",
             "--max-cache-disk", "20G",
             "--port", "8123",
@@ -93,12 +97,16 @@ import Testing
         profile.extraArgs = ["--max-memory", "32G"]
         let storage = SplashStorage(modelsDirectory: "/ext/models")
 
-        let argv = profile.serveArguments(port: 8123, storage: storage, fileExists: { _ in false })
+        let argv = profile.serveArguments(
+            port: 8123, storage: storage, kvFormat: .bf16, maxContext: 262_144,
+            fileExists: { _ in false })
         #expect(argv == [
             "serve",
             "--model", "local/qwen3.8-27b",
             "--model-dir", "/ext/models/Qwen3.8-27B/Qwen3.8-27B-UD-Q4_K_XL.gguf",
             "--language-only",
+            "--kv-format", "bf16",
+            "--max-context", "262144",
             "--max-memory", "32G",
             "--port", "8123",
         ])
@@ -120,6 +128,32 @@ import Testing
         let pleIndices = argv.indices.filter { argv[$0] == "--ple-memory" }
         #expect(pleIndices.count == 1)
         #expect(argv[pleIndices[0] + 1] == "6G")
+    }
+
+    @Test func extraArgsOverrideKVFormatAndMaxContextWithoutDuplicatingFlags() throws {
+        var profile = try #require(SplashProfile.fromPreset(
+            SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL")))
+        let storage = SplashStorage(modelsDirectory: "/ext/models")
+
+        // `--flag=X` for the KV format, `--flag X` for the context.
+        profile.extraArgs = ["--kv-format=int8", "--max-context", "131072"]
+        let equals = profile.serveArguments(
+            port: 8123, storage: storage, kvFormat: .bf16, maxContext: 262_144, fileExists: { _ in false })
+        #expect(equals.filter { $0 == "--kv-format" }.isEmpty)
+        #expect(equals.filter { $0.hasPrefix("--kv-format=") } == ["--kv-format=int8"])
+        #expect(equals.filter { $0.hasPrefix("--max-context=") }.isEmpty)
+        let ctx = try #require(equals.indices.filter { equals[$0] == "--max-context" }.first)
+        #expect(equals.indices.filter { equals[$0] == "--max-context" }.count == 1)
+        #expect(equals[ctx + 1] == "131072")
+
+        // `--flag X` for the KV format, `--flag=X` for the context.
+        profile.extraArgs = ["--kv-format", "int8", "--max-context=131072"]
+        let spaced = profile.serveArguments(
+            port: 8123, storage: storage, kvFormat: .bf16, maxContext: 262_144, fileExists: { _ in false })
+        #expect(spaced.filter { $0 == "--kv-format" }.count == 1)
+        let kv = try #require(spaced.firstIndex(of: "--kv-format"))
+        #expect(spaced[kv + 1] == "int8")
+        #expect(spaced.filter { $0.hasPrefix("--max-context") } == ["--max-context=131072"])
     }
 
     @Test func extraArgsKVOverrideIsParsedInBothForms() {

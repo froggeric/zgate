@@ -3,8 +3,10 @@ import Foundation
 /// One named splash serve configuration (spec §4). Fields map 1:1 onto
 /// `splash serve` flags; an optional `preset` binding dynamically resolves
 /// `--model-dir`, `--draft-model`, `--mmproj`, `--language-only`, and
-/// `--ple-memory` against `SplashStorage.modelsDirectory`; `extraArgs`
-/// carries everything else verbatim and keeps the final override word.
+/// `--ple-memory` against `SplashStorage.modelsDirectory`; `--kv-format` and
+/// `--max-context` are emitted only when a caller passes them (spec 2026-12-15
+/// §4.2); `extraArgs` carries everything else verbatim and keeps the final
+/// override word.
 nonisolated struct SplashProfile: Codable, Equatable, Identifiable, Sendable {
     var id: UUID
     var name: String
@@ -51,7 +53,8 @@ nonisolated struct SplashProfile: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// Argv after the binary path (without machine storage or port flags).
-    func launchArguments() -> [String] {
+    /// `kvFormat` / `maxContext` add `--kv-format` / `--max-context`.
+    func launchArguments(kvFormat: SplashKVFormat? = nil, maxContext: Int? = nil) -> [String] {
         var args = ["serve", "--model", model]
         if let modelDir { args += ["--model-dir", modelDir] }
         if let draftModel { args += ["--draft-model", draftModel] }
@@ -67,16 +70,19 @@ nonisolated struct SplashProfile: Codable, Equatable, Identifiable, Sendable {
                 args += ["--ple-memory", ple]
             }
         }
+        args += kvContextFlags(kvFormat: kvFormat, maxContext: maxContext)
         args += extraArgs
         return args
     }
 
-    /// Serve argv at a configured port: profile/preset flags → storage flags →
-    /// `extraArgs` (per-profile extraArgs keep the last word), plus `--port <port>`
-    /// when not already present.
+    /// Serve argv at a configured port: profile/preset flags → `--kv-format` /
+    /// `--max-context` (when passed) → storage flags → `extraArgs` (per-profile
+    /// extraArgs keep the last word), plus `--port <port>` when not already present.
     func serveArguments(
         port: Int,
         storage: SplashStorage? = nil,
+        kvFormat: SplashKVFormat? = nil,
+        maxContext: Int? = nil,
         fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) -> [String] {
         let resolved: SplashPreset.ResolvedPaths?
@@ -113,10 +119,29 @@ nonisolated struct SplashProfile: Codable, Equatable, Identifiable, Sendable {
             }
         }
 
+        args += kvContextFlags(kvFormat: kvFormat, maxContext: maxContext)
         args += storage?.launchFlags ?? []
         args += extraArgs
         if !args.contains("--port") && !args.contains(where: { $0.hasPrefix("--port=") }) {
             args += ["--port", String(port)]
+        }
+        return args
+    }
+
+    /// `--kv-format` and `--max-context` (spec 2026-12-15 §4.2): emitted only
+    /// when asked for, each skipped when `extraArgs` already carries it in the
+    /// `--flag X` or `--flag=X` form — the `--ple-memory` pattern.
+    private func kvContextFlags(kvFormat: SplashKVFormat?, maxContext: Int?) -> [String] {
+        var args: [String] = []
+        if let kvFormat,
+           !extraArgs.contains("--kv-format"),
+           !extraArgs.contains(where: { $0.hasPrefix("--kv-format=") }) {
+            args += ["--kv-format", kvFormat.rawValue]
+        }
+        if let maxContext,
+           !extraArgs.contains("--max-context"),
+           !extraArgs.contains(where: { $0.hasPrefix("--max-context=") }) {
+            args += ["--max-context", String(maxContext)]
         }
         return args
     }

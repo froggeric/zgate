@@ -362,6 +362,20 @@ extension AppConfig {
         #expect(equals.serveArguments(port: 8123) == equals.launchArguments())  // = form respected too
     }
 
+    /// The KV-cache and context flags ride both argument builders alike, and
+    /// only when asked for (spec 2026-12-15 §4.2).
+    @Test func kvAndContextFlagsKeepServeAndLaunchArgumentsEqualForPlainProfiles() {
+        let plain = SplashProfile(name: "p", model: "m")
+        #expect(plain.serveArguments(port: 8123, kvFormat: .bf16, maxContext: 262_144)
+            == ["serve", "--model", "m", "--kv-format", "bf16", "--max-context", "262144", "--port", "8123"])
+        #expect(plain.serveArguments(port: 8123, kvFormat: .bf16, maxContext: 262_144).dropLast(2)
+            == plain.launchArguments(kvFormat: .bf16, maxContext: 262_144))
+        let pinned = SplashProfile(name: "p", model: "m", extraArgs: ["--port", "8123"])
+        #expect(pinned.serveArguments(port: 8123) == pinned.launchArguments())
+        #expect(pinned.serveArguments(port: 8123, kvFormat: .bf16, maxContext: 262_144)
+            == pinned.launchArguments(kvFormat: .bf16, maxContext: 262_144))
+    }
+
     private func configWithSplashVendor(baseURL: String) -> AppConfig {
         var config = AppConfig.makeZGateDefaultRouting(AppConfig())
         for i in config.vendors.indices where config.vendors[i].vendorKind != .relay {
