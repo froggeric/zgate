@@ -367,8 +367,7 @@ final class SplashManager {
     private func launchContext(_ profile: SplashProfile) -> (kvFormat: SplashKVFormat?, maxContext: Int?) {
         guard let stored = profile.preset,
               let preset = SplashPreset.find(id: stored.presetID) else { return (nil, nil) }
-        var binding = stored
-        if let pinned = SplashKVChoice(overrideIn: profile.extraArgs) { binding.kvCache = pinned }
+        let binding = stored.applyingKVOverride(from: profile.extraArgs)
         return (SplashVRAMAdvisor.resolveKVFormat(
                     preset: preset, binding: binding, ceilingBytes: launchCeilingBytes()),
                 preset.contextLength)

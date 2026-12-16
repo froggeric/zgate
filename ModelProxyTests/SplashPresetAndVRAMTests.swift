@@ -375,8 +375,8 @@ import Testing
     }
 
     @Test func sheetAndCeilingWarningShareOneFitBasis() {
-        // 32 GiB (24 GiB ceiling), Qwen 3.8 Q8 forced: BF16 is the best format,
-        // so the estimate judged is BF16's — not a 3 GiB headroom.
+        // 32 GiB (24 GiB ceiling), Qwen 3.8 Q8 forced. BF16's estimate, the one
+        // the sheet's breakdown prints for BF16 — not a 3 GiB headroom.
         let forcedQ8 = SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL")
         let est = SplashVRAMAdvisor.estimate(preset: .qwen38_27B, binding: forcedQ8, kvFormat: .bf16)
         #expect(est?.kvBytes == 17_179_869_184)
@@ -385,8 +385,16 @@ import Testing
         #expect(est?.totalBytes == 54_543_440_896)
         let issues = SplashVRAMAdvisor.compatibilityIssues(
             preset: .qwen38_27B, binding: forcedQ8, physicalRAMBytes: 32 * gib, wiredLimitMB: 0, chip: nil)
-        #expect(issues.contains { $0 == .exceedsVRAMCeiling(
-            requiredBytes: 54_543_440_896, ceilingBytes: 25_769_803_776, fitsIfWiredLimitRaised: false) })
+        // Nothing fits, so the format judged is the fewest-bytes one, INT8 (ruled
+        // 2026-12-16): the below-best notice comes first, and the ceiling warning
+        // carries INT8's estimate — the same one the sheet judges.
+        #expect(issues == [
+            .kvCacheBelowBest(format: .int8, best: .bf16),
+            .exceedsVRAMCeiling(requiredBytes: 46_087_724_032, ceilingBytes: 25_769_803_776,
+                                fitsIfWiredLimitRaised: false),
+        ])
+        #expect(SplashVRAMAdvisor.estimate(
+            preset: .qwen38_27B, binding: forcedQ8, kvFormat: .int8)?.totalBytes == 46_087_724_032)
         let notice = SplashVRAMAdvisor.CompatibilityIssue.kvCacheBelowBest(format: .int8, best: .bf16)
         #expect(notice.message == "KV cache runs at INT8 instead of BF16 — lower fidelity on long contexts. A lower quant tier or a higher wired limit restores BF16.")
         #expect(!notice.blocksStart)
@@ -447,6 +455,8 @@ import Testing
         #expect(minimum.kvFormat == .int8)
         #expect(minimum.estimate.totalBytes == 26_165_513_120)
         #expect(minimum.reason == "Minimum footprint preset (exceeds current GPU memory budget)")
+        // Nothing fits: the spawn resolves the same fewest-bytes format.
+        #expect(SplashVRAMAdvisor.resolveKVFormat(preset: .qwen38_27B, binding: SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL"), ceilingBytes: 25_769_803_776) == .int8)
     }
 
     /// The invariant `pickBest`'s floor and the catalog tests stand on: every

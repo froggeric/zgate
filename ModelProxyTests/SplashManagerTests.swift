@@ -420,6 +420,7 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("splash-kv-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
         let dump = dir.appendingPathComponent("args.txt").path
         let stub = dir.appendingPathComponent("stub.sh")
         try #"""
@@ -445,17 +446,17 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
                 binaryPathProvider: { stub }, clock: ManualClock(), probe: { _ in true },
                 launchCeilingBytes: { ceiling })
             m.applySettings(SplashSettings(keepRunning: true, activeProfileID: profile.id, profiles: [profile]))
-            try await m.start(profile: profile)
+            await m.start(profile: profile)
             let deadline = Date().addingTimeInterval(10)
             while Date() < deadline {
                 if let text = try? String(contentsOfFile: dump, encoding: .utf8), text.contains("--port") {
                     let argv = text.split(separator: "\n").map(String.init)
-                    try await m.stop()
+                    await m.stop()
                     return argv
                 }
                 try await Task.sleep(nanoseconds: 20_000_000)
             }
-            try await m.stop()
+            await m.stop()
             return []
         }
         func value(_ argv: [String], _ flag: String) throws -> String {
@@ -471,6 +472,10 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
         let tight = try await spawn(presetProfile("qwen3.8-27b"), ceiling: 48 * gib)
         #expect(try value(tight, "--kv-format") == "int8")
         #expect(try value(tight, "--max-context") == "262144")
+        // 20 GiB ceiling: nothing fits, so the fewest-bytes format goes out,
+        // leaving the engine the most room (ruled 2026-12-16).
+        let floor = try await spawn(presetProfile("qwen3.8-27b"), ceiling: 20 * gib)
+        #expect(try value(floor, "--kv-format") == "int8")
         // Qwen 4: NVFP4 at 1,000,000.
         let q4 = try await spawn(presetProfile("qwen4-35b-a3b"), ceiling: 72 * gib)
         #expect(try value(q4, "--kv-format") == "nvfp4")

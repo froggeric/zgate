@@ -150,8 +150,8 @@ nonisolated enum SplashVRAMAdvisor {
 
     /// The format a binding serves with (spec §4.3): the user's choice when the
     /// model offers it; otherwise the first of `kvFormats` whose estimate fits
-    /// the ceiling, holding the user's quant and Engram mode; the best format
-    /// when none fits (`.exceedsVRAMCeiling` then says so).
+    /// the ceiling, holding the user's quant and Engram mode; the fewest-bytes
+    /// format when none fits (`.exceedsVRAMCeiling` then says so).
     static func resolveKVFormat(
         preset: SplashPreset,
         binding: SplashPresetBinding,
@@ -166,7 +166,7 @@ nonisolated enum SplashVRAMAdvisor {
                 return format
             }
         }
-        return preset.kvFormats.first ?? .int8
+        return preset.smallestKVFormat
     }
 
     static func resolveKVFormat(
@@ -292,22 +292,20 @@ nonisolated enum SplashVRAMAdvisor {
         let floorBinding = SplashPresetBinding(
             presetID: preset.id, quant: smallest,
             visionEnabled: false, dflash2Enabled: true, engramMode: floorEngram)
-        let floorKV = preset.kvFormats.min {
-            (preset.kvBytes(for: $0) ?? Int64.max) < (preset.kvBytes(for: $1) ?? Int64.max)
-        } ?? .int8
+        let floorKV = preset.smallestKVFormat
         // Every catalog format has its bytes-per-token row
         // (everyCatalogKVFormatHasItsBytesPerToken). If one ever does not, the
         // floor goes out without a KV term rather than trapping the proxy.
+        let minimumReason = "Minimum footprint preset (exceeds current GPU memory budget)"
         guard let floorEst = estimate(preset: preset, binding: floorBinding, kvFormat: floorKV) else {
             return (floorBinding, floorKV,
                     VRAMEstimate(backboneBytes: preset.quantOption(id: smallest)?.backboneBytes ?? 0,
                                  engramRAMBytes: 0, engramDiskBytes: 0, visionBytes: 0,
                                  dflash2Bytes: preset.dflash2RuntimeBytes, kvFormat: floorKV,
                                  kvBytes: 0, contextTokens: preset.contextLength),
-                    "Minimum footprint preset (exceeds current GPU memory budget)")
+                    minimumReason)
         }
-        return (floorBinding, floorKV, floorEst,
-                "Minimum footprint preset (exceeds current GPU memory budget)")
+        return (floorBinding, floorKV, floorEst, minimumReason)
     }
 
     private static func describeChoice(

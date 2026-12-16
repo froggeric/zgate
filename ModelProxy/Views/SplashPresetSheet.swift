@@ -514,9 +514,7 @@ struct SplashPresetSheet: View {
     nonisolated static func judgedBinding(
         base: SplashPresetBinding, extraArgs: [String]
     ) -> SplashPresetBinding {
-        var b = base
-        if let pinned = SplashKVChoice(overrideIn: extraArgs) { b.kvCache = pinned }
-        return b
+        return base.applyingKVOverride(from: extraArgs)
     }
 
     nonisolated static func breakdownLine(

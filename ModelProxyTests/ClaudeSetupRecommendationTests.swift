@@ -68,6 +68,11 @@ import Testing
         #expect(rec.haikuID == "haiku[1m]")
     }
 
+    @Test func aSplashRoutedTierTakesTheActivePresetWindowWhenTheListLacksItsModel() {
+        let rec = make(targets: ["haiku": splashTarget("some/other-model")], splash: [qwen], preset: 262_144)
+        #expect(rec.windows["haiku"] == .init(tokens: 262_144, source: .preset))
+    }
+
     @Test func localWindowFallsBackToTheActivePresetWhenSplashIsDown() {
         // Splash down: `/v1/models` lists nothing. The active preset's window
         // is the rung above the default (spec 2026-12-15 §4.6).
@@ -108,7 +113,7 @@ import Testing
         let q38 = SplashProfile(name: "q38", model: "local/qwen3.8-27b",
                                 preset: SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL"))
         let custom = SplashProfile(name: "custom", model: "local/x")
-        var config = AppConfig()
+        let config = AppConfig()
         func length() -> Int? {
             ClaudeSetupModel.Context.from(config: config, boundPorts: [:]).splashPresetContextLength
         }

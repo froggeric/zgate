@@ -71,7 +71,7 @@ struct ClaudeSetupRecommendation: Equatable, Sendable {
     /// `[1m]`, which is the local model's unless a tier is routed under a
     /// million. `[1m]` ids ignore `CLAUDE_CODE_MAX_CONTEXT_TOKENS`; every
     /// other id takes it, so it protects `local` and any id typed by hand.
-    /// nil when there is no local id: nothing for it to protect.
+    /// nil when there is no local id, or when the local id carries `[1m]`, which ignores the cap: nothing for it to protect.
     var contextCap: Int? {
         guard localIDEnabled, let local = ids.first(where: { $0.role == "local" }),
               let window = windows[local.id] else { return nil }

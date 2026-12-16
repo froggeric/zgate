@@ -114,6 +114,17 @@ nonisolated enum SplashKVChoice: String, Codable, CaseIterable, Equatable, Senda
     }
 }
 
+nonisolated extension SplashPresetBinding {
+    /// The binding as the engine serves it: a `--kv-format` pinned in `extraArgs`
+    /// wins at the engine, so it replaces the stored choice; else unchanged.
+    func applyingKVOverride(from extraArgs: [String]) -> SplashPresetBinding {
+        guard let pinned = SplashKVChoice(overrideIn: extraArgs) else { return self }
+        var binding = self
+        binding.kvCache = pinned
+        return binding
+    }
+}
+
 // MARK: - Persisted preset binding on SplashProfile
 
 /// Binds a `SplashProfile` to a built-in preset so quant, Vision, DFlash2,
@@ -263,6 +274,13 @@ nonisolated struct SplashPreset: Equatable, Sendable, Identifiable {
         guard let perToken = kvBytesPerToken[format], tokens >= 0,
               perToken * Double(tokens) < Double(Int64.max) else { return nil }
         return Int64((perToken * Double(tokens)).rounded(.up))
+    }
+
+    /// The fewest-bytes format: what is served when nothing fits, so the engine gets the most room.
+    var smallestKVFormat: SplashKVFormat {
+        kvFormats.min {
+            (kvBytesPerToken[$0] ?? .infinity) < (kvBytesPerToken[$1] ?? .infinity)
+        } ?? .int8
     }
 
     /// "262K ctx" / "1M ctx": thousands and millions of tokens, as the menu

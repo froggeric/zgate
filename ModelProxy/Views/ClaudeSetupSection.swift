@@ -19,7 +19,7 @@ struct ClaudeSetupSection: View {
 
     /// Re-reads whenever something the recommendation depends on changes.
     private var reviewKey: String {
-        "\(settings)|\(configStore.config.modelMappings.count)|\(proxyServer.boundPorts)"
+        "\(settings)|\(configStore.config.modelMappings.count)|\(proxyServer.boundPorts)|\(String(describing: configStore.config.splash?.activeProfile?.preset))"
     }
 
     var body: some View {

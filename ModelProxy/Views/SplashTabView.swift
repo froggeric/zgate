@@ -109,8 +109,7 @@ final class SplashTabModel {
               let stored = active.preset,
               let preset = SplashPreset.find(id: stored.presetID) else { return [] }
         // A `--kv-format` pinned in extra args wins at the engine; judge that format.
-        var binding = stored
-        if let pinned = SplashKVChoice(overrideIn: active.extraArgs) { binding.kvCache = pinned }
+        let binding = stored.applyingKVOverride(from: active.extraArgs)
         return SplashVRAMAdvisor.compatibilityIssues(
             preset: preset,
             binding: binding,

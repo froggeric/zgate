@@ -34,7 +34,7 @@ Verified on this machine (M2 Max, 96 GiB, `iogpu.wired_limit_mb = 81920`, Splash
 | `contextLength` is read at exactly one site, a menu label whose non-1M branch is the literal "262K ctx" | `ModelProxy/Views/SplashTabView.swift:512` |
 | The Claude Code settings writer takes the local window from the live `/v1/models` `context_length`, else `defaultContextWindow` (1,000,000) — so with Splash down it writes a 1M window for Qwen 3.8 | `ModelProxy/Services/ClaudeSetup.swift:97-125` |
 
-Derived KV sizes (to be replaced by measured values, §4.7). Qwen 3.8 comes from the GGUF geometry; Qwen 4 from Splash's `docs/server.md` (INT8 11,040 and NVFP4 6,400 bytes per token, block-index keys staying BF16; BF16 derived from the same):
+KV sizes measured from Splash's `/status` in the benchmark arms (§4.7, 2026-12-16): the KV page plus the block-index page per 32 tokens, which every Qwen 4 format carries and Qwen 3.8 does not. They supersede the figures derived earlier from the GGUF geometry and from Splash's `docs/server.md` (INT8 11,040 and NVFP4 6,400 bytes per token):
 
 | Model | Context | INT8 | BF16 | NVFP4 |
 |---|---|---|---|---|
@@ -72,7 +72,7 @@ Related and specified elsewhere: the MLX-vs-GGUF and Flash Next benchmark (throw
 ### 4.3 Memory Model (item 2)
 
 - `estimate(preset:binding:kvFormat:)` replaces the two headroom constants. `kvBytes = ceil(bytesPerToken × contextLength)`; `VRAMEstimate` gains `kvFormat`, `kvBytes` and `contextTokens`, and the breakdown line prints "KV cache BF16 16.0 GB at 262K ctx".
-- `SplashVRAMAdvisor.resolveKVFormat(preset:binding:…)` turns `auto` into a format: the first entry of `kvFormats` whose estimate fits the ceiling, holding the user's quant and Engram mode; if none fits, the best format and the existing `.exceedsVRAMCeiling` advisory.
+- `SplashVRAMAdvisor.resolveKVFormat(preset:binding:…)` turns `auto` into a format: the first entry of `kvFormats` whose estimate fits the ceiling, holding the user's quant and Engram mode; if none fits, the best format and the existing `.exceedsVRAMCeiling` advisory (ruled 2026-12-16: when nothing fits, the fewest-bytes format, so the engine gets the most room; the floor of §4.4 and the spawn follow this one rule).
 - The sheet's fit test and the `.exceedsVRAMCeiling` check use the same computed estimate (today they disagree: 6 GiB vs 3 GiB).
 - The wired-limit hint also fires when the recommended wired limit would let a better KV format fit.
 

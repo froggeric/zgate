@@ -98,8 +98,8 @@ import Testing
         #expect(try JSONDecoder().decode(SplashPresetBinding.self, from: Data(future.utf8)).kvCache == .auto)
     }
 
-    @Test func kvChoiceRoundTripsThroughTheConfig() throws {
-        var config = AppConfig()
+    @Test @MainActor func kvChoiceRoundTripsThroughTheConfig() throws {
+        let config = AppConfig()
         var profile = SplashProfile(name: "Q4", model: "local/qwen4-35b-a3b")
         profile.preset = SplashPresetBinding(
             presetID: "qwen4-35b-a3b", quant: "UD-Q8_K_XL", engramMode: .auto, kvCache: .nvfp4)
