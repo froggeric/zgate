@@ -84,6 +84,17 @@ nonisolated struct WiredLimitService: Sendable {
         return max(minimumWiredLimitMB, totalMB - safeReserveGB * 1024)
     }
 
+    /// Live `iogpu.wired_limit_mb` read on the calling thread (`0` = macOS's
+    /// default), for callers that cannot await `readSysctlWiredLimitMB()`.
+    /// The kernel stores an int; an 8-byte zeroed buffer reads it on this
+    /// little-endian platform whether the OID is 32 or 64 bits wide.
+    static func liveWiredLimitMB() -> Int {
+        var value: Int64 = 0
+        var size = MemoryLayout<Int64>.size
+        guard sysctlbyname("iogpu.wired_limit_mb", &value, &size, nil, 0) == 0 else { return 0 }
+        return max(0, Int(value))
+    }
+
     static func maximumSafeLimitMB(physicalRAMBytes: UInt64) -> Int {
         recommendedLimitMB(physicalRAMBytes: physicalRAMBytes, osReserveGB: minimumOSReserveGB)
     }

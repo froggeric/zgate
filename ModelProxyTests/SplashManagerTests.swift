@@ -414,6 +414,93 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
         #expect(m.state == .stopped)
     }
 
+    /// Spec 2026-12-15 §4.2: a preset-backed profile spawns with its resolved
+    /// KV format and its preset's window; a custom profile with neither.
+    @Test func launchPassesPresetKVFormatAndContext() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("splash-kv-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dump = dir.appendingPathComponent("args.txt").path
+        let stub = dir.appendingPathComponent("stub.sh")
+        try #"""
+        #!/bin/sh
+        printf '%s\n' "$@" > 'DUMP'
+        while :; do sleep 0.05; done
+        """#
+        .replacingOccurrences(of: "DUMP", with: dump)
+        .write(to: stub, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+        let gib: Int64 = 1_073_741_824
+
+        // `modelDir` set keeps the missing-files guard quiet; the binding stays preset-backed.
+        func presetProfile(_ presetID: String, extraArgs: [String] = []) -> SplashProfile {
+            var p = SplashProfile.fromPreset(SplashPresetBinding(presetID: presetID, quant: "UD-Q8_K_XL"))!
+            p.modelDir = "/tmp/any.gguf"
+            p.extraArgs = extraArgs
+            return p
+        }
+        func spawn(_ profile: SplashProfile, ceiling: Int64) async throws -> [String] {
+            try? "".write(toFile: dump, atomically: true, encoding: .utf8)
+            let m = SplashManager(
+                binaryPathProvider: { stub }, clock: ManualClock(), probe: { _ in true },
+                launchCeilingBytes: { ceiling })
+            m.applySettings(SplashSettings(keepRunning: true, activeProfileID: profile.id, profiles: [profile]))
+            try await m.start(profile: profile)
+            let deadline = Date().addingTimeInterval(10)
+            while Date() < deadline {
+                if let text = try? String(contentsOfFile: dump, encoding: .utf8), text.contains("--port") {
+                    let argv = text.split(separator: "\n").map(String.init)
+                    try await m.stop()
+                    return argv
+                }
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            try await m.stop()
+            return []
+        }
+        func value(_ argv: [String], _ flag: String) throws -> String {
+            let i = try #require(argv.firstIndex(of: flag), "no \(flag) in \(argv)")
+            return argv[i + 1]
+        }
+
+        // 72 GiB ceiling (96 GiB Mac): BF16 at the Qwen 3.8 window.
+        let roomy = try await spawn(presetProfile("qwen3.8-27b"), ceiling: 72 * gib)
+        #expect(try value(roomy, "--kv-format") == "bf16")
+        #expect(try value(roomy, "--max-context") == "262144")
+        // 48 GiB ceiling (64 GiB Mac): INT8, window unchanged.
+        let tight = try await spawn(presetProfile("qwen3.8-27b"), ceiling: 48 * gib)
+        #expect(try value(tight, "--kv-format") == "int8")
+        #expect(try value(tight, "--max-context") == "262144")
+        // Qwen 4: NVFP4 at 1,000,000.
+        let q4 = try await spawn(presetProfile("qwen4-35b-a3b"), ceiling: 72 * gib)
+        #expect(try value(q4, "--kv-format") == "nvfp4")
+        #expect(try value(q4, "--max-context") == "1000000")
+        // A format pinned in extraArgs is not duplicated; the window still goes.
+        let pinned = try await spawn(presetProfile("qwen3.8-27b", extraArgs: ["--kv-format=int8"]), ceiling: 72 * gib)
+        #expect(!pinned.contains("--kv-format") && pinned.contains("--kv-format=int8"))
+        #expect(try value(pinned, "--max-context") == "262144")
+        // A custom profile gets neither flag, exactly as in 2.13.
+        let plain = try await spawn(
+            SplashProfile(name: "custom", model: "local/x", modelDir: "/tmp/x.gguf"), ceiling: 72 * gib)
+        #expect(plain == ["serve", "--model", "local/x", "--model-dir", "/tmp/x.gguf", "--port", "8123"])
+    }
+
+    @Test func liveWiredLimitMBReadsWhatSysctlPrints() throws {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/sysctl")
+        p.arguments = ["-n", "iogpu.wired_limit_mb"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        let printed = String(data: data, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(printed != nil)
+        #expect(String(WiredLimitService.liveWiredLimitMB()) == printed)
+    }
+
     // MARK: Update hooks (Task 6, spec §3.4 apply side)
 
     /// The pre-start gate is AWAITED before spawning: while it is parked

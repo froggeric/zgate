@@ -118,6 +118,9 @@ final class SplashManager {
     private let binaryPathProvider: @Sendable () throws -> URL
     private let clock: any SplashClock
     private let probe: @Sendable (Int) async -> Bool
+    /// GPU memory ceiling a spawn resolves a preset's KV format against
+    /// (spec 2026-12-15 §4.2). Injectable; the default reads the Mac.
+    private let launchCeilingBytes: @Sendable () -> Int64
 
     /// Awaited before spawning when a start may apply a pending splash
     /// update (spec §3.4). Crash relaunch passes applyPendingUpdate: false
@@ -134,11 +137,17 @@ final class SplashManager {
             URL(fileURLWithPath: SplashManager.resolvedBinaryPath())
         },
         clock: any SplashClock = SystemSplashClock(),
-        probe: @escaping @Sendable (Int) async -> Bool = { await SplashPortProbe.answers(on: $0) }
+        probe: @escaping @Sendable (Int) async -> Bool = { await SplashPortProbe.answers(on: $0) },
+        launchCeilingBytes: @escaping @Sendable () -> Int64 = {
+            SplashVRAMAdvisor.effectiveVRAMCeilingBytes(
+                physicalRAMBytes: SplashVRAMAdvisor.systemMemoryBytes(),
+                wiredLimitMB: WiredLimitService.liveWiredLimitMB())
+        }
     ) {
         self.binaryPathProvider = binaryPathProvider
         self.clock = clock
         self.probe = probe
+        self.launchCeilingBytes = launchCeilingBytes
         let box = WeakSplashManager(self)
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
@@ -325,8 +334,10 @@ final class SplashManager {
         do {
             let p = Process()
             p.executableURL = try effectiveBinaryPath()
+            let launch = launchContext(profile)
             p.arguments = profile.serveArguments(
-                port: settings?.port ?? 8123, storage: settings?.storage)
+                port: settings?.port ?? 8123, storage: settings?.storage,
+                kvFormat: launch.kvFormat, maxContext: launch.maxContext)
             // Storage override (spec §3.6): HF_HUB_CACHE rides the inherited
             // environment; without this the child sees ZGate's env verbatim.
             if let env = settings?.storage?.environment {
@@ -346,6 +357,21 @@ final class SplashManager {
             log.append("launch failed: \(error.localizedDescription)")
             state = .crashed(profile: profile.name, lastExit: -1, nextRetry: nil)
         }
+    }
+
+    /// Spec 2026-12-15 §4.2: a preset-backed profile serves its preset's window
+    /// and KV format — the binding's choice, else the best that fits the current
+    /// ceiling. A `--kv-format` pinned in `extraArgs` wins at the engine, so it
+    /// is resolved against. Custom profiles get neither flag: their geometry is
+    /// unknown, so their fit cannot be judged.
+    private func launchContext(_ profile: SplashProfile) -> (kvFormat: SplashKVFormat?, maxContext: Int?) {
+        guard let stored = profile.preset,
+              let preset = SplashPreset.find(id: stored.presetID) else { return (nil, nil) }
+        var binding = stored
+        if let pinned = SplashKVChoice(overrideIn: profile.extraArgs) { binding.kvCache = pinned }
+        return (SplashVRAMAdvisor.resolveKVFormat(
+                    preset: preset, binding: binding, ceilingBytes: launchCeilingBytes()),
+                preset.contextLength)
     }
 
     private func effectiveBinaryPath() throws -> URL {
