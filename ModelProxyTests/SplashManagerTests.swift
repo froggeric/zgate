@@ -464,11 +464,11 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
             return argv[i + 1]
         }
 
-        // 72 GiB ceiling (96 GiB Mac): BF16 at the Qwen 3.8 window.
+        // An 88 GiB budget (96 GiB Mac, no wired limit): BF16 at the Qwen 3.8 window.
         let roomy = try await spawn(presetProfile("qwen3.8-27b"), ceiling: 72 * gib)
         #expect(try value(roomy, "--kv-format") == "bf16")
         #expect(try value(roomy, "--max-context") == "262144")
-        // 48 GiB ceiling (64 GiB Mac): INT8, window unchanged.
+        // A 48 GiB ceiling (a 64 GiB Mac with its wired limit set to 48 GiB): INT8, window unchanged.
         let tight = try await spawn(presetProfile("qwen3.8-27b"), ceiling: 48 * gib)
         #expect(try value(tight, "--kv-format") == "int8")
         #expect(try value(tight, "--max-context") == "262144")
