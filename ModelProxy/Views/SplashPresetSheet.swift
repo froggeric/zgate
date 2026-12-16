@@ -96,7 +96,14 @@ struct SplashPresetSheet: View {
     }
 
     private var estimate: SplashVRAMAdvisor.VRAMEstimate? {
-        SplashVRAMAdvisor.estimate(preset: currentPreset, binding: currentBinding)
+        SplashVRAMAdvisor.estimate(
+            preset: currentPreset, binding: currentBinding, kvFormat: resolvedKVFormat)
+    }
+
+    /// The format `currentBinding` serves with on this Mac (spec 2026-12-15 §4.3).
+    private var resolvedKVFormat: SplashKVFormat {
+        SplashVRAMAdvisor.resolveKVFormat(
+            preset: currentPreset, binding: currentBinding, ceilingBytes: ceilingBytes)
     }
 
     private var ceilingBytes: Int64 {
@@ -449,7 +456,7 @@ struct SplashPresetSheet: View {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .memory)
     }
 
-    nonisolated private static func breakdownLine(
+    nonisolated static func breakdownLine(
         estimate: SplashVRAMAdvisor.VRAMEstimate,
         supportsEngram: Bool
     ) -> String {
@@ -463,7 +470,7 @@ struct SplashPresetSheet: View {
         if estimate.dflash2Bytes > 0 {
             parts.append("DFlash2 \(memString(estimate.dflash2Bytes))")
         }
-        parts.append("KV headroom \(memString(estimate.kvHeadroomBytes))")
+        parts.append(estimate.kvLine)
         return parts.joined(separator: " + ")
     }
 }

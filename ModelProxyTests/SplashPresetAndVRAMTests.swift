@@ -293,6 +293,143 @@ import Testing
         #expect(updatedForkIssues.isEmpty)
     }
 
+    // MARK: - KV format and context window (spec 2026-12-15 §4.3-4.5)
+
+    @Test func kvFormatDropsBeforeTheWeightTier() {
+        // 48 GiB Mac (36 GiB ceiling), Qwen 3.8: Q8 and Q6 fit at no KV format;
+        // Q5 + INT8 + Vision + DFlash2 does (decision D2).
+        let rec = SplashVRAMAdvisor.recommend(
+            preset: .qwen38_27B, physicalRAMBytes: 48 * gib, wiredLimitMB: 0, chip: .forkM1M2)
+        #expect(rec.binding.quant == "UD-Q5_K_XL")
+        #expect(rec.binding.visionEnabled && rec.binding.dflash2Enabled)
+        #expect(rec.binding.kvCache == .auto)
+        #expect(rec.kvFormat == .int8)
+        #expect(rec.estimate.kvBytes == 8_589_934_592)
+        let issues = SplashVRAMAdvisor.compatibilityIssues(
+            preset: .qwen38_27B, binding: rec.binding,
+            physicalRAMBytes: 48 * gib, wiredLimitMB: 0, chip: .forkM1M2)
+        #expect(issues.contains { $0 == .kvCacheBelowBest(format: .int8, best: .bf16) })
+        #expect(!issues.contains { if case .exceedsVRAMCeiling = $0 { return true }; return false })
+        #expect(!issues.contains { $0.blocksStart })   // the notice never blocks Start
+    }
+
+    @Test func resolveKVFormatHoldsTheUsersQuant() {
+        let forcedQ8 = SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL")
+        // 64 GiB (48 GiB ceiling): BF16 needs 54.5 GB, so INT8 it is — with the notice.
+        #expect(SplashVRAMAdvisor.resolveKVFormat(
+            preset: .qwen38_27B, binding: forcedQ8, physicalRAMBytes: 64 * gib, wiredLimitMB: 0) == .int8)
+        #expect(SplashVRAMAdvisor.compatibilityIssues(
+            preset: .qwen38_27B, binding: forcedQ8,
+            physicalRAMBytes: 64 * gib, wiredLimitMB: 0, chip: nil
+        ).contains { $0 == .kvCacheBelowBest(format: .int8, best: .bf16) })
+        // 96 GiB (72 GiB ceiling): BF16, nothing to report.
+        #expect(SplashVRAMAdvisor.resolveKVFormat(
+            preset: .qwen38_27B, binding: forcedQ8, physicalRAMBytes: 96 * gib, wiredLimitMB: 0) == .bf16)
+        #expect(SplashVRAMAdvisor.compatibilityIssues(
+            preset: .qwen38_27B, binding: forcedQ8,
+            physicalRAMBytes: 96 * gib, wiredLimitMB: 0, chip: nil).isEmpty)
+        // A format the user chose on purpose is honoured, with the same notice.
+        let chosen = SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL", kvCache: .int8)
+        #expect(SplashVRAMAdvisor.resolveKVFormat(
+            preset: .qwen38_27B, binding: chosen, physicalRAMBytes: 96 * gib, wiredLimitMB: 0) == .int8)
+        #expect(SplashVRAMAdvisor.compatibilityIssues(
+            preset: .qwen38_27B, binding: chosen,
+            physicalRAMBytes: 96 * gib, wiredLimitMB: 0, chip: nil
+        ) == [.kvCacheBelowBest(format: .int8, best: .bf16)])
+    }
+
+    @Test func qwen4ResolvesNvfp4AndNeverEmitsItForQwen38() {
+        let q4Q8 = SplashPresetBinding(presetID: "qwen4-35b-a3b", quant: "UD-Q8_K_XL")
+        // 96 GiB: NVFP4, the trained format.
+        #expect(SplashVRAMAdvisor.resolveKVFormat(
+            preset: .qwen4_35B_A3B, binding: q4Q8, physicalRAMBytes: 96 * gib, wiredLimitMB: 0) == .nvfp4)
+        // 32 GiB: nothing fits. NVFP4 is Qwen 4's smallest format too, so the
+        // best one is kept and the ceiling advisory says so; Start stays open.
+        #expect(SplashVRAMAdvisor.resolveKVFormat(
+            preset: .qwen4_35B_A3B, binding: q4Q8, physicalRAMBytes: 32 * gib, wiredLimitMB: 0) == .nvfp4)
+        let tight = SplashVRAMAdvisor.compatibilityIssues(
+            preset: .qwen4_35B_A3B, binding: q4Q8, physicalRAMBytes: 32 * gib, wiredLimitMB: 0, chip: nil)
+        #expect(!tight.contains { if case .kvCacheBelowBest = $0 { return true }; return false })
+        #expect(tight.contains { if case .exceedsVRAMCeiling = $0 { return true }; return false })
+        #expect(!tight.contains { $0.blocksStart })
+        // Qwen 3.8 has no NVFP4: a stored choice of it falls back to Auto.
+        let stray = SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL", kvCache: .nvfp4)
+        #expect(SplashVRAMAdvisor.resolveKVFormat(
+            preset: .qwen38_27B, binding: stray, physicalRAMBytes: 96 * gib, wiredLimitMB: 0) == .bf16)
+        #expect(SplashVRAMAdvisor.estimate(preset: .qwen38_27B, binding: stray, kvFormat: .nvfp4) == nil)
+    }
+
+    @Test func sheetAndCeilingWarningShareOneFitBasis() {
+        // 32 GiB (24 GiB ceiling), Qwen 3.8 Q8 forced: BF16 is the best format,
+        // so the estimate judged is BF16's — not a 3 GiB headroom.
+        let forcedQ8 = SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL")
+        let est = SplashVRAMAdvisor.estimate(preset: .qwen38_27B, binding: forcedQ8, kvFormat: .bf16)
+        #expect(est?.kvBytes == 17_179_869_184)
+        #expect(est?.contextTokens == 262_144)
+        #expect(est?.kvLine == "KV cache BF16 16.0 GB at 262K ctx")
+        #expect(est?.totalBytes == 54_543_440_896)
+        let issues = SplashVRAMAdvisor.compatibilityIssues(
+            preset: .qwen38_27B, binding: forcedQ8, physicalRAMBytes: 32 * gib, wiredLimitMB: 0, chip: nil)
+        #expect(issues.contains { $0 == .exceedsVRAMCeiling(
+            requiredBytes: 54_543_440_896, ceilingBytes: 25_769_803_776, fitsIfWiredLimitRaised: false) })
+        let notice = SplashVRAMAdvisor.CompatibilityIssue.kvCacheBelowBest(format: .int8, best: .bf16)
+        #expect(notice.message == "KV cache runs at INT8 instead of BF16 — lower fidelity on long contexts. A lower quant tier or a higher wired limit restores BF16.")
+        #expect(!notice.blocksStart)
+    }
+
+    @Test func wiredLimitHintAlsoReportsABetterKVFormat() {
+        // 64 GiB (48 GiB ceiling): Q8 fits with INT8 only; 56 GB wired brings BF16.
+        let rec = SplashVRAMAdvisor.recommend(
+            preset: .qwen38_27B, physicalRAMBytes: 64 * gib, wiredLimitMB: 0, chip: .officialM3Plus)
+        #expect(rec.binding.quant == "UD-Q8_K_XL" && rec.kvFormat == .int8)
+        #expect(rec.wiredLimitUpgradeHint == "Raising macOS Wired VRAM to 56 GB restores BF16 KV cache.")
+    }
+
+    @Test func tierFitMarksEachQuantRow() {
+        let best = SplashVRAMAdvisor.tierFit(
+            preset: .qwen38_27B, quant: "UD-Q8_K_XL", physicalRAMBytes: 96 * gib, wiredLimitMB: 0)
+        #expect(best == .fitsBestKV(.bf16) && best.label == "Fits")
+        let lower = SplashVRAMAdvisor.tierFit(
+            preset: .qwen38_27B, quant: "UD-Q8_K_XL", physicalRAMBytes: 64 * gib, wiredLimitMB: 0)
+        #expect(lower == .fitsLowerKV(.int8) && lower.label == "Fits with INT8 KV")
+        let none = SplashVRAMAdvisor.tierFit(
+            preset: .qwen38_27B, quant: "UD-Q6_K_XL", physicalRAMBytes: 24 * gib, wiredLimitMB: 0)
+        #expect(none == .doesNotFit && none.label == "Does not fit")
+        let q4 = SplashVRAMAdvisor.tierFit(
+            preset: .qwen4_35B_A3B, quant: "UD-Q8_K_XL", physicalRAMBytes: 96 * gib, wiredLimitMB: 0)
+        #expect(q4 == .fitsBestKV(.nvfp4) && q4.label == "Fits")
+        #expect(SplashVRAMAdvisor.tierFit(
+            preset: .qwen4_35B_A3B, quant: "Q8_0", physicalRAMBytes: 96 * gib, wiredLimitMB: 0) == .fitsBestKV(.nvfp4))
+        #expect(SplashVRAMAdvisor.tierFit(
+            preset: .qwen4_35B_A3B, quant: "UD-Q8_K_XL", physicalRAMBytes: 24 * gib, wiredLimitMB: 0) == .doesNotFit)
+    }
+
+    @Test func floorTriesEngramOffThenVisionOffAtTheSmallestQuant() {
+        // Qwen 4 on 36 GiB (27 GiB ceiling): no list candidate fits; the
+        // smallest quant with Engram off and Vision on does.
+        let compact = SplashVRAMAdvisor.recommend(
+            preset: .qwen4_35B_A3B, physicalRAMBytes: 36 * gib, wiredLimitMB: 0, chip: nil)
+        #expect(compact.binding.quant == "UD-Q3_K_XL" && compact.binding.engramMode == .off)
+        #expect(compact.binding.visionEnabled && compact.binding.dflash2Enabled)
+        #expect(compact.kvFormat == .nvfp4)
+        #expect(compact.reason == "Compact fit for tight Unified Memory")
+
+        // A 25.6 GiB wired ceiling: Vision goes too.
+        let noVision = SplashVRAMAdvisor.recommend(
+            preset: .qwen4_35B_A3B, physicalRAMBytes: 36 * gib, wiredLimitMB: 26_000, chip: nil)
+        #expect(noVision.binding.quant == "UD-Q3_K_XL" && noVision.binding.engramMode == .off)
+        #expect(!noVision.binding.visionEnabled && noVision.binding.dflash2Enabled)
+        #expect(noVision.reason == "Vision disabled (--language-only) to fit within Unified Memory")
+
+        // 24 GiB Qwen 3.8 (18 GiB ceiling): nothing fits; the minimum is returned anyway.
+        let minimum = SplashVRAMAdvisor.recommend(
+            preset: .qwen38_27B, physicalRAMBytes: 24 * gib, wiredLimitMB: 0, chip: .officialM3Plus)
+        #expect(minimum.binding.quant == "UD-Q3_K_XL" && !minimum.binding.visionEnabled)
+        #expect(minimum.kvFormat == .int8)
+        #expect(minimum.estimate.totalBytes == 26_031_295_392)
+        #expect(minimum.reason == "Minimum footprint preset (exceeds current GPU memory budget)")
+    }
+
     // MARK: - Manager missing-files startup guard
 
     @Test @MainActor func managerRefusesToSpawnPresetWithMissingFiles() async throws {
