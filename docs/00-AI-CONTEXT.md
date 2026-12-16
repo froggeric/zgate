@@ -132,12 +132,13 @@ Downloads stream directly into a custom `SplashStorage.modelsDirectory` (e.g.
 external SSD) with HTTP `Range` resume and 4 MiB chunked SHA-256 verification,
 never filling `~/.cache/huggingface/hub`. `SplashVRAMAdvisor` recommends the
 optimal quant + Engram SSD offload mode (`--ple-memory`) for the Mac's Unified
-Memory and fork constraints (capping auto-recommendations below 8-bit on M1/M2
-`paperniuk/splash` and gating Qwen 4 on Splash `>= 1.7.6`). `WiredLimitService`
+Memory, 8-bit tiers allowed on every chip and the KV cache term computed per
+model, format and window; it gates Qwen 4 on Splash `>= 1.7.6` (2026-12-15). `WiredLimitService`
 adjusts macOS `iogpu.wired_limit_mb` for the current session or persistently via
 `/Library/LaunchDaemons/local.zgate.mac.wired-limit.plist`. Feature doc:
 `docs/05-features/2026-12-04-splash-model-presets-downloads-vram.md`; benchmark
-and format analysis: `docs/specs/2026-12-04-splash-presets-downloads-vram-design.md`.
+and format analysis: `docs/specs/2026-12-04-splash-presets-downloads-vram-design.md`; KV cache
+format, context window and 8-bit recommendations: `docs/05-features/2026-12-15-splash-kv-cache-context.md`.
 
 **Key Files:**
 - `ModelProxy/Models/SplashPreset.swift` - preset catalog, HF file manifests, path & missing-file resolution

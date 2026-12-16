@@ -77,6 +77,10 @@ Probed live on this machine (M2 Max, 96 GB) on 2026-11-16:
   the default and must be kept (never pass `full` on M1/M2); INT8 KV cache is
   the default and preferred. The manager never passes these flags; it only
   forwards profile args.
+  *Superseded 2026-12-15 by `docs/specs/2026-12-15-splash-kv-cache-context-design.md`:
+  the manager now passes `--kv-format` and `--max-context` for preset profiles;
+  BF16 (Qwen 3.8 27B) and NVFP4 (Qwen 4 35B-A3B) are the defaults, INT8 a
+  disclosed fallback. `--prefill-mode` is unchanged.*
 
 ## 3. Architecture — three units
 

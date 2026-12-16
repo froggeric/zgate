@@ -324,8 +324,10 @@ speculative decoding (`incoai/Qwen3.8-27B-DFlash2` and
 chunked SHA-256 verification so `~/.cache/huggingface/hub` on the system drive
 is never filled; Vision and DFlash2 files are shared across quant tiers. ZGate
 recommends the optimal quant + Engram SSD offload (`--ple-memory`) for your
-Mac's Unified Memory and chip variant (capping M1/M2 fork auto-recommendations
-below 8-bit).
+Mac's Unified Memory, 8-bit tiers included. Each preset serves its own KV cache
+format (BF16 for Qwen 3.8 27B, NVFP4 for Qwen 4 35B-A3B) and context window
+(262,144 / 1,000,000 tokens); a lower KV format is used only when memory is
+short, with a visible notice (2026-12-15).
 
 **macOS GPU Memory (vRAM)** (same tab) reads and adjusts Apple Silicon's
 `iogpu.wired_limit_mb` ceiling (`(TotalGB − ReserveGB) × 1024` MB, 8 GB default

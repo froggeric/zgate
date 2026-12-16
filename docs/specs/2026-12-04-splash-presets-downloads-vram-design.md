@@ -146,6 +146,10 @@ Verified directly against `https://huggingface.co/api/models/<repo>/tree/main?re
   * Per-configuration memory footprint: `backbone + engramRAM + vision (1.5 GB) + dflash2 (4.0 GB or 1.0 GB) + kvHeadroom (6.0 GB)`.
   * Best recommended `(quant, visionEnabled, dflash2Enabled, engramMode)` for each preset, respecting M1/M2 fork 8-bit avoidance (`chip != .officialM3Plus` caps auto-recommendations at `UD-Q6_K_XL`), preferring full-RAM Engram when it fits comfortably (avoiding external-SSD random-read stalls) and switching to `--ple-memory 4G`/`2G`/`off` on smaller Macs.
   * Compatibility diagnostics: M1/M2 8-bit warning badge, Splash `< 1.7.6` version gate for Qwen 4 (`1.7.3-m1 < 1.7.6`), and actionable hints when raising `iogpu.wired_limit_mb` unlocks a better tier.
+  *Superseded 2026-12-15 by `docs/specs/2026-12-15-splash-kv-cache-context-design.md`:
+  the M1/M2 8-bit avoidance and warning are gone, `kvHeadroom` is a computed KV
+  cache term (`ceil(bytesPerToken × contextLength)`), and the KV format is part
+  of the recommendation.*
 * **`WiredLimitService`:**
   * Reads `hw.memsize`, live `sysctl -n iogpu.wired_limit_mb`, and persistent LaunchDaemon plists (`/Library/LaunchDaemons/local.zgate.mac.wired-limit.plist` plus read-detection of user-created `/Library/LaunchDaemons/sysctl.plist`).
   * Recommends `(totalGB - osReserveGB) * 1024` MB (default **8 GB** OS reserve, clamping `osReserveGB >= 6` and `mb >= 4096`).
