@@ -321,7 +321,8 @@ adopted external instances are never touched.
 requires Splash `>= 1.7.6`), using Unsloth Dynamic GGUF (`UD-Q3_K_XL` →
 `UD-Q8_K_XL`) paired with `mmproj-BF16.gguf` Vision and `DFlash2` parallel
 speculative decoding (`incoai/Qwen3.8-27B-DFlash2` and
-`RadixArk/Qwen4-35B-A3B-Dflash2`). Downloads stream directly into a custom
+`incoai/Qwen4-35B-A3B-DFlash2`, Splash's default for Qwen 4, in place of
+RadixArk's since 2026-12-16). Downloads stream directly into a custom
 `modelsDirectory` (e.g. an external SSD) with HTTP `Range` resume and 4 MiB
 chunked SHA-256 verification so `~/.cache/huggingface/hub` on the system drive
 is never filled; Vision and DFlash2 files are shared across quant tiers. ZGate

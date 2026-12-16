@@ -538,7 +538,7 @@ nonisolated extension SplashPreset {
     )
 
     private static let qwen4Repo = "unsloth/Qwen4-35B-A3B-GGUF"
-    private static let qwen4DFlashRepo = "RadixArk/Qwen4-35B-A3B-Dflash2"
+    private static let qwen4DFlashRepo = "incoai/Qwen4-35B-A3B-DFlash2"
 
     private static func qwen4Shards(
         quant: String,
@@ -568,6 +568,8 @@ nonisolated extension SplashPreset {
         kvBytesPerToken: [.nvfp4: 7_040, .bf16: 21_760, .int8: 11_680],
         supportsEngram: true,
         minimumSplashVersion: [1, 7, 6],
+        // shard 1 digests re-pinned 2026-12-16 from the Hub's LFS metadata at revision 3260a77d
+        // (Qwen's MTP update of 2026-12-07; sizes unchanged); not re-hashed locally
         quants: [
             SplashQuantOption(
                 id: "UD-Q3_K_XL",
@@ -578,7 +580,7 @@ nonisolated extension SplashPreset {
                 files: qwen4Shards(
                     quant: "UD-Q3_K_XL",
                     shard1Bytes: 19_360_743_520,
-                    shard1SHA: "3ecae346a732f093669d01389afa4f2c3a2cf5cc0642a4fc58e4cc2733050967",
+                    shard1SHA: "8f74f0d5a9dda914c5dc2046249002d529cdbb84155559514921779d68b61810",
                     shard2Bytes: 11_520_258_240,
                     shard2SHA: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")),
             SplashQuantOption(
@@ -590,7 +592,7 @@ nonisolated extension SplashPreset {
                 files: qwen4Shards(
                     quant: "UD-Q4_K_M",
                     shard1Bytes: 23_664_328_800,
-                    shard1SHA: "e726deb276e49404c7f4c9f9b095755f658504fc7a2debd81c23f50be45f7d76",
+                    shard1SHA: "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433",
                     shard2Bytes: 11_520_258_240,
                     shard2SHA: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")),
             SplashQuantOption(
@@ -602,7 +604,7 @@ nonisolated extension SplashPreset {
                 files: qwen4Shards(
                     quant: "UD-Q4_K_XL",
                     shard1Bytes: 24_719_106_144,
-                    shard1SHA: "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8",
+                    shard1SHA: "df7f699db92f4950ec820c89925eb40d912ea6a4c3f0388610b37ffe8a9421e6",
                     shard2Bytes: 11_520_258_240,
                     shard2SHA: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")),
             SplashQuantOption(
@@ -614,7 +616,7 @@ nonisolated extension SplashPreset {
                 files: qwen4Shards(
                     quant: "UD-Q5_K_XL",
                     shard1Bytes: 27_838_636_640,
-                    shard1SHA: "763bd7a23d043d632ed6b98554fd29d9dfd9d2e89634c6bb805ddf1a3a4c954a",
+                    shard1SHA: "22db74d363c3e30d1c5d6aee2a73cecbf845cb4d072119bafe2b942cd26639a3",
                     shard2Bytes: 15_360_344_256,
                     shard2SHA: "936673997e4764f046df6db5b59875c26b2b7cd0dfeb4e369458b02bb9c2f25e")),
             SplashQuantOption(
@@ -626,7 +628,7 @@ nonisolated extension SplashPreset {
                 files: qwen4Shards(
                     quant: "UD-Q6_K_XL",
                     shard1Bytes: 30_450_999_392,
-                    shard1SHA: "078773c03d4bbedf5461189204de507bb064c3b6e4cfab6b5b3a24a6d53e7b8d",
+                    shard1SHA: "106ea147064cf7844dd3c078c294542cdf71280bb71cd9fed33a3cfebbf41f33",
                     shard2Bytes: 21_760_487_616,
                     shard2SHA: "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e")),
             SplashQuantOption(
@@ -638,7 +640,7 @@ nonisolated extension SplashPreset {
                 files: qwen4Shards(
                     quant: "Q8_0",
                     shard1Bytes: 38_232_743_776,
-                    shard1SHA: "f39d36937454185d1b29cd90efba3a00ab83ff99e21dccd63df153948a8909f8",
+                    shard1SHA: "6c05843b3969dfe5cddd363859390cbd3c945442feee71928c03a15ac539ba04",
                     shard2Bytes: 21_760_487_616,
                     shard2SHA: "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e")),
             SplashQuantOption(
@@ -650,7 +652,7 @@ nonisolated extension SplashPreset {
                 files: qwen4Shards(
                     quant: "UD-Q8_K_XL",
                     shard1Bytes: 40_530_169_952,
-                    shard1SHA: "fd55f4db710a8b485d1cbc9fdf251e3e66291c23b97c7215cd97f327687fa9c7",
+                    shard1SHA: "30782cc438e6bf541166a1794252426276413fcb038ad1acd742ebc543011ee8",
                     shard2Bytes: 21_760_487_616,
                     shard2SHA: "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e")),
         ],
@@ -673,11 +675,11 @@ nonisolated extension SplashPreset {
                 repo: qwen4DFlashRepo,
                 remotePath: "model.safetensors",
                 localRelativePath: "DFlash2/model.safetensors",
-                sizeBytes: 790_326_352,
-                sha256: "50dd263ecee4e8e8ec26c1a7c3d3b9630450305483c35cad2f4b60cb7ad3dc9d"),
+                sizeBytes: 790_326_328,
+                sha256: "9b707b7f542bedc150929ccaa303f1d9a86214d9ea8dabdb24f09189373881a1"),
         ],
         dflash2RelativeDir: "DFlash2",
-        dflash2RuntimeBytes: 1_073_741_824, // ~1.0 GiB (395M BF16 RadixArk drafter + buffers)
-        mtpSummary: "RadixArk's 395M DFlash 2 drafter verifies 8 tokens per step in parallel inside Splash, superseding Qwen 4's sequential 2B MTP head."
+        dflash2RuntimeBytes: 1_073_741_824, // ~1.0 GiB (395M BF16 Inco drafter + buffers)
+        mtpSummary: "Inco's 395M DFlash 2 drafter — fine-tuned from RadixArk's on long contexts and Splash's default for Qwen 4 since 1.8.0 — verifies 8 tokens per step in parallel inside Splash, superseding Qwen 4's sequential 2B MTP head."
     )
 }

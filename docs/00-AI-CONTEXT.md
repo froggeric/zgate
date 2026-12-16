@@ -127,7 +127,8 @@ Settings → Splash offers first-class presets for **Qwen 3.8 27B** (262K ctx) a
 **Qwen 4 35B-A3B** (1M ctx, 20.5B Engram/PLE, Splash `>= 1.7.6`), standardized on
 Unsloth Dynamic GGUF (`UD-Q3_K_XL` → `UD-Q8_K_XL` + `Q8_0`) paired with shared
 `mmproj-BF16.gguf` Vision and `DFlash2` draft models (`incoai/Qwen3.8-27B-DFlash2`
-and `RadixArk/Qwen4-35B-A3B-Dflash2`; supersedes sequential MTP heads in Splash).
+and `incoai/Qwen4-35B-A3B-DFlash2`, Splash's default for Qwen 4 in place of RadixArk's since
+2026-12-16; supersedes sequential MTP heads in Splash).
 Downloads stream directly into a custom `SplashStorage.modelsDirectory` (e.g.
 external SSD) with HTTP `Range` resume and 4 MiB chunked SHA-256 verification,
 never filling `~/.cache/huggingface/hub`. `SplashVRAMAdvisor` recommends the

@@ -34,7 +34,36 @@ import Testing
         #expect(q4.contextLabel == "1M ctx")
         #expect(q4.supportsEngram)
         #expect(q4.minimumSplashVersion == [1, 7, 6])
-        #expect(q4.dflash2Files.first?.repo == "RadixArk/Qwen4-35B-A3B-Dflash2")
+        #expect(q4.dflash2Files.first?.repo == "incoai/Qwen4-35B-A3B-DFlash2")
+        // Inco's draft (owner 2026-12-16): Splash's default for Qwen 4 since 1.8.0-m1.
+        #expect(q4.dflash2Files.map(\.repo) == ["incoai/Qwen4-35B-A3B-DFlash2", "incoai/Qwen4-35B-A3B-DFlash2"])
+        let draft = q4.dflash2Files.first { $0.remotePath.hasSuffix(".safetensors") }
+        #expect(draft?.sizeBytes == 790_326_328)
+        #expect(draft?.sha256 == "9b707b7f542bedc150929ccaa303f1d9a86214d9ea8dabdb24f09189373881a1")
+        #expect(q4.mtpSummary.hasPrefix("Inco's 395M DFlash 2 drafter"))
+        // Shard 1 of every quant: Unsloth's MTP re-release of 2026-12-07, re-pinned 2026-12-16 from
+        // the Hub's LFS metadata at revision 3260a77d; the sizes did not move.
+        let shard1Bytes: [String: Int64] = [
+            "UD-Q3_K_XL": 19_360_743_520, "UD-Q4_K_M": 23_664_328_800,
+            "UD-Q4_K_XL": 24_719_106_144, "UD-Q5_K_XL": 27_838_636_640,
+            "UD-Q6_K_XL": 30_450_999_392, "Q8_0": 38_232_743_776,
+            "UD-Q8_K_XL": 40_530_169_952,
+        ]
+        let shard1SHA = [
+            "UD-Q3_K_XL": "8f74f0d5a9dda914c5dc2046249002d529cdbb84155559514921779d68b61810",
+            "UD-Q4_K_M": "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433",
+            "UD-Q4_K_XL": "df7f699db92f4950ec820c89925eb40d912ea6a4c3f0388610b37ffe8a9421e6",
+            "UD-Q5_K_XL": "22db74d363c3e30d1c5d6aee2a73cecbf845cb4d072119bafe2b942cd26639a3",
+            "UD-Q6_K_XL": "106ea147064cf7844dd3c078c294542cdf71280bb71cd9fed33a3cfebbf41f33",
+            "Q8_0": "6c05843b3969dfe5cddd363859390cbd3c945442feee71928c03a15ac539ba04",
+            "UD-Q8_K_XL": "30782cc438e6bf541166a1794252426276413fcb038ad1acd742ebc543011ee8",
+        ]
+        #expect(Set(shard1SHA.keys) == Set(q4.quants.map(\.id)))
+        for quant in shard1SHA.keys.sorted() {
+            let shard1 = q4.quantOption(id: quant)?.files.first { $0.remotePath.hasSuffix("-00001-of-00002.gguf") }
+            #expect(shard1?.sha256 == shard1SHA[quant], "\(quant)")
+            #expect(shard1?.sizeBytes == shard1Bytes[quant], "\(quant)")
+        }
 
         for preset in SplashPreset.catalog {
             for quant in preset.quants {
