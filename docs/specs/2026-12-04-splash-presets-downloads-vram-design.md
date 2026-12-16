@@ -92,7 +92,7 @@ Verified directly against `https://huggingface.co/api/models/<repo>/tree/main?re
 | `Q8_0` | `Q8_0/Qwen4-35B-A3B-Q8_0-0000{1,2}-of-00002.gguf` | 38.23 GB | 21.76 GB | 59.99 GB |
 | `UD-Q8_K_XL` | `UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-0000{1,2}-of-00002.gguf` | 40.53 GB | 21.76 GB | 62.29 GB |
 | Vision (`mmproj`) | `mmproj-BF16.gguf` | — | — | 0.90 GB |
-| DFlash 2 | `config.json` + `model.safetensors` (`RadixArk/Qwen4-35B-A3B-Dflash2`) | — | — | 0.79 GB |
+| DFlash 2 | `config.json` + `model.safetensors` (`RadixArk/Qwen4-35B-A3B-Dflash2`). *Superseded 2026-12-16: ZGate pins Inco's `incoai/Qwen4-35B-A3B-DFlash2` (same two files, byte-identical `config.json`; see the note above) — the section heading keeps the original pairing.* | — | — | 0.79 GB |
 
 ---
 

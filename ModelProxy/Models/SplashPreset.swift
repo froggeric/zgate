@@ -569,7 +569,7 @@ nonisolated extension SplashPreset {
         supportsEngram: true,
         minimumSplashVersion: [1, 7, 6],
         // shard 1 digests re-pinned 2026-12-16 from the Hub's LFS metadata at revision 3260a77d
-        // (Qwen's MTP update of 2026-12-07; sizes unchanged); not re-hashed locally
+        // (Unsloth's MTP re-release of 2026-12-07; sizes unchanged); not re-hashed locally
         quants: [
             SplashQuantOption(
                 id: "UD-Q3_K_XL",
