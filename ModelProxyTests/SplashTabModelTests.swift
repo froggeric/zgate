@@ -101,6 +101,9 @@ import Testing
             == "KV cache: engine default (INT8) — add --kv-format bf16 to extra arguments to change it")
         let preset = SplashProfile.fromPreset(SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL"))!
         #expect(SplashTabModel.customProfileKVLine(preset) == nil)
+        // Quiet once the advised flag is there.
+        let pinned = SplashProfile(name: "c", model: "local/x", extraArgs: ["--kv-format", "bf16"])
+        #expect(SplashTabModel.customProfileKVLine(pinned) == nil)
     }
 
     @Test func installLineComposes() {

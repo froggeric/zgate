@@ -123,7 +123,8 @@ final class SplashTabModel {
     /// Spec 2026-12-15 §4.2: custom profiles get no KV flag (their geometry is
     /// unknown), so the tab says how to change the engine default.
     static func customProfileKVLine(_ profile: SplashProfile) -> String? {
-        guard profile.preset == nil else { return nil }
+        // Quiet once a `--kv-format` is pinned in Extra args: the line would then be false.
+        guard profile.preset == nil, SplashKVChoice(overrideIn: profile.extraArgs) == nil else { return nil }
         return "KV cache: engine default (INT8) — add --kv-format bf16 to extra arguments to change it"
     }
 
