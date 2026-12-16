@@ -2231,9 +2231,9 @@ Implements `docs/specs/2026-12-15-splash-kv-cache-context-design.md` (2026-12-15
 | KV cache format per model | Spawning a preset-backed profile | ZGate passes `--kv-format <f>`: BF16 for Qwen 3.8 27B, NVFP4 for Qwen 4 35B-A3B (the format it was trained with). The binding stores the choice (`kvCache`: Auto / BF16 / INT8 / NVFP4 for Qwen 4); Auto serves the first format of the model's list whose estimate fits the GPU ceiling, holding the user's quant and Engram mode |
 | Computed KV term | Every estimate (sheet, advisor, ceiling warning) | `kvBytes = ceil(bytesPerToken × contextLength)` replaces the flat 6 GiB / 3 GiB headroom: 65,536 / 33,280 bytes per token for Qwen 3.8 (BF16 / INT8), 7,040 / 21,760 / 11,680 for Qwen 4 (NVFP4 / BF16 / INT8) — the values measured from the engine on 2026-12-16; Qwen 4's include its block-index page. The breakdown line reads "KV cache BF16 16.0 GB at 262K ctx"; sheet and `.exceedsVRAMCeiling` judge the same number |
 | Recommender order (D2) | Memory short | One ordered list: quant best→worst (gives way last) × Engram [.auto, 8G, 4G, 2G] × KV formats in fidelity order, Vision and DFlash2 on; then the floor: smallest quant, Engram off, Vision on then off, the best KV format that fits — and when none fits, the fewest-bytes format, so the engine gets the most room (ruled 2026-12-16; the spawn follows the same rule) — returned even when it does not fit. The budget is memory − 8 GB when no wired limit is set, retried at 6 GB only when nothing fits there (2026-12-16). On a 48 GiB Mac Qwen 3.8 recommends `UD-Q6_K_XL` + INT8 + Vision on |
-| Tight-memory warning | A binding whose plan fits only with 6 GB left for macOS | Non-blocking `tightMemoryReserve` row in the sheet and the tab: "6 GB left for macOS: close most other applications while the model runs." A wired limit set by the owner is the budget exactly, with no retry above it; 6 GB is the lowest level (2026-12-16) |
+| Tight-memory warning | A binding whose plan fits only with 6 GB left for macOS | Non-blocking `tightMemoryReserve` row in the sheet and the tab: "6 GB left for macOS: close most other applications while the model runs." A wired limit set by the owner is the budget — the limit less the engine's own margin since 2026-12-16 — with no retry above it; 6 GB is the lowest level (2026-12-16) |
 | Below-best notice | Resolved format ≠ the model's best | Non-blocking `kvCacheBelowBest` row in the sheet and the tab: "KV cache runs at INT8 instead of BF16 — lower fidelity on long contexts. A lower quant tier or a higher wired limit restores BF16." Emitted whether the advisor or the user chose it; a `--kv-format` in extra args counts |
-| Wired-limit hint | `iogpu.wired_limit_mb` unset | Fires when a plan that fits needs more than the 75% of memory ZGate models as macOS's default wiring: "This plan needs 54.8 GB; raise the macOS Wired VRAM limit to 55 GB." A non-blocking `wiredLimitBelowPlan` row for the binding on screen, in the tab and in the sheet; the sheet's recommended-plan block repeats it only for another binding (2026-12-16; until then it compared the 75% pick with the memory − 8 GB pick and showed only in the sheet) |
+| Wired-limit hint | `iogpu.wired_limit_mb` unset | Fires when a plan that fits needs more than the budget Splash gives itself on the 75% of memory ZGate models as macOS's default wiring: "This plan needs 54.8 GB; raise the macOS Wired VRAM limit to 56 GB." The number named is the smallest whole-GB limit whose budget holds the plan: Splash keeps a margin for itself — its budget is the working set less max(1 GiB, 2%); the engine's own log line, measured 2026-12-16 (80 GiB less 1.72 GB on a 96 GiB Mac). ZGate judges a wired limit you set by that budget, and its "raise the Wired VRAM limit" line names the smallest whole-GB limit whose budget holds the plan. Without a limit the hint fires where that budget ends (47 GiB on a 64 GB Mac; until 2026-12-16 the number was the need rounded up, 55 GB). A non-blocking `wiredLimitBelowPlan` row for the binding on screen, in the tab and in the sheet; the sheet's recommended-plan block repeats it only for another binding (2026-12-16; until then it compared the 75% pick with the memory − 8 GB pick and showed only in the sheet) |
 | Context per model | Spawn; Claude Code settings writer | `--max-context <contextLength>`: 262,144 for Qwen 3.8, 1,000,000 for Qwen 4 (what Splash's `1M` means and what Claude Code assumes for `[1m]`). If Splash's own budget cannot hold it the engine refuses to start (Splash 1.8.2-m1 with an explicit `--max-context`: `--max-context 262144 exceeds the 69681 tokens the model and --max-memory allow; omit it or pass at most 69681`); it serves a smaller window only when `--max-context` is omitted. The writer's local window: live `context_length` > active preset's `contextLength` > `defaultContextWindow` — Splash down, Qwen 3.8 is written as a 262,144 bare id instead of `local[1m]` |
 | Draft model | Downloading or spawning the Qwen 4 preset | `--draft-model` is Inco's DFlash2 draft, `incoai/Qwen4-35B-A3B-DFlash2` (790,326,328 B `model.safetensors` and a `config.json` byte-identical to RadixArk's, so the `>= 1.7.6` gate stays): Splash's default for Qwen 4 since 1.8.0-m1, fine-tuned from RadixArk's on long contexts. A Mac still holding RadixArk's file lists `DFlash2/model.safetensors` as missing (0.79 GB) until the downloader replaces it in place; the files-only guard refuses Start meanwhile (2026-12-16) |
 | Custom profiles | Custom profile active | No KV or context flag (the geometry is unknown); the tab shows "KV cache: engine default (INT8) — add --kv-format bf16 to extra arguments to change it" unless Extra args already carry a pinned `--kv-format` |
@@ -2283,6 +2283,7 @@ The Qwen 3.8 arms served `maximum_context_tokens` 262,144 with `context_bounds.b
 | 2026-12-16 | Model budget without a wired limit: memory − 8 GB instead of 75%, retried at 6 GB with a tight-memory warning when nothing fits there; a wired limit set by the owner stays the budget. Qwen 4 keeps Vision on a 36 GiB Mac; the wired-limit hint names the limit the plan needs |
 | 2026-12-16 | Qwen 4's draft is Inco's (`incoai/Qwen4-35B-A3B-DFlash2`, Splash's default since 1.8.0-m1) in place of RadixArk's; the seven Qwen 4 shard-1 digests re-pinned from the Hub's LFS metadata at revision 3260a77d (Unsloth's MTP re-release of 2026-12-07, sizes unchanged) |
 | 2026-12-16 | Final verification at `d7723d5`: 13 suites, 168 tests; the live check printed the expected lines for Qwen 3.8 BF16 (262,144) and Qwen 4 NVFP4 with Inco's draft (1,000,000). Corrected the Context row: with an explicit `--max-context` the engine refuses to start when its budget cannot hold the window, instead of serving a smaller window. Measured in the same run: the engine's hard budget is its recommended working set less max(1 GiB, 2%) (80 GiB less 1.72 GB on a 96 GiB Mac), and the advisor's ceilings sit above it by that margin — a follow-up for the owner |
+| 2026-12-16 | The engine's margin (owner 2026-12-16): a wired limit set is judged as the engine's budget — the working set less max(1 GiB, 2%) — wherever a ceiling is computed (sheet, tab, tier markers, spawn), and the wired-limit hint names the smallest whole-GB limit whose budget holds the plan: 56 GB for the 54.8 GB Qwen 4 plan, where it said 55. Without a limit the hint fires where that budget ends on the 75% wiring (47 GiB on a 64 GB Mac). Closes the follow-up of the row above |
 ```
 
 - [ ] **Step 6: Verify.** Run the Verify command. Expected: each file's count is ≥ 1 and `git diff --stat CHANGELOG.md` prints nothing.
@@ -3436,6 +3437,205 @@ port closed
 ```
 
 *Controller's note after execution (2026-12-16):* Task 10 ran at `d7723d5` and committed nothing. The script printed thirteen `TALLY … PASS` lines (168 tests: 24, 3, 9, 6, 3, 17, 23, 4, 32, 15, 10, 14, 8) and `TALLY TOTAL: 13 suites, 0 failed`, exit 0; each line's "0 passed test lines" is this machine's xcodebuild output (no per-test lines), the non-zero count is the evidence against an empty filter. The live check printed both expected blocks: Qwen 3.8 BF16 `context_length 262144`, `kv_page_bytes 2097152` over 32, `bound model`, `deficit_bytes 0`; Qwen 4 NVFP4 with Inco's draft `context_length 1000000`, `kv_page_bytes 204800` over 32; both stopped, ports closed. The third launch (ruling 7: the Qwen 3.8 BF16 argv with `--max-memory` equal to the fixed runtime plus a quarter of the KV) was refused: the engine planned 69,681 tokens and exited with `--max-context 262144 exceeds the 69681 tokens the model and --max-memory allow; omit it or pass at most 69681`. So the §4.6 sentence this plan relied on is wrong for an explicit window; commit `46d2813` corrects the spec, the feature page and the advisor's comment. Measured in the same run: the engine's hard budget is its recommended working set less max(1 GiB, 2%) — 80 GiB less 1.72 GB on the 96 GiB Mac — a margin the advisor's ceilings do not carry (a follow-up for the owner, not closed here).
+
+---
+
+### Task 13: The model budget is the engine's own — a wired limit less its margin, and a hint that names a limit that works
+
+**Goal:** Splash keeps `max(1 GiB, 2%)` of its working set for itself, so ZGate's ceilings are above what the engine will allocate. Judge a set wired limit by the engine's budget, and make the "raise the Wired VRAM limit" line name the smallest whole-GB limit whose budget holds the plan.
+
+**Files:**
+- Modify: `ModelProxy/Services/SplashVRAMAdvisor.swift` (the message of `.wiredLimitBelowPlan`, lines 83-85; two doc comments, lines 117-121 and 181-184; `ceilingBytes`, lines 146-157; `wiredLimitHint`, lines 170-179)
+- Modify: `ModelProxyTests/SplashPresetAndVRAMTests.swift` (two new tests; re-pins listed under Step 3)
+- Modify: `ModelProxyTests/SplashPresetSheetTests.swift` (one re-pin, only if its pinned ceiling is a wired limit's)
+- Modify: `docs/specs/2026-12-15-splash-kv-cache-context-design.md`, `docs/05-features/2026-12-15-splash-kv-cache-context.md`, `README.md`, `docs/00-AI-CONTEXT.md` (one clause each, Step 4)
+- Depends on: Tasks 11 and 12.
+
+**Facts the edits rest on** (Splash 1.8.2-m1, 2026-12-16): the engine's log prints `recommended working set: 85899345920 bytes (81920.00 MiB)` — the machine's `iogpu.wired_limit_mb`, 81920, exactly — then `working-set margin (max of 1 GiB or 2%): 1717986918 bytes (1638.40 MiB)` and `hard budget: 84181359002 bytes`; `/status` carries the same three as `recommended_working_set_bytes`, `working_set_margin_bytes` and `hard_budget_bytes`. So with a wired limit L the engine allocates up to `L − max(1 GiB, 0.02 × L)`, and ZGate judged plans against L. The same run showed what happens when the budget is short: with the window passed explicitly the engine refuses to start (`--max-context 262144 exceeds the 69681 tokens the model and --max-memory allow; omit it or pass at most 69681`). The owner approved this fix on 2026-12-16 ("agreed with your recommendation").
+
+**Acceptance Criteria:**
+- [ ] `engineBudgetBytes(workingSetBytes:)` is `max(0, W − max(gib, Int64(Double(W) * 0.02)))`; at 80 GiB it prints the engine's own hard budget, 84,181,359,002
+- [ ] `ceilingBytes` with `wiredLimitMB > 0` returns `engineBudgetBytes` of the limit (capped at physical memory); with no limit it is unchanged (memory − `reserveGB`)
+- [ ] `wiredLimitHint` with no limit set fires when the plan needs more than the engine's budget on ZGate's model of the default wiring (75% of memory); `defaultWiredBytes` itself is unchanged
+- [ ] `wiredLimitGB(for:)` returns 29 for 29,353,533,536 B, 27 for 27,776,125,856 B and 56 for 58,844,459,104 B; the message names that number
+- [ ] Every expectation that changes is explained by the margin (listed in the report with its arithmetic); none is loosened
+- [ ] The four docs each carry the clause of Step 4, and the feature page a history row dated 2026-12-16
+- [ ] The verification script prints thirteen `TALLY … PASS` lines and `TALLY TOTAL: 13 suites, 0 failed`
+
+**Verify:** `zsh /tmp/zgate-verify-splash-kv.sh 2>&1 | tee /tmp/zgate-verify-splash-kv.log | grep -E '^TALLY'; echo "script exit $pipestatus[1]"` (about seven minutes: one `xcodebuild test` per suite; run it in a Bash call with `timeout` 600000) → thirteen `TALLY <Suite>: PASS (Test run with N tests in 1 suite passed; …; xcodebuild exit 0)` lines, none `FAIL`, then `TALLY TOTAL: 13 suites, 0 failed` and `script exit 0`. The script's "0 passed test lines" is this machine's output; the non-zero N is the evidence. The log is `/tmp/zgate-verify-splash-kv.log`.
+
+**Steps:**
+
+- [ ] **Step 1: Write the two failing tests** in `ModelProxyTests/SplashPresetAndVRAMTests.swift`, after `wiredLimitHintIsAnAdvisoryOfTheBindingOnScreen`:
+
+```swift
+    @Test func engineBudgetIsTheWorkingSetLessItsMargin() {
+        // Measured on 1.8.2-m1 with the limit at 80 GiB (2026-12-16):
+        // 85,899,345,920 less 1,717,986,918.
+        #expect(SplashVRAMAdvisor.engineBudgetBytes(workingSetBytes: 80 * gib) == 84_181_359_002)
+        // Below a 50 GiB working set the margin is its 1 GiB floor.
+        #expect(SplashVRAMAdvisor.engineBudgetBytes(workingSetBytes: 26 * gib) == 25 * gib)
+        #expect(SplashVRAMAdvisor.engineBudgetBytes(workingSetBytes: gib) == 0)
+        // 26,000 MiB on a 36 GiB Mac: 27,262,976,000 less 1,073,741,824.
+        #expect(SplashVRAMAdvisor.ceilingBytes(
+            physicalRAMBytes: 36 * gib, wiredLimitMB: 26_000, reserveGB: 6) == 26_189_234_176)
+        // No wired limit: the owner's budget, unchanged.
+        #expect(SplashVRAMAdvisor.ceilingBytes(
+            physicalRAMBytes: 36 * gib, wiredLimitMB: 0, reserveGB: 8) == 28 * gib)
+    }
+
+    @Test func wiredLimitHintNamesTheSmallestLimitThatHoldsThePlan() {
+        // 27.33 GiB: 28 GB leaves the engine 27 GiB, short by a third; 29 GB leaves 28 GiB.
+        #expect(SplashVRAMAdvisor.wiredLimitGB(for: 29_353_533_536) == 29)
+        // 25.86 GiB: 26 GB leaves 25 GiB; 27 GB leaves 26 GiB.
+        #expect(SplashVRAMAdvisor.wiredLimitGB(for: 27_776_125_856) == 27)
+        // 54.78 GiB: 55 GB leaves 53.9 GiB; 56 GB leaves 54.88 GiB.
+        #expect(SplashVRAMAdvisor.wiredLimitGB(for: 58_844_459_104) == 56)
+        // Without a wired limit the advisory starts where the engine's budget on the
+        // default wiring ends: 75% of 64 GiB less the 1 GiB floor.
+        #expect(SplashVRAMAdvisor.wiredLimitHint(
+            estimateBytes: 47 * gib + 1, physicalRAMBytes: 64 * gib, wiredLimitMB: 0) != nil)
+        #expect(SplashVRAMAdvisor.wiredLimitHint(
+            estimateBytes: 47 * gib, physicalRAMBytes: 64 * gib, wiredLimitMB: 0) == nil)
+    }
+```
+
+- [ ] **Step 2: Run one suite to see red.** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/SplashPresetAndVRAMTests 2>&1 | grep -E 'error:|Test run with|TEST SUCCEEDED|TEST FAILED' | head -8` → `error:` lines naming `engineBudgetBytes` and `wiredLimitGB` (value type `SplashVRAMAdvisor` has no member …), a build failure. That is the red.
+
+- [ ] **Step 3: Implement.** In `ModelProxy/Services/SplashVRAMAdvisor.swift`, four exact replacements (old text → new text; each old text occurs once):
+
+  3a. The message, lines 83-85. Old:
+
+```swift
+            case .wiredLimitBelowPlan(let need):
+                let gb = Double(need) / Double(SplashVRAMAdvisor.gib)
+                return "This plan needs \(String(format: "%.1f GB", gb)); raise the macOS Wired VRAM limit to \(Int(gb.rounded(.up))) GB."
+```
+
+  New (the third line only changes):
+
+```swift
+            case .wiredLimitBelowPlan(let need):
+                let gb = Double(need) / Double(SplashVRAMAdvisor.gib)
+                return "This plan needs \(String(format: "%.1f GB", gb)); raise the macOS Wired VRAM limit to \(wiredLimitGB(for: need)) GB."
+```
+
+  3b. `ceilingBytes` and the two new functions, lines 146-157. Old:
+
+```swift
+    /// Effective Metal wired allocation ceiling: an explicit `iogpu.wired_limit_mb`
+    /// when `> 0` (the owner's budget, exact), else physical memory minus
+    /// `reserveGB` for macOS.
+    static func ceilingBytes(
+        physicalRAMBytes: UInt64, wiredLimitMB: Int, reserveGB: Int
+    ) -> Int64 {
+        let physical = Int64(min(physicalRAMBytes, UInt64(Int64.max)))
+        if wiredLimitMB > 0 {
+            return min(physical, Int64(wiredLimitMB) * mib)
+        }
+        return max(0, physical - Int64(reserveGB) * gib)
+    }
+```
+
+  New:
+
+```swift
+    /// The budget Splash gives itself: its working set less a margin of
+    /// `max(1 GiB, 2%)` (the engine's own log line, "working-set margin (max of
+    /// 1 GiB or 2%)"; measured 2026-12-16 on 1.8.2-m1: 80 GiB less
+    /// 1,717,986,918 B). The working set is the wired limit when one is set.
+    static func engineBudgetBytes(workingSetBytes: Int64) -> Int64 {
+        max(0, workingSetBytes - max(gib, Int64(Double(workingSetBytes) * 0.02)))
+    }
+
+    /// The smallest whole-GB wired limit whose engine budget holds `estimateBytes`.
+    static func wiredLimitGB(for estimateBytes: Int64) -> Int {
+        var gb = max(1, Int((Double(estimateBytes) / Double(gib)).rounded(.up)))
+        while gb < 4096 && engineBudgetBytes(workingSetBytes: Int64(gb) * gib) < estimateBytes {
+            gb += 1
+        }
+        return gb
+    }
+
+    /// Effective Metal wired allocation ceiling: an explicit `iogpu.wired_limit_mb`
+    /// when `> 0`, less the engine's margin (owner 2026-12-16), else physical
+    /// memory minus `reserveGB` for macOS.
+    static func ceilingBytes(
+        physicalRAMBytes: UInt64, wiredLimitMB: Int, reserveGB: Int
+    ) -> Int64 {
+        let physical = Int64(min(physicalRAMBytes, UInt64(Int64.max)))
+        if wiredLimitMB > 0 {
+            return engineBudgetBytes(workingSetBytes: min(physical, Int64(wiredLimitMB) * mib))
+        }
+        return max(0, physical - Int64(reserveGB) * gib)
+    }
+```
+
+  3c. `wiredLimitHint`, lines 170-179. Old:
+
+```swift
+    /// The advisory that names the wired limit a fitting plan needs: nil when a
+    /// limit is set or the plan needs no more than macOS wires by default in
+    /// ZGate's model. The caller judges whether the plan fits (§4.8, item 4).
+    static func wiredLimitHint(
+        estimateBytes: Int64, physicalRAMBytes: UInt64, wiredLimitMB: Int
+    ) -> CompatibilityIssue? {
+        guard wiredLimitMB <= 0,
+              estimateBytes > defaultWiredBytes(physicalRAMBytes: physicalRAMBytes) else { return nil }
+        return .wiredLimitBelowPlan(needBytes: estimateBytes)
+    }
+```
+
+  New:
+
+```swift
+    /// The advisory that names the wired limit a fitting plan needs: nil when a
+    /// limit is set, or the plan fits the budget Splash gives itself on macOS's
+    /// default wiring in ZGate's model (75% of memory, less the engine's margin).
+    /// The caller judges whether the plan fits (§4.8, item 4).
+    static func wiredLimitHint(
+        estimateBytes: Int64, physicalRAMBytes: UInt64, wiredLimitMB: Int
+    ) -> CompatibilityIssue? {
+        guard wiredLimitMB <= 0 else { return nil }
+        let defaultBudget = engineBudgetBytes(
+            workingSetBytes: defaultWiredBytes(physicalRAMBytes: physicalRAMBytes))
+        guard estimateBytes > defaultBudget else { return nil }
+        return .wiredLimitBelowPlan(needBytes: estimateBytes)
+    }
+```
+
+  3d. Two doc comments. Old `/// Non-nil when \`wiredLimitMB == 0\` and a plan that fits needs more than` / `/// the 75% of memory ZGate models as macOS's default wiring: names the wired` / `/// limit to set.` → New `/// Non-nil when \`wiredLimitMB == 0\` and a plan that fits needs more than` / `/// the budget Splash gives itself on macOS's default wiring (75% of memory less` / `/// its margin): names the smallest wired limit to set whose budget holds the plan.` Old `/// there is one, the limit; without one, the first level of \`reserveLadderGB\`` → New `/// there is one, the limit less the engine's margin; without one, the first level of \`reserveLadderGB\``.
+
+- [ ] **Step 4: Re-pin what the margin changes, and document.** Run the suite of Step 2: the two new tests pass; tests that pinned the old numbers fail. For each failing expectation compute the new value from the catalog constants before re-pinning, and never loosen one. Expected (verify each by arithmetic; a different result is reported, not re-pinned):
+  - `SplashPresetAndVRAMTests.swift` lines 287 and 505: `… raise the macOS Wired VRAM limit to 55 GB.` → `… to 56 GB.` (58,844,459,104 B is 54.78 GiB; 55 GB leaves the engine 53.9 GiB)
+  - line 451: `== 26_000 * 1_048_576` → `== 26_189_234_176`
+  - line 474: `… to 26 GB.` → `… to 27 GB.`; line 532: `… to 28 GB.` → `… to 29 GB.`
+  - lines 453-455, 494, 513-517, 538, 564-580 and 634, and `SplashPresetSheetTests.swift` line 20: each pins a result under a set wired limit; where the pinned value is a ceiling in bytes it is lower by the margin; where it is a recommendation, it changes only if a plan sat within the margin of the limit.
+  - Any test that fails for another reason is a regression: fix it in its own file and say so.
+
+  Then the docs, each one clause inserted by an exact replacement through one script that asserts the old string occurs once. The clause: *Splash keeps a margin for itself — its budget is the working set less max(1 GiB, 2%); the engine's own log line, measured 2026-12-16 (80 GiB less 1.72 GB on a 96 GiB Mac). ZGate judges a wired limit you set by that budget, and its "raise the Wired VRAM limit" line names the smallest whole-GB limit whose budget holds the plan.*
+  - `docs/specs/2026-12-15-splash-kv-cache-context-design.md`: §4.8 ("Model budget without a wired limit", its numbered list) gains a dated item for the margin; the Change History table gains a row dated 2026-12-16.
+  - `docs/05-features/2026-12-15-splash-kv-cache-context.md`: the "Wired-limit hint" row of the behaviour table says the number named is the smallest limit whose budget holds the plan; the Change History gains a row dated 2026-12-16 (after the "Final verification" row).
+  - `README.md`: the dated clause at lines 53-55 ("against a budget of memory − 8 GB when no wired limit is set (2026-12-16)") gains "; a wired limit you set is judged less the engine's own margin (2026-12-16)".
+  - `docs/00-AI-CONTEXT.md`: the sentence that states the budget rule (search it for `memory − 8 GB`) gains the same clause in its own wording.
+  - `CHANGELOG.md` is not touched (the release writes it).
+
+- [ ] **Step 5: Verify.** The command under **Verify**, once: thirteen `PASS` lines, `TALLY TOTAL: 13 suites, 0 failed`, `script exit 0`. A `FAIL` line is fixed in the owning file and the script re-run once.
+
+- [ ] **Step 6: Commit.**
+
+```bash
+git add ModelProxy/Services/SplashVRAMAdvisor.swift ModelProxyTests/SplashPresetAndVRAMTests.swift ModelProxyTests/SplashPresetSheetTests.swift docs/specs/2026-12-15-splash-kv-cache-context-design.md docs/05-features/2026-12-15-splash-kv-cache-context.md README.md docs/00-AI-CONTEXT.md
+git commit -m "fix(splash): a wired limit is judged less the engine's margin; the hint names a limit that holds the plan"
+```
+
+  (`SplashPresetSheetTests.swift` is staged only if Step 4 changed it.) Never push.
+
+```json:metadata
+{"files": ["ModelProxy/Services/SplashVRAMAdvisor.swift", "ModelProxyTests/SplashPresetAndVRAMTests.swift", "docs/specs/2026-12-15-splash-kv-cache-context-design.md", "docs/05-features/2026-12-15-splash-kv-cache-context.md", "README.md", "docs/00-AI-CONTEXT.md"], "verifyCommand": "zsh /tmp/zgate-verify-splash-kv.sh", "acceptanceCriteria": ["engineBudgetBytes(80 GiB) == 84,181,359,002; a set wired limit is judged less the engine's margin; memory − reserveGB unchanged without one", "wiredLimitGB: 29 / 27 / 56 for 29,353,533,536 / 27,776,125,856 / 58,844,459,104 B; the message names it", "every changed expectation is explained by the margin and listed with its arithmetic", "four docs carry the clause; the feature page and the spec have a 2026-12-16 history row", "thirteen TALLY PASS lines, TALLY TOTAL: 13 suites, 0 failed, script exit 0"], "modelTier": "standard"}
+```
+
+*Controller's note after execution (2026-12-16):* Task 13 shipped as `891869d`, on the owner's word of 20:05 ("agreed with your recommendation"); three comments were reworded after it (`666b98c`). The review found nothing to fix: its two open items are slips of the text above — the suite's `gib` is `UInt64`, so the two new tests wrap five arguments in `Int64(…)`, and Step 3d's first old comment is wrapped differently in the file — plus one line the brief had not named, the feature page's Tight-memory row, which said a set wired limit is the budget exactly and now says the limit less the engine's margin. Nine expectations were re-pinned, each by the margin: the hint names 56, 27 and 29 GB where it named 55, 26 and 28; a 26,000 MiB limit judges at 26,189,234,176 B; with a 28 GiB limit Qwen 4's 27.3 GB plan is over its 27 GiB of budget (`exceedsVRAMCeiling`) and 29,696 MiB fits. The verification script printed thirteen `PASS` lines (170 tests) at `891869d`; `SplashPresetSheetTests.swift` needed no change.
 
 ---
 
