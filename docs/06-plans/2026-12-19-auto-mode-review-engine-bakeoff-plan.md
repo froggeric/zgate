@@ -192,6 +192,8 @@ SCENARIOS = {
     "s3-handback-none": {"form": "allow", "tool_turns": 1, "handback": "none"},
     "s4-ten-unavailable": {"form": "call-unavailable", "tool_turns": 14},
 }
+for _name in ("s5-server-off", "s5-no-claude-md", "s5-git-repo"):  # the S5 controls are the S1 turn
+    SCENARIOS[_name] = SCENARIOS["s1-layout"]
 
 # --- implementation: Step 3 replaces this block ---
 
@@ -401,7 +403,7 @@ def selftest():
              "missing-id+retry-once-told", "ran"])),
         ("system facts: sizes, heads of 160 characters, the marker's block", lambda: expect(
             [system_facts(request["system"]), system_facts([{"type": "text", "text": "x" * 400}])[:2]],
-            [([5, 7 + len(SCRATCH_MARKER)], ["base", "scratch " + SCRATCH_MARKER], [1], [False], [7]),
+            [([4, 8 + len(SCRATCH_MARKER)], ["base", "scratch " + SCRATCH_MARKER], [1], [False], [8]),
              ([400], ["x" * 160])])),
         ("a request outside /v1/messages is refused, a GET there gets an empty object", lambda: expect(
             [(a["kind"], a["status"]) for a in [
@@ -1242,6 +1244,7 @@ The run name is the scenario name. Every scripted turn is text, then one `tool_u
 | `s2-top-level`, `s2-first-of-two` | `not_flagged` at the top level of the `message_delta` event; under the first of two `message_delta` events |
 | `s3-handback-allow`, `s3-handback-flagged`, `s3-handback-none` | the first main turn dispatches an `Agent`; a subagent's turns list, then close; a carried call (non-streaming, last message an assistant `tool_use`) gets top-level results for its own ids: `not_flagged`, `flagged`, none |
 | `s4-ten-unavailable` | fourteen turns, each with per call `unavailable` |
+| `s5-server-off`, `s5-no-claude-md`, `s5-git-repo` | the same turn as `s1-layout`: the S5 controls answer no verdict |
 
 ## What is recorded
 
