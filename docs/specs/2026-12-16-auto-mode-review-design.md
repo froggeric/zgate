@@ -61,8 +61,8 @@ home path and the OS user name: it is never logged or stored (project rule).
   `{type:"evaluated", outcome:"not_flagged"}` allows (verified live: the tool ran);
   `{type:"evaluated", outcome:"flagged", explanation:"…"}` denies, and the model reads
   "Permission for this action was denied by the Claude Code auto mode classifier. Reason: <explanation>."
-  (the client adds the final full stop; the installed 2.1.352 adds none, and the model reads the
-  explanation as the server sent it). `cited_rule` is optional and is not shown to the model.
+  (the client adds the final full stop; on the installed 2.1.352, 851 characters follow the
+  explanation, a full stop first of them). `cited_rule` is optional and is not shown to the model.
 - `status: {type:"unsupported"}` gives a clean "auto mode is unavailable", no retry, and the client
   stops asking the server for the rest of the session. The installed 2.1.352 differs: `safeguards` and
   the beta stay on every request, the user is told nothing, and the next tool call runs under the
@@ -71,19 +71,21 @@ home path and the OS user name: it is never logged or stored (project rule).
   `status:{type:"unavailable"}` all mean no verdict: denied, the model may retry once, and ten in a
   row stop auto mode. The installed 2.1.352 differs: per call `{type:"skipped"}` and a missing id are
   not denied (the tool runs under the CLI's own allow), and per call `unavailable` denies ten times in
-  a row, holding each refusal longer, then ends the run with an error.
+  a row, with a hold that grows to about 39 seconds, then ends the run with an error.
 - Streaming: under `delta` of the final `message_delta` event (the top level of that event is
   ignored). Non-streaming: top level of the Message (read in source, not observed live).
 - There is no "ask". The installed 2.1.352 carries an `ask` list in `classifier_context.rules` and
-  settles an action that matches an `ask` rule of the settings itself: refused under `allow` and under
-  `flagged` alike, so the server's verdict never decides it.
+  settles an action that matches an `ask` rule of the settings itself: in print mode refused under
+  `allow` and `flagged` alike, so the server's verdict never decides it.
 
 **What never reaches the server.** The client decides these without any model call: its own deny and
 allow rules, edits that acceptEdits would allow, a safe allowlist of tool names, and read-only shell
 commands. `auto_mode.allow`, `soft_deny` and `hard_deny` are written into its classifier's prompt and
-matched by no code.
+matched by no code. The installed 2.1.352 differs: a server `flagged` verdict refuses the plain
+`ls` and `echo "$(ls)"`; with no verdict the CLI's own allow stands.
 
-**Claude Code's own classifier.** A transcript review: a 44 kB system prompt, the CLAUDE.md message and
+**Claude Code's own classifier.** A transcript review: a 44 kB system prompt (on the installed
+2.1.352 the client's own count is 142,783 characters), the CLAUDE.md message and
 the whole serialized conversation, with the action last. It runs on the conversation's model, or on
 "Sonnet 5" behind a base URL. Two stages: a 64-token first answer, a thinking second look on a block.
 It fails closed: an unparseable answer or an API error blocks.
@@ -91,9 +93,9 @@ It fails closed: an unparseable answer or an API error blocks.
 **Subagent hand-back review.** Once per subagent run, non-streaming, `max_tokens: 0`, with a synthetic
 `SubagentHandback` `tool_use` in the request's last message and three betas. The client source says it
 is not sent when the provider is not first party; on the installed 2.1.352 it did not arrive at the stub
-behind a base URL in three runs, which saw six non-streaming `auxiliary` requests with three betas and
-`max_tokens` 64 then 8192 after the subagent instead, none with `max_tokens: 0` or a `SubagentHandback`
-`tool_use`. Timeout 150 s.
+behind a base URL in three runs, which saw six non-streaming `auxiliary` requests each with three
+betas and `max_tokens` 64 then 8192 after the subagent instead, none with `max_tokens: 0` or a
+`SubagentHandback` `tool_use`. Timeout 150 s.
 
 **ZGate today.**
 
@@ -472,4 +474,4 @@ answering for passthrough; reviewing requests that carry no `safeguards`; learne
 
 - 2026-12-16 — first written spec, from two approval rounds in chat.
 - 2026-12-19 — approved by the owner as written; §9's three points stand as proposed.
-- 2026-12-19 — §2 corrected where the wire capture of Plan 1's Task 1 (Claude Code 2.1.352) differs: no final full stop after a `flagged` explanation; `unsupported` keeps `safeguards` on and lets the call run; per call `skipped` and a missing id run the tool, and ten `unavailable` end the run; an `ask` rule is settled by the client; the carried call does not arrive behind a base URL. The capture files stay outside the repository.
+- 2026-12-19 — §2 corrected where the wire capture of Plan 1's Task 1 (Claude Code 2.1.352) differs: 851 characters follow a `flagged` explanation, a full stop first of them; `unsupported` keeps `safeguards` on and lets the call run; per call `skipped` and a missing id run the tool, and ten `unavailable` end the run; an `ask` rule is settled by the client; the carried call does not arrive behind a base URL; a server `flagged` verdict refuses the read-only `ls` and `echo "$(ls)"`; the client's own classifier counts 142,783 characters of system prompt. The capture files stay outside the repository.
