@@ -629,8 +629,10 @@ def client_facts(run_dir):
             shown += 1
             out.append("client stderr: %s" % one_line(line, 300))
     shown = set()
+    wire_path = os.path.dirname(os.path.abspath(run_dir)) + os.sep
     for line in read_text(os.path.join(run_dir, "debug.log")).splitlines():
-        line = one_line(line, 300)
+        # the wire directory's path holds "auto-mode": unread, it would take every slot
+        line = one_line(line.replace(wire_path, "<wire>/"), 300)
         if DEBUG_PATTERN.search(line) and line not in shown and len(shown) < 12:
             shown.add(line)
             out.append("debug: %s" % line)
