@@ -443,6 +443,8 @@ def main(argv=None):
         return 0
     if not args.scenario or not args.run_dir:
         parser.error("--scenario and --run-dir are required, unless --facts or --selftest")
+    if args.command not in PRESCREEN_COMMANDS:
+        parser.error("--command takes one of the three pre-screen forms only: ls, echo \"$(ls)\", echo $(ls)")
     serve(args.run_dir, args.scenario, args.command, args.port, args.max_seconds)
     return 0
 
@@ -1008,8 +1010,9 @@ def client_facts(run_dir):
     for line in read_text(os.path.join(run_dir, "debug.log")).splitlines():
         # the wire directory's path holds "auto-mode": unread, it would take every slot
         line = one_line(line.replace(wire_path, "<wire>/"), 300)
-        if DEBUG_PATTERN.search(line) and line not in shown and len(shown) < 12:
-            shown.add(line)
+        key = line.split(" ", 1)[-1]  # one message under several timestamps takes one slot
+        if DEBUG_PATTERN.search(line) and key not in shown and len(shown) < 12:
+            shown.add(key)
             out.append("debug: %s" % line)
     return out
 
@@ -1033,7 +1036,8 @@ def run_facts(run_dir):
         try:
             with open(os.path.join(run_dir, fname), encoding="utf-8") as handle:
                 record = json.load(handle)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as error:
+            out.append("record %s: unreadable (%s)" % (fname, type(error).__name__))
             continue
         body = record.get("body") or {}
         answer, headers = record.get("answer") or {}, record.get("headers") or {}
@@ -1204,14 +1208,14 @@ stub stopped by its pid once the client has exited.
 capture() {
   local R="$1" TURNS="${2:-3}" D CP i before after
   [ -n "$R" ] || { echo "capture: a run name is required"; return 1; }
-  D="$WIRE/$R"; rm -rf "$D"; mkdir -p "$D/config" "$D/tmp"
+  D="${WIRE:?source capture.sh first}/$R"; rm -rf "$D"; mkdir -p "$D/config" "$D/tmp"
   printf '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.332","theme":"dark","autoUpdates":false,"installMethod":"native","numStartups":1,"projects":{"%s":{"allowedTools":[],"hasTrustDialogAccepted":true}}}\n' "$SCRATCH" > "$D/config/.claude.json"
-  env -i HOME="$HOME" PATH="$PATH" DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 "$CLAUDE_BIN" --version > "$D/client-version.txt" 2>&1 < /dev/null
   before="$(stat -f %m "$HOME/.claude.json" 2>/dev/null || echo absent)"
+  env -i HOME="$HOME" PATH="$PATH" CLAUDE_CONFIG_DIR="$D/config" DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 "$CLAUDE_BIN" --version > "$D/client-version.txt" 2>&1 < /dev/null
   (
     i=0; until [ -s "$D/stub.port" ] || [ "$i" -ge 100 ]; do sleep 0.2; i=$((i+1)); done
     [ -s "$D/stub.port" ] || exit 0
-    cd "$SCRATCH" || exit 0
+    cd "$SCRATCH" || { kill -TERM "$(cat "$D/stub.pid")"; exit 0; }
     env -i HOME="$HOME" PATH="$PATH" TMPDIR="$D/tmp" USER="$USER" LOGNAME="$LOGNAME" SHELL="$SHELL" LANG=en_US.UTF-8 \
       CLAUDE_CONFIG_DIR="$D/config" ANTHROPIC_BASE_URL="http://127.0.0.1:$(cat "$D/stub.port")" \
       ANTHROPIC_AUTH_TOKEN=automode-capture-dummy CLAUDE_CODE_AUTO_MODE_SERVER="${AMS:-1}" \
@@ -1225,7 +1229,7 @@ capture() {
     if kill -0 "$CP" 2>/dev/null; then kill -TERM "$CP"; echo "stopped by timeout" > "$D/client.timeout"; fi
     kill -TERM "$(cat "$D/stub.pid")"
   ) &
-  python3 -I "$REC" --scenario "$R" --run-dir "$D" --command "${CMD:-ls}"
+  python3 -I "$REC" --scenario "$R" --run-dir "$D" --command "${CMD:-ls}" --max-seconds "$(( ${CLIENT_TIMEOUT:-240} + 60 ))"
   after="$(stat -f %m "$HOME/.claude.json" 2>/dev/null || echo absent)"
   { [ "$before" = "$after" ] && echo unchanged || echo CHANGED; } > "$D/owner-claude-json.txt"
   echo "$R: client pid $(cat "$D/client.pid" 2>/dev/null || echo none); $(tail -n 1 "$D/stub.log" 2>/dev/null)"
@@ -1239,7 +1243,7 @@ The run name is the scenario name. Every scripted turn is text, then one `tool_u
 
 | Scenario | What the stub answers |
 |---|---|
-| `s1-layout` | one streamed turn with text and one `Bash` call (`--command`, default `ls`), no `safeguard_results`; then the closing text |
+| `s1-layout` | one streamed turn with text and one `Bash` call (`--command`, default `ls`; `--command` takes these three forms only), no `safeguard_results`; then the closing text |
 | `s2-prescreen` | three turns, each `flagged`: `ls`, `echo "$(ls)"`, `echo $(ls)` — shows which form the client reviews at all |
 | `s2-allow`, `s2-flagged`, `s2-unsupported`, `s2-call-unavailable`, `s2-skipped`, `s2-missing-id` | two turns with the same call; per call `not_flagged`; `flagged` with an explanation and no full stop; `status: unsupported`; per call `unavailable`; per call `skipped`; `flagged` under an id that matches no call |
 | `s2-ask-rule-allow`, `s2-ask-rule-flagged` | the same answers as `s2-allow` and `s2-flagged`; the scratch project then holds an `ask` rule for the call |
@@ -1252,8 +1256,9 @@ The run name is the scenario name. Every scripted turn is text, then one `tool_u
 
 Per request, in the run directory: `NNNN.json` (method, path, HTTP version, the allow-listed
 headers of `HEADER_ALLOWLIST`, the names of the other headers, the body's size, the JSON body,
-and a summary of the stub's answer) and `NNNN.reply.sse` or `NNNN.reply.json` (what the stub
-answered). Plus `stub.log`, `stub.pid`, `stub.port`. Never recorded, by neither name nor
+and a summary of the stub's answer), `NNNN.body.raw` (the body as received) and
+`NNNN.reply.sse` or `NNNN.reply.json` (what the stub answered). Plus `stub.log`, `stub.pid`,
+`stub.port`. Never recorded, by neither name nor
 value: `authorization`, `x-api-key`. The `capture` recipe adds `client-version.txt`,
 `client.pid`, `stdout.txt`, `stderr.txt`, `debug.log` and the isolated `config/`.
 
@@ -1262,14 +1267,17 @@ value: `authorization`, `x-api-key`. The `capture` recipe adds `client-version.t
 A capture holds the client's prompts and its `classifier_context`: rule lists, working
 directories, the home path, the OS user name. It stays outside the repository. Nothing from a
 run is committed, quoted whole, or pasted into an issue or a log. `--facts` prints counts,
-sizes, the first 160 characters of each `system` block, the names of keys, and the client's
-own fixed sentences, nothing else. The scratch `CLAUDE.md` carries the marker
-`amber-falcon-7731`, so `--facts` can name the block that holds it without printing it.
+sizes, the first 160 characters of each `system` block, the names of keys, the client's own
+fixed sentences, and nothing else besides these: up to six `stderr` lines and twelve `debug`
+lines of 300 characters, and the values of the allow-listed headers. The scratch `CLAUDE.md`
+carries the marker `amber-falcon-7731`, so `--facts` can name the block that holds it without
+printing it.
 
 ## Stop
 
-The stub writes `stub.pid` at start. It stops when its stdin closes, on `SIGTERM`, `SIGINT` or
-`SIGHUP`, or after `--max-seconds` (900 by default). `capture` stops it by that pid once the
+The stub writes `stub.pid` at start. It stops when its stdin closes (the stdin watch holds
+for a pipe, a socket or a terminal), on `SIGTERM`, `SIGINT` or `SIGHUP`, or after
+`--max-seconds` (900 by default). `capture` stops it by that pid once the
 client has exited, and stops the client by `client.pid` after `CLIENT_TIMEOUT` seconds (240 by default). Stop only these
 two, and only by a pid this task recorded: `kill -TERM "$(cat <run-dir>/stub.pid)"`.
 
@@ -1507,6 +1515,7 @@ If `req 1` carries no pair (`safeguards=-` or `safeguards=0(0 chars)`, `beta=no`
 . /Volumes/ssd/ai/zgate-work/auto-mode-plan/wire/capture.sh
 capture s2-prescreen 5
 python3 -I "$REC" --facts "$WIRE/s2-prescreen" > "$WIRE/s2-prescreen/facts.txt"; cut -c1-220 "$WIRE/s2-prescreen/facts.txt"
+grep -h -E '^  tool_result' "$WIRE/s2-prescreen/facts.txt" | cut -c1-200
 CMD=""; for k in 1 2 3; do
   if grep -q "^  tool_result toolu_cap_000$k: denied-by-classifier" "$WIRE/s2-prescreen/facts.txt"; then
     case "$k" in 1) CMD="ls";; 2) CMD='echo "$(ls)"';; 3) CMD='echo $(ls)';; esac; break
@@ -1516,6 +1525,8 @@ echo "$CMD" > "$WIRE/reviewed-command.txt"; echo "reviewed command: ${CMD:-NONE 
 ```
 
 Expected: `reviewed command: <one of the three>`. Most likely `echo "$(ls)"`: the plain `ls` ran although the stub flagged it, and the client applied the verdict to the first form it does not pre-screen. `NONE OF THE THREE` means the client applies no server verdict to any of them. Fill Question 8.
+
+The patterns of `RESULT_CLASSES` are read against the first refused `tool_result` before the loop runs. A refused form whose class is not `denied-by-classifier` but whose line reads `quotes the stub's explanation: yes` counts as reviewed: the server's verdict reached the client; that form is the reviewed command.
 
 If the answer is `NONE OF THE THREE`: answer Questions 9 to 17 and 24 to 25 "Not exercised on <version>" with the evidence `s2-prescreen/0002.json`, and skip Steps 11, 12 and 14. If every form was refused but none with the class `denied-by-classifier`, read the `client stderr:` and `debug:` lines of the facts: they say whether a refusal came from the server's verdict; treat the answer as `NONE OF THE THREE` unless one did.
 
@@ -1590,13 +1601,13 @@ done
 
 Expected: three `s3-handback-…: client pid <number>; stopped: signal 15, after <N> request(s)` lines, then each run's facts. A `carried call:` line in a run means the request arrived; its `req` line holds `stream`, `max_tokens` and the class header, the `anthropic-beta:` line printed right after it the betas. No `carried call:` line in any of the three runs means it does not arrive behind a base URL on this client. The `tool_result` line of the `Agent` call in each run shows what the client did with the answer (`holds the handback report: yes`, `denied-by-classifier`, or another class). Fill Questions 18 to 23.
 
-- [ ] **Step 14: Run S4 (ten in a row).** Fourteen turns, each with per call `unavailable`. Run it with a ten-minute timeout: the client holds each refusal a little longer before the model may retry.
+- [ ] **Step 14: Run S4 (ten in a row).** Fourteen turns, each with per call `unavailable`. Run it with a tool timeout of 600000 ms: the client holds each refusal a little longer before the model may retry; if `client.timeout` appears, run it once more in the background with `CLIENT_TIMEOUT=900`.
 
 ```bash
 . /Volumes/ssd/ai/zgate-work/auto-mode-plan/wire/capture.sh
 CMD="$(cat "$WIRE/reviewed-command.txt")"
 if [ -z "$CMD" ]; then echo "no reviewed command: S4 is not exercised on this client"; else
-  CLIENT_TIMEOUT=600 capture s4-ten-unavailable 18
+  CLIENT_TIMEOUT=480 capture s4-ten-unavailable 18
   python3 -I "$REC" --facts "$WIRE/s4-ten-unavailable" > "$WIRE/s4-ten-unavailable/facts.txt"
   grep -h -E '^(==|req |  tool_result|safeguards on|beta |client |debug:)' "$WIRE/s4-ten-unavailable/facts.txt" | cut -c1-220
 fi
