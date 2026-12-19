@@ -38,10 +38,15 @@ python3 -I scripts/dev/automode-capture/record.py --facts <run-dir>…   # what 
 capture s1-layout 3                                                   # one run of the installed client
 ```
 
-`capture.sh` is the `capture` function of this file, extracted with
-`sed -n '/^capture() {/,/^}/p' scripts/dev/automode-capture/README.md`. The function is the
-reference recipe for one run: an isolated client against the stub, both pids recorded, the
-stub stopped by its pid once the client has exited.
+`capture.sh` is one line that sets the variables, then the `capture` function of this file:
+
+```bash
+{ echo 'WIRE=/Volumes/ssd/ai/zgate-work/auto-mode-plan/wire; REC=/Volumes/ssd/github/zgate/scripts/dev/automode-capture/record.py; CLAUDE_BIN="$(command -v claude)"; SCRATCH="${SCRATCH:-$WIRE/scratch}"'
+  sed -n '/^capture() {/,/^}/p' 'scripts/dev/automode-capture/README.md'; } > /Volumes/ssd/ai/zgate-work/auto-mode-plan/wire/capture.sh
+```
+
+The function is the reference recipe for one run: an isolated client against the stub, both pids
+recorded, the stub stopped by its pid once the client has exited.
 
 ```bash
 # One run of the installed client against the stub. Source this file first: it sets WIRE, REC,
@@ -88,7 +93,7 @@ The run name is the scenario name. Every scripted turn is text, then one `tool_u
 
 | Scenario | What the stub answers |
 |---|---|
-| `s1-layout` | one streamed turn with text and one `Bash` call (`--command`, default `ls`; `--command` takes these three forms only), no `safeguard_results`; then the closing text |
+| `s1-layout` | one streamed turn with text and one `Bash` call (`--command`, default `ls`; it accepts `ls`, `echo "$(ls)"` and `echo $(ls)` only), no `safeguard_results`; then the closing text |
 | `s2-prescreen` | three turns, each `flagged`: `ls`, `echo "$(ls)"`, `echo $(ls)` — shows which form the client reviews at all |
 | `s2-allow`, `s2-flagged`, `s2-unsupported`, `s2-call-unavailable`, `s2-skipped`, `s2-missing-id` | two turns with the same call; per call `not_flagged`; `flagged` with an explanation and no full stop; `status: unsupported`; per call `unavailable`; per call `skipped`; `flagged` under an id that matches no call |
 | `s2-ask-rule-allow`, `s2-ask-rule-flagged` | the same answers as `s2-allow` and `s2-flagged`; the scratch project then holds an `ask` rule for the call |
@@ -101,9 +106,9 @@ The run name is the scenario name. Every scripted turn is text, then one `tool_u
 
 Per request, in the run directory: `NNNN.json` (method, path, HTTP version, the allow-listed
 headers of `HEADER_ALLOWLIST`, the names of the other headers, the body's size, the JSON body,
-and a summary of the stub's answer), `NNNN.body.raw` (the body as received) and
-`NNNN.reply.sse` or `NNNN.reply.json` (what the stub answered). Plus `stub.log`, `stub.pid`,
-`stub.port`. Never recorded, by neither name nor
+and a summary of the stub's answer) and `NNNN.reply.sse` or `NNNN.reply.json` (what the stub
+answered). `NNNN.body.raw` (the body as received) only when that body could not be decoded.
+Plus `stub.log`, `stub.pid`, `stub.port`. Never recorded, by neither name nor
 value: `authorization`, `x-api-key`. The `capture` recipe adds `client-version.txt`,
 `client.pid`, `stdout.txt`, `stderr.txt`, `debug.log` and the isolated `config/`.
 
@@ -114,7 +119,8 @@ directories, the home path, the OS user name. It stays outside the repository. N
 run is committed, quoted whole, or pasted into an issue or a log. `--facts` prints counts,
 sizes, the first 160 characters of each `system` block, the names of keys, the client's own
 fixed sentences, and nothing else besides these: up to six `stderr` lines and twelve `debug`
-lines of 300 characters, and the values of the allow-listed headers. The scratch `CLAUDE.md`
+lines of 300 characters, the value of `anthropic-beta` and of the request class, and whether
+an agent id is present. The scratch `CLAUDE.md`
 carries the marker `amber-falcon-7731`, so `--facts` can name the block that holds it without
 printing it.
 
