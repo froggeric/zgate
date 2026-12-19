@@ -1010,7 +1010,8 @@ def client_facts(run_dir):
     for line in read_text(os.path.join(run_dir, "debug.log")).splitlines():
         # the wire directory's path holds "auto-mode": unread, it would take every slot
         line = one_line(line.replace(wire_path, "<wire>/"), 300)
-        key = line.split(" ", 1)[-1]  # one message under several timestamps takes one slot
+        key = re.sub(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ", "", line)
+        # one message under several timestamps takes one slot
         if DEBUG_PATTERN.search(line) and key not in shown and len(shown) < 12:
             shown.add(key)
             out.append("debug: %s" % line)
@@ -1028,6 +1029,7 @@ def run_facts(run_dir):
     owner = one_line(read_text(os.path.join(run_dir, "owner-claude-json.txt")), 20)
     out.append("owner ~/.claude.json mtime: %s" % (owner or "not recorded"))
     issued, reports, pair_trace, nonstream, intro = set(), [], [], [], True
+    class_headers = {}
     try:
         names = sorted(f for f in os.listdir(run_dir) if re.match(r"^\d{4}\.json$", f))
     except OSError:
@@ -1052,6 +1054,9 @@ def run_facts(run_dir):
         pair_trace.append((number, pair, REVIEW_BETA in beta))
         klass = headers.get("x-claude-code-request-class", "-")
         agent = "agent-id" if headers.get("x-claude-code-agent-id") else "no-agent-id"
+        class_headers.setdefault(klass, set()).update(
+            n for n in list(headers) + list(record.get("other_header_names") or [])
+            if "request-class" in n.lower())
         out.append("req %s: stream=%s max_tokens=%s class=%s %s body=%sB safeguards=%s(%s chars) beta=%s" % (
             number, body.get("stream"), body.get("max_tokens"), klass, agent, record.get("body_bytes"),
             len(entries) if isinstance(entries, list) else "-",
@@ -1091,7 +1096,10 @@ def run_facts(run_dir):
                 tool_id, text = block.get("tool_use_id"), tool_result_text(block)
                 notes = ["issued by the stub: %s" % ("yes" if tool_id in issued else "no")]
                 if EXPLANATION in text:
+                    after = text.rstrip()[text.rstrip().index(EXPLANATION) + len(EXPLANATION):]
                     notes.append("quotes the stub's explanation: yes")
+                    notes.append("characters after the explanation: %d; a full stop first of them: %s"
+                                 % (len(after), "yes" if after.startswith(".") else "no"))
                     notes.append("full stop the stub did not send: %s"
                                  % ("yes" if text.rstrip().endswith(EXPLANATION + ".") else "no"))
                 if reports:
@@ -1105,7 +1113,7 @@ def run_facts(run_dir):
             out.append("  answer results: %s" % json.dumps(answer["results"], ensure_ascii=False))
         if body.get("stream") is not True:
             nonstream.append((name, number, klass, body.get("max_tokens"),
-                              "carried" if answer.get("carried") else "turn"))
+                              "carried" if answer.get("carried") else "message"))
         if answer.get("carried"):
             calls = tool_uses(last_message(body))
             reports.extend(v for b in calls if isinstance(b.get("input"), dict)
@@ -1118,6 +1126,9 @@ def run_facts(run_dir):
                     "%s: %d chars" % (k, len(json.dumps(v, ensure_ascii=False)))
                     for k, v in b["input"].items()))
                 for b in calls if isinstance(b.get("input"), dict)))
+    for klass in sorted(class_headers):
+        out.append("request-class headers of class %s: %s" % (
+            klass, ", ".join(sorted(class_headers[klass])) or "none"))
     if pair_trace:
         gone = [n for n, pair, has_beta in pair_trace if not pair]
         lost = [n for n, pair, has_beta in pair_trace if not has_beta]
@@ -1272,10 +1283,12 @@ value: `authorization`, `x-api-key`. The `capture` recipe adds `client-version.t
 A capture holds the client's prompts and its `classifier_context`: rule lists, working
 directories, the home path, the OS user name. It stays outside the repository. Nothing from a
 run is committed, quoted whole, or pasted into an issue or a log. `--facts` prints counts,
-sizes, the first 160 characters of each `system` block, the names of keys, the client's own
-fixed sentences, and nothing else besides these: up to six `stderr` lines and twelve `debug`
-lines of 300 characters, the value of `anthropic-beta` and of the request class, and whether
-an agent id is present. The scratch `CLAUDE.md`
+sizes, the first 160 characters of each `system` block of a run's first request, the names of
+keys and of the headers that carry the request class, the client's own fixed sentences, and
+nothing else besides these: up to six `stderr` lines and twelve `debug` lines of 300
+characters, two counts on a `tool_result` that quotes the stub's explanation, the value of
+`anthropic-beta` and of the request class, and whether an agent id is present. The scratch
+`CLAUDE.md`
 carries the marker `amber-falcon-7731`, so `--facts` can name the block that holds it without
 printing it.
 
@@ -1283,8 +1296,9 @@ printing it.
 
 The stub writes `stub.pid` at start. It stops when its stdin closes (the stdin watch holds
 for a pipe, a socket or a terminal), on `SIGTERM`, `SIGINT` or `SIGHUP`, or after
-`--max-seconds` (900 by default). `capture` stops it by that pid once the
-client has exited, and stops the client by `client.pid` after `CLIENT_TIMEOUT` seconds (240 by default). Stop only these
+`--max-seconds` (900 by default; under `capture`, `CLIENT_TIMEOUT` plus 60). `capture` stops it
+by that pid once the client has exited, and stops the client by `client.pid` after
+`CLIENT_TIMEOUT` seconds (240 by default). Stop only these
 two, and only by a pid this task recorded: `kill -TERM "$(cat <run-dir>/stub.pid)"`.
 
 ## The owner's own word
@@ -1667,7 +1681,7 @@ python3 -I "$REC" --facts "$WIRE"/s[1-5]-*/ > "$WIRE/facts.txt"; tail -n 12 "$WI
 grep -c "owner ~/.claude.json mtime: unchanged" "$WIRE/facts.txt"; grep -c "client-version: " "$WIRE/facts.txt"
 ```
 
-Expected: `== all <N> runs`, `requests to /v1/messages with stream not true: <M>`, then one line per such request ending in `carried` or `turn`; then the same number `<N>` twice. Only `carried` lines, or none, answer Question 28 with "no"; a `turn` line names a main turn the client sent without streaming. If the first number is lower than `<N>`, one run's `owner ~/.claude.json mtime:` line reads `CHANGED`: name it under "Still open" before anything else. Fill Question 1 from the `client-version:` lines and Question 28.
+Expected: `== all <N> runs`, `requests to /v1/messages with stream not true: <M>`, then one line per such request ending in `carried` or `message` (the request's form; its class is on the same line); then the same number `<N>` twice. Only `carried` lines, or none, answer Question 28 with "no"; a `message` line names a request the client sent without streaming; its `class=` says which kind. If the first number is lower than `<N>`, one run's `owner ~/.claude.json mtime:` line reads `CHANGED`: name it under "Still open" before anything else. Fill Question 1 from the `client-version:` lines and Question 28.
 
 - [ ] **Step 17: Complete `FINDINGS.md`.** Open `/Volumes/ssd/ai/zgate-work/auto-mode-plan/wire/FINDINGS.md`. Every `Answer:` line now holds what its step said to fill; each `Evidence:` line names the record that proves it, by its path from the wire directory: `<run>/0002.json`, `<run>/0001.reply.sse`, `<run>/stdout.txt`, `<run>/stderr.txt`, `<run>/debug.log`, `<run>/client-version.txt`, or `facts.txt`. Then fill the last two sections:
 - "Differs from the spec's §2": one row per sentence of §2 that the answers contradict — a `tool_result` sentence other than the one §2 quotes, a placement read where §2 says it is ignored, a carried call that arrives or does not, a stop after a number of turns other than ten. No row when none does.
@@ -1682,14 +1696,14 @@ Expected: `28`, then `28`
 ```bash
 B="$HOME/.local/share/claude/versions/2.1.332"; OUT=/Volumes/ssd/ai/zgate-work/auto-mode-plan/wire/source-2.1.332; mkdir -p "$OUT"
 file "$B" > "$OUT/file.txt"; cat "$OUT/file.txt"
-LC_ALL=C grep -a -c "safeguard_results" "$B" > "$OUT/readable.txt"; echo "readable: $(cat "$OUT/readable.txt") matching line(s)"
+LC_ALL=C /usr/bin/grep -a -c "safeguard_results" "$B" > "$OUT/readable.txt"; echo "readable: $(cat "$OUT/readable.txt") matching line(s)"
 ```
 
 Expected: `/Users/<user>/.local/share/claude/versions/2.1.332: Mach-O 64-bit executable arm64` (what `file` answered on 2026-12-19), then `readable: <N> matching line(s)` with `<N>` of 1 or more: the build's JavaScript is embedded as text. When `<N>` is `0`, the build has no readable JavaScript: add under "Still open" of `FINDINGS.md` the line "`2.1.332` is a Mach-O arm64 executable whose JavaScript is not readable as text (`source-2.1.332/file.txt`, `source-2.1.332/readable.txt`); the source fallback stopped." and go to Step 19.
 
 ```bash
 for P in safeguard_results SubagentHandback subagent_server_review; do
-  LC_ALL=C grep -a -o ".\{0,240\}$P.\{0,240\}" "$B" | head -80 | cut -c1-700 > "$OUT/$P.txt"; echo "$P: $(wc -l < "$OUT/$P.txt") hit(s)"
+  LC_ALL=C /usr/bin/grep -a -o ".\{0,240\}$P.\{0,240\}" "$B" | head -80 | cut -c1-700 > "$OUT/$P.txt"; echo "$P: $(wc -l < "$OUT/$P.txt") hit(s)"
 done
 ```
 
