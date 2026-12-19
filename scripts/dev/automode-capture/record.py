@@ -633,8 +633,9 @@ def client_facts(run_dir):
     for line in read_text(os.path.join(run_dir, "debug.log")).splitlines():
         # the wire directory's path holds "auto-mode": unread, it would take every slot
         line = one_line(line.replace(wire_path, "<wire>/"), 300)
-        if DEBUG_PATTERN.search(line) and line not in shown and len(shown) < 12:
-            shown.add(line)
+        key = line.split(" ", 1)[-1]  # one message under several timestamps takes one slot
+        if DEBUG_PATTERN.search(line) and key not in shown and len(shown) < 12:
+            shown.add(key)
             out.append("debug: %s" % line)
     return out
 
@@ -658,7 +659,8 @@ def run_facts(run_dir):
         try:
             with open(os.path.join(run_dir, fname), encoding="utf-8") as handle:
                 record = json.load(handle)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as error:
+            out.append("record %s: unreadable (%s)" % (fname, type(error).__name__))
             continue
         body = record.get("body") or {}
         answer, headers = record.get("answer") or {}, record.get("headers") or {}
@@ -763,8 +765,6 @@ def facts(run_dirs):
     print("requests to /v1/messages with stream not true: %d" % len(nonstream))
     for name, number, klass, max_tokens, shape in nonstream:
         print("  %s req %s: class=%s max_tokens=%s %s" % (name, number, klass, max_tokens, shape))
-
-
 # --- selftest ---
 
 
@@ -961,6 +961,8 @@ def main(argv=None):
         return 0
     if not args.scenario or not args.run_dir:
         parser.error("--scenario and --run-dir are required, unless --facts or --selftest")
+    if args.command not in PRESCREEN_COMMANDS:
+        parser.error("--command takes one of the three pre-screen forms only: ls, echo \"$(ls)\", echo $(ls)")
     serve(args.run_dir, args.scenario, args.command, args.port, args.max_seconds)
     return 0
 
