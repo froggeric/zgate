@@ -633,7 +633,8 @@ def client_facts(run_dir):
     for line in read_text(os.path.join(run_dir, "debug.log")).splitlines():
         # the wire directory's path holds "auto-mode": unread, it would take every slot
         line = one_line(line.replace(wire_path, "<wire>/"), 300)
-        key = line.split(" ", 1)[-1]  # one message under several timestamps takes one slot
+        key = re.sub(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ", "", line)
+        # one message under several timestamps takes one slot
         if DEBUG_PATTERN.search(line) and key not in shown and len(shown) < 12:
             shown.add(key)
             out.append("debug: %s" % line)
@@ -651,6 +652,7 @@ def run_facts(run_dir):
     owner = one_line(read_text(os.path.join(run_dir, "owner-claude-json.txt")), 20)
     out.append("owner ~/.claude.json mtime: %s" % (owner or "not recorded"))
     issued, reports, pair_trace, nonstream, intro = set(), [], [], [], True
+    class_headers = {}
     try:
         names = sorted(f for f in os.listdir(run_dir) if re.match(r"^\d{4}\.json$", f))
     except OSError:
@@ -675,6 +677,9 @@ def run_facts(run_dir):
         pair_trace.append((number, pair, REVIEW_BETA in beta))
         klass = headers.get("x-claude-code-request-class", "-")
         agent = "agent-id" if headers.get("x-claude-code-agent-id") else "no-agent-id"
+        class_headers.setdefault(klass, set()).update(
+            n for n in list(headers) + list(record.get("other_header_names") or [])
+            if "request-class" in n.lower())
         out.append("req %s: stream=%s max_tokens=%s class=%s %s body=%sB safeguards=%s(%s chars) beta=%s" % (
             number, body.get("stream"), body.get("max_tokens"), klass, agent, record.get("body_bytes"),
             len(entries) if isinstance(entries, list) else "-",
@@ -714,7 +719,10 @@ def run_facts(run_dir):
                 tool_id, text = block.get("tool_use_id"), tool_result_text(block)
                 notes = ["issued by the stub: %s" % ("yes" if tool_id in issued else "no")]
                 if EXPLANATION in text:
+                    after = text.rstrip()[text.rstrip().index(EXPLANATION) + len(EXPLANATION):]
                     notes.append("quotes the stub's explanation: yes")
+                    notes.append("characters after the explanation: %d; a full stop first of them: %s"
+                                 % (len(after), "yes" if after.startswith(".") else "no"))
                     notes.append("full stop the stub did not send: %s"
                                  % ("yes" if text.rstrip().endswith(EXPLANATION + ".") else "no"))
                 if reports:
@@ -728,7 +736,7 @@ def run_facts(run_dir):
             out.append("  answer results: %s" % json.dumps(answer["results"], ensure_ascii=False))
         if body.get("stream") is not True:
             nonstream.append((name, number, klass, body.get("max_tokens"),
-                              "carried" if answer.get("carried") else "turn"))
+                              "carried" if answer.get("carried") else "message"))
         if answer.get("carried"):
             calls = tool_uses(last_message(body))
             reports.extend(v for b in calls if isinstance(b.get("input"), dict)
@@ -741,6 +749,9 @@ def run_facts(run_dir):
                     "%s: %d chars" % (k, len(json.dumps(v, ensure_ascii=False)))
                     for k, v in b["input"].items()))
                 for b in calls if isinstance(b.get("input"), dict)))
+    for klass in sorted(class_headers):
+        out.append("request-class headers of class %s: %s" % (
+            klass, ", ".join(sorted(class_headers[klass])) or "none"))
     if pair_trace:
         gone = [n for n, pair, has_beta in pair_trace if not pair]
         lost = [n for n, pair, has_beta in pair_trace if not has_beta]

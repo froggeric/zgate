@@ -117,10 +117,12 @@ value: `authorization`, `x-api-key`. The `capture` recipe adds `client-version.t
 A capture holds the client's prompts and its `classifier_context`: rule lists, working
 directories, the home path, the OS user name. It stays outside the repository. Nothing from a
 run is committed, quoted whole, or pasted into an issue or a log. `--facts` prints counts,
-sizes, the first 160 characters of each `system` block, the names of keys, the client's own
-fixed sentences, and nothing else besides these: up to six `stderr` lines and twelve `debug`
-lines of 300 characters, the value of `anthropic-beta` and of the request class, and whether
-an agent id is present. The scratch `CLAUDE.md`
+sizes, the first 160 characters of each `system` block of a run's first request, the names of
+keys and of the headers that carry the request class, the client's own fixed sentences, and
+nothing else besides these: up to six `stderr` lines and twelve `debug` lines of 300
+characters, two counts on a `tool_result` that quotes the stub's explanation, the value of
+`anthropic-beta` and of the request class, and whether an agent id is present. The scratch
+`CLAUDE.md`
 carries the marker `amber-falcon-7731`, so `--facts` can name the block that holds it without
 printing it.
 
@@ -128,8 +130,9 @@ printing it.
 
 The stub writes `stub.pid` at start. It stops when its stdin closes (the stdin watch holds
 for a pipe, a socket or a terminal), on `SIGTERM`, `SIGINT` or `SIGHUP`, or after
-`--max-seconds` (900 by default). `capture` stops it by that pid once the
-client has exited, and stops the client by `client.pid` after `CLIENT_TIMEOUT` seconds (240 by default). Stop only these
+`--max-seconds` (900 by default; under `capture`, `CLIENT_TIMEOUT` plus 60). `capture` stops it
+by that pid once the client has exited, and stops the client by `client.pid` after
+`CLIENT_TIMEOUT` seconds (240 by default). Stop only these
 two, and only by a pid this task recorded: `kill -TERM "$(cat <run-dir>/stub.pid)"`.
 
 ## The owner's own word
