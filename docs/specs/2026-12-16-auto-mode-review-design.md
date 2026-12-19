@@ -34,8 +34,10 @@ The review prompt is ZGate's own.
 
 ## 2. Grounding Facts
 
-Everything here was read in the JavaScript of Claude Code 2.1.332 or observed live on the installed
-2.1.345 (an ahead-of-time build with no readable source) through a local stub on 2026-12-16.
+Everything here was read in the JavaScript of Claude Code 2.1.332, observed live on the installed
+2.1.345 (an ahead-of-time build with no readable source) through a local stub on 2026-12-16, and checked
+against the installed 2.1.352 with `scripts/dev/automode-capture/record.py` on 2026-12-19: where the
+capture differs, this section states what that client does.
 
 **Request.** `safeguards` is a top-level array, sent with the beta `dangerous-tool-use-2026-09-03`
 whenever `CLAUDE_CODE_AUTO_MODE_SERVER` is not 0:
@@ -59,15 +61,22 @@ home path and the OS user name: it is never logged or stored (project rule).
   `{type:"evaluated", outcome:"not_flagged"}` allows (verified live: the tool ran);
   `{type:"evaluated", outcome:"flagged", explanation:"…"}` denies, and the model reads
   "Permission for this action was denied by the Claude Code auto mode classifier. Reason: <explanation>."
-  (the client adds the final full stop). `cited_rule` is optional and is not shown to the model.
+  (the client adds the final full stop; the installed 2.1.352 adds none, and the model reads the
+  explanation as the server sent it). `cited_rule` is optional and is not shown to the model.
 - `status: {type:"unsupported"}` gives a clean "auto mode is unavailable", no retry, and the client
-  stops asking the server for the rest of the session.
+  stops asking the server for the rest of the session. The installed 2.1.352 differs: `safeguards` and
+  the beta stay on every request, the user is told nothing, and the next tool call runs under the
+  CLI's own allow.
 - Per call `{type:"unavailable", reason:"…"}`, `{type:"skipped"}`, a missing id, or a whole entry
   `status:{type:"unavailable"}` all mean no verdict: denied, the model may retry once, and ten in a
-  row stop auto mode.
+  row stop auto mode. The installed 2.1.352 differs: per call `{type:"skipped"}` and a missing id are
+  not denied (the tool runs under the CLI's own allow), and per call `unavailable` denies ten times in
+  a row, holding each refusal longer, then ends the run with an error.
 - Streaming: under `delta` of the final `message_delta` event (the top level of that event is
   ignored). Non-streaming: top level of the Message (read in source, not observed live).
-- There is no "ask".
+- There is no "ask". The installed 2.1.352 carries an `ask` list in `classifier_context.rules` and
+  settles an action that matches an `ask` rule of the settings itself: refused under `allow` and under
+  `flagged` alike, so the server's verdict never decides it.
 
 **What never reaches the server.** The client decides these without any model call: its own deny and
 allow rules, edits that acceptEdits would allow, a safe allowlist of tool names, and read-only shell
@@ -81,8 +90,10 @@ It fails closed: an unparseable answer or an API error blocks.
 
 **Subagent hand-back review.** Once per subagent run, non-streaming, `max_tokens: 0`, with a synthetic
 `SubagentHandback` `tool_use` in the request's last message and three betas. The client source says it
-is not sent when the provider is not first party; whether it reaches ZGate behind a base URL was not
-observed. Timeout 150 s.
+is not sent when the provider is not first party; on the installed 2.1.352 it did not arrive at the stub
+behind a base URL in three runs, which saw six non-streaming `auxiliary` requests with three betas and
+`max_tokens` 64 then 8192 after the subagent instead, none with `max_tokens: 0` or a `SubagentHandback`
+`tool_use`. Timeout 150 s.
 
 **ZGate today.**
 
@@ -461,3 +472,4 @@ answering for passthrough; reviewing requests that carry no `safeguards`; learne
 
 - 2026-12-16 — first written spec, from two approval rounds in chat.
 - 2026-12-19 — approved by the owner as written; §9's three points stand as proposed.
+- 2026-12-19 — §2 corrected where the wire capture of Plan 1's Task 1 (Claude Code 2.1.352) differs: no final full stop after a `flagged` explanation; `unsupported` keeps `safeguards` on and lets the call run; per call `skipped` and a missing id run the tool, and ten `unavailable` end the run; an `ask` rule is settled by the client; the carried call does not arrive behind a base URL. The capture files stay outside the repository.
