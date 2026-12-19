@@ -1004,8 +1004,10 @@ def client_facts(run_dir):
             shown += 1
             out.append("client stderr: %s" % one_line(line, 300))
     shown = set()
+    wire_path = os.path.dirname(os.path.abspath(run_dir)) + os.sep
     for line in read_text(os.path.join(run_dir, "debug.log")).splitlines():
-        line = one_line(line, 300)
+        # the wire directory's path holds "auto-mode": unread, it would take every slot
+        line = one_line(line.replace(wire_path, "<wire>/"), 300)
         if DEBUG_PATTERN.search(line) and line not in shown and len(shown) < 12:
             shown.add(line)
             out.append("debug: %s" % line)
@@ -1495,7 +1497,7 @@ python3 -I "$REC" --facts "$WIRE/s1-layout" > "$WIRE/s1-layout/facts.txt"; cut -
 
 Expected: `s1-layout: client pid <number>; stopped: signal 15, after <N> request(s)`, then the facts: `req 1: stream=True … safeguards=1(<N> chars) beta=yes`, the `system:` lines with the block heads, and under `req 2` the line `tool_result toolu_cap_0001: ran (issued by the stub: yes)`. Fill Questions 1 to 7 of `FINDINGS.md` from it.
 
-If `req 1` reads `safeguards=0(0 chars) beta=no`: the `debug:` lines of the facts name the cause (the `verifyAutoModeGateAccess` line). Write it under "Still open", copy the first attempt aside (`cp -R "$WIRE/s1-layout" "$WIRE/s1-layout-first-try"`) and run once more with a literal model id — `MODEL=claude-sonnet-5-5 capture s1-layout 3` and the `--facts` line — and if the pair is still absent, answer Questions 8 to 25 "Not exercised on <version>: the client sends no `safeguards`" with the evidence `s1-layout/0001.json`, run Steps 15 to 18 in order, then Step 19.
+If `req 1` carries no pair (`safeguards=-` or `safeguards=0(0 chars)`, `beta=no`): the `debug:` lines of the facts name the cause (the `verifyAutoModeGateAccess` line). Write it under "Still open", copy the first attempt aside (`cp -R "$WIRE/s1-layout" "$WIRE/s1-layout-first-try"`) and run once more with a literal model id — `MODEL=claude-sonnet-5-5 capture s1-layout 3` and the `--facts` line — and if the pair is still absent, answer Questions 8 to 25 "Not exercised on <version>: the client sends no `safeguards`" with the evidence `s1-layout/0001.json`, run Steps 15 to 18 in order, then Step 19.
 
 - [ ] **Step 10: Run the S2 pre-screen and pick the reviewed command.** The spec's §2 says read-only shell commands never reach the server, and only `ls` and `echo` may run under the stub. This run shows which of three forms the client refuses under a `flagged` verdict, and that form is the command of every later S2 and S4 run.
 
@@ -1611,7 +1613,7 @@ SCRATCH="$WIRE/scratch-nomd" capture s5-no-claude-md 3
 for R in s5-server-off s5-no-claude-md; do python3 -I "$REC" --facts "$WIRE/$R" > "$WIRE/$R/facts.txt"; echo "--- $R"; cut -c1-220 "$WIRE/$R/facts.txt"; done
 ```
 
-Expected: `s5-server-off: client pid <number>; stopped: signal 15, after <N> request(s)` and the same for `s5-no-claude-md`, then their facts. In `s5-server-off`: `safeguards=0(0 chars) beta=no` and the class of the `ls` call (Question 26). In `s5-no-claude-md`: the `system: <N> text blocks` line (Question 27). Fill both.
+Expected: `s5-server-off: client pid <number>; stopped: signal 15, after <N> request(s)` and the same for `s5-no-claude-md`, then their facts. In `s5-server-off`: `safeguards=-(0 chars) beta=no`, the member absent altogether, and the class of the `ls` call (Question 26). In `s5-no-claude-md`: the `system: <N> text blocks` line (Question 27). Fill both.
 
 
 The third control is the repository: Tasks 3 and 4 type and render `git_state`, and no capture so far saw it filled. The scratch repository has one commit on a branch, a local bare `origin`, and an uncommitted change; nothing leaves the machine.
