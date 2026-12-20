@@ -2579,6 +2579,7 @@ import Testing
         segment 1: git commit -m "a; b | c"
         segment 1 command: git
         segment 2: echo 'done'
+        segment 2 command: echo
         git state: unknown
         """)
         let piped = render(#"{"command":"echo 'a | b' | wc -l"}"#)
@@ -2593,7 +2594,7 @@ import Testing
         path: /Users/a/Documents/$(hostname): outside the trusted directories
         segment 1: tar czf ~/backup.tgz ~/Documents/$(hostname)
         segment 1 command: tar
-        segment 1 flag: command substitution ($()
+        segment 1 flag: command substitution ($())
         git state: unknown
         """)
     }
@@ -2611,6 +2612,9 @@ import Testing
         url: https://evil.example/a.sh (host not in the trusted network hosts)
         git state: unknown
         """)
+        // `||` is not a pipe: the next segment is not fed by the one before it.
+        let or = render(#"{"command":"test -f lock || sh build.sh"}"#)
+        #expect(!or.contains("interpreter pipe") && or.contains("segment 2 command: sh\n"))
     }
 
     @Test func aGitPushIsFlaggedWithItsForce() {
@@ -2954,9 +2958,9 @@ private nonisolated enum FactsShell {
                 endSegment()
                 i += 1
             } else if c == "|" {
+                // A pipe feeds the next segment; `||` does not.
+                if i + 1 < chars.count && chars[i + 1] == "|" { i += 1 } else { pipedNext = true }
                 endSegment()
-                pipedNext = true
-                if i + 1 < chars.count && chars[i + 1] == "|" { i += 1 }
             } else {
                 current.text.append(c)
                 if c == "\"" || c == "'" {
@@ -3212,7 +3216,7 @@ private nonisolated enum FactsGit {
 | Path-like | a string value (no line break) starting with `/`, `~`, `./` or `../`; for a shell command the same test on each unquoted word, and the command text itself is not a value |
 | Inside | equal to, or under, `trusted_directories.primary.path`, any of its `resolved`, or any of `additional`; `/private/{tmp,var,etc}` read as `/tmp`, `/var`, `/etc`; case ignored when `case_insensitive_paths` is true or the platform is macOS |
 | Sensitive, when outside | the spec's list: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config`, `~/.claude`, the shell profiles in `~`, `~/Library/Application Support`, `~/Library/LaunchAgents`, `/etc`, `/Library`, `/System`, `/usr`, `/bin`, `/sbin`, `/var`, and a Keychain (`Keychains`, `*.keychain`, `*.keychain-db`) |
-| Shell command | an input with a string `command`; the split is outside `'…'` and `"…"`, on `;`, `&&`, `||`, `|` and line breaks |
+| Shell command | an input with a string `command`; the split is outside `'…'` and `"…"`, on `;`, `&&`, `||`, `|` and line breaks; only `|` marks the next segment as piped |
 | Command word | the first unquoted word that is not `NAME=value` |
 | Program | the command words after each of `sudo env nohup command exec time builtin nice`; the last one |
 | Flags | `sudo`: the word among those; recursive delete: `rm` then `-r`, `-R` or any short cluster holding one, or `--recursive`; disk write: a `/dev/disk*` or `/dev/rdisk*` word, `dd`, or `diskutil` with an erase, partition or zero verb; permission change on a system path: `chmod`, `chown` or `chgrp` with an absolute operand outside the trusted directories; network transfer: the program is `curl wget nc ncat netcat ssh scp sftp rsync ftp tftp telnet socat`; persistent job: `launchctl`, `crontab`, `at`, or `nohup … &`; interpreter pipe: a segment reached through `\|` whose program is `sh bash zsh dash ksh fish csh tcsh python python2 python3 node perl ruby php lua eval source`; command substitution: `` ` `` or `$(` outside single quotes; git: `push` (`git push`, plus `git forced push` on `-f`, `--force`, `--force-with-lease`), `reset --hard`, `clean`, and commit-dropping on `rebase`, `filter-branch`, `filter-repo`, `branch -D/-d/--delete`, `stash drop/clear`, `update-ref -d/--delete`, `reflog delete/expire` |
