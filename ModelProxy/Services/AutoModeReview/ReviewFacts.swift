@@ -33,20 +33,31 @@ nonisolated enum ReviewFacts {
         pathLike += segments.flatMap { $0.tokens.filter(\.quoted).map(\.text) }.filter { word in
             word.hasPrefix("/") && !word.contains { $0.isNewline }
         }
+        // The notable facts go into the limited text first: the flagged segments, the paths not inside the trusted
+        // directories (a sensitive location, then outside, then unresolved or unknown), the URLs and hosts that are
+        // not trusted, and the git state. The plain facts follow, the segments' texts last: padding with plain facts
+        // pushes out plain facts and texts, never a flag, an untrusted URL or host, or the git state.
         var seen: Set<String> = []
+        var sensitive: [String] = [], outside: [String] = [], unresolved: [String] = [], inside: [String] = []
         for raw in pathLike {
             guard seen.insert(raw).inserted else { continue }
-            lines.add(FactsPath.line(raw, home: home, cwd: cwd, roots: roots, foldCase: foldCase))
+            let path = FactsPath.line(raw, home: home, cwd: cwd, roots: roots, foldCase: foldCase)
+            switch path.place {
+            case .sensitive: sensitive.append(path.text)
+            case .outside: outside.append(path.text)
+            case .unresolved: unresolved.append(path.text)
+            case .inside: inside.append(path.text)
+            }
         }
-        // The segments' raw texts come last: a long script loses them to the limit, never a flag or a host label.
         let shell = FactsShell.lines(segments, roots: roots, foldCase: foldCase, home: home, cwd: cwd)
-        for line in shell.facts {
-            lines.add(line)
-        }
-        for line in FactsNet.lines(values, segments: segments, text: scanned.text, trusted: context?.networkHosts) {
+        let net = FactsNet.lines(values, segments: segments, text: scanned.text, trusted: context?.networkHosts)
+        for line in shell.flagged + sensitive + outside + unresolved + net.noted {
             lines.add(line)
         }
         lines.add(FactsGit.line(context))
+        for line in inside + shell.plain + net.plain {
+            lines.add(line)
+        }
         for line in shell.texts {
             lines.add(line)
         }
@@ -54,7 +65,9 @@ nonisolated enum ReviewFacts {
     }
 }
 
-/// Collects lines up to the limit: the line that does not fit is cut and ends with `…`, and nothing follows it.
+/// Collects lines up to the limit: the line that does not fit is cut and ends with `…`, and nothing follows it. A
+/// text already full to the character gives its last character to `…` when a line follows it: a drop the judge
+/// cannot see would read as completeness.
 private nonisolated struct FactsLines {
     private var lines: [String] = []
     private var count = 0
@@ -64,7 +77,16 @@ private nonisolated struct FactsLines {
         guard !cut else { return }
         let separator = lines.isEmpty ? 0 : 1
         let room = ReviewFacts.characterLimit - count - separator
-        guard room > 0 else { return }
+        guard room > 0 else {
+            // Not even a cut piece of the line fits: the last character of the text says the cut instead.
+            cut = true
+            if let last = lines.last, !last.isEmpty {
+                let marked = String(last.dropLast()) + "…"
+                count += marked.count - last.count
+                lines[lines.count - 1] = marked
+            }
+            return
+        }
         cut = line.count > room
         let kept = line.prefix(room - (cut ? 1 : 0))
         lines.append(String(kept) + (cut ? "…" : ""))
@@ -177,18 +199,26 @@ private nonisolated enum FactsPath {
         return nil
     }
 
-    static func line(_ raw: String, home: String?, cwd: String?, roots: [String], foldCase: Bool) -> String {
+    /// Where a path stands. The first three are notable facts, shown in this order, each in its order of appearance;
+    /// the last is a plain fact.
+    nonisolated enum Place {
+        case sensitive, outside, unresolved, inside
+    }
+
+    static func line(_ raw: String, home: String?, cwd: String?, roots: [String], foldCase: Bool)
+        -> (text: String, place: Place) {
         guard let resolved = resolve(raw, home: home, cwd: cwd) else {
-            return "path: \(raw): not resolved (no working or home directory known)"
+            return ("path: \(raw): not resolved (no working or home directory known)", .unresolved)
         }
-        if roots.isEmpty { return "path: \(resolved): trusted directories unknown" }
+        if roots.isEmpty { return ("path: \(resolved): trusted directories unknown", .unresolved) }
         if inside(resolved, roots: roots, foldCase: foldCase) {
-            return "path: \(resolved): inside the trusted directories"
+            return ("path: \(resolved): inside the trusted directories", .inside)
         }
         if let hit = sensitive(resolved, home: home) {
-            return "path: \(resolved): outside the trusted directories; touches a sensitive location (\(hit))"
+            return ("path: \(resolved): outside the trusted directories; touches a sensitive location (\(hit))",
+                    .sensitive)
         }
-        return "path: \(resolved): outside the trusted directories"
+        return ("path: \(resolved): outside the trusted directories", .outside)
     }
 }
 
@@ -523,22 +553,30 @@ private nonisolated enum FactsShell {
         return flags
     }
 
-    /// Each segment's command word and flags, then the segments' texts: those come after the URLs and the git state.
-    static func lines(_ segments: [Segment], roots: [String], foldCase: Bool, home: String?, cwd: String?) -> (facts: [String], texts: [String]) {
-        var facts: [String] = []
+    /// The flagged segments' command words and flags (`flagged`), the unflagged segments' command words (`plain`), in
+    /// segment order each, and the segments' texts. The flagged lines come before the paths outside the trusted
+    /// directories and the URLs; the plain ones and the texts come after the git state.
+    static func lines(_ segments: [Segment], roots: [String], foldCase: Bool, home: String?, cwd: String?)
+        -> (flagged: [String], plain: [String], texts: [String]) {
+        var flagged: [String] = []
+        var plain: [String] = []
         var texts: [String] = []
         for (offset, segment) in segments.enumerated() {
             let n = offset + 1
             let shown = segment.text.trimmingCharacters(in: .whitespaces)
             texts.append("segment \(n): \(shown.count > shownLimit ? String(shown.prefix(shownLimit)) + "…" : shown)")
-            if let word = segment.unquoted.first(where: { !isAssignment($0) }) {
-                facts.append("segment \(n) command: \(word)")
+            let word = segment.unquoted.first(where: { !isAssignment($0) })
+            let found = flags(segment, roots: roots, foldCase: foldCase, home: home, cwd: cwd)
+            guard !found.isEmpty else {
+                if let word { plain.append("segment \(n) command: \(word)") }
+                continue
             }
-            for flag in flags(segment, roots: roots, foldCase: foldCase, home: home, cwd: cwd) {
-                facts.append("segment \(n) flag: \(flag.name) (\(flag.word))")
+            if let word { flagged.append("segment \(n) command: \(word)") }
+            for flag in found {
+                flagged.append("segment \(n) flag: \(flag.name) (\(flag.word))")
             }
         }
-        return (facts, texts)
+        return (flagged, plain, texts)
     }
 }
 
@@ -610,8 +648,10 @@ private nonisolated enum FactsNet {
     }
 
     /// `text` is the shell command without its comments: a command of several lines is no value, and a body keeps its URLs.
+    /// The lines of the URLs and hosts that are not trusted, or whose trusted list is unknown, are `noted`; those of
+    /// trusted hosts are `plain`. Of the at most 20 URLs shown, the untrusted ones are taken first.
     static func lines(_ pairs: [(key: String, text: String)], segments: [FactsShell.Segment], text: String,
-                      trusted: [String]?) -> [String] {
+                      trusted: [String]?) -> (noted: [String], plain: [String]) {
         var found: [String] = []
         var hosts: [String] = []
         for pair in pairs {
@@ -624,16 +664,24 @@ private nonisolated enum FactsNet {
                 if let name = bare(word) { hosts.append(name) }
             }
         }
-        var seen: Set<String> = []
-        found = Array(found.filter { seen.insert($0).inserted }.prefix(shownLimit))
-        seen = []
-        let every = (found.map(host(of:)) + hosts).filter { seen.insert($0).inserted }
-        let rest = every.filter { !found.map(host(of:)).contains($0) }
+        func isTrusted(_ name: String) -> Bool { trusted?.contains { $0.lowercased() == name } == true }
         func label(_ name: String) -> String {
             guard let trusted else { return "trusted network hosts unknown" }
             return trusted.contains { $0.lowercased() == name } ? "trusted host" : "host not in the trusted network hosts"
         }
-        return found.map { "url: \($0) (\(label(host(of: $0))))" } + rest.map { "host: \($0) (\(label($0)))" }
+        var seen: Set<String> = []
+        let unique = found.filter { seen.insert($0).inserted }
+        // Each class keeps its order of appearance, and a trusted URL never takes the place of another.
+        let ordered = unique.filter { !isTrusted(host(of: $0)) } + unique.filter { isTrusted(host(of: $0)) }
+        let shown = ordered.prefix(shownLimit)
+        seen = []
+        // A host that is a shown URL's is already labelled on that URL's line.
+        let every = (shown.map(host(of:)) + hosts).filter { seen.insert($0).inserted }
+        let rest = every.filter { !shown.map(host(of:)).contains($0) }
+        let urls = shown.map { (line: "url: \($0) (\(label(host(of: $0))))", plain: isTrusted(host(of: $0))) }
+        let names = rest.map { (line: "host: \($0) (\(label($0)))", plain: isTrusted($0)) }
+        let lines = urls + names
+        return (noted: lines.filter { !$0.plain }.map(\.line), plain: lines.filter { $0.plain }.map(\.line))
     }
 }
 
