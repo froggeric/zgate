@@ -109,6 +109,9 @@ import Testing
             verdict("a", .deny, "second"),
             verdict("b", .deny, "kept"),
         ]))
+        // The object wrapped in another one, as the whole text: read the same, by the same search.
+        let wrapped = #"{"result":{"verdicts":[{"id":"a","decision":"allow","reason":"requested"}]}}"#
+        #expect(ReviewAnswerParser.parse(wrapped, expectedIDs: ["a"]) == expected)
         // Thirty stray closing braces after the object: still read, the search steps back to its close.
         #expect(ReviewAnswerParser.parse(real + String(repeating: "}", count: 30), expectedIDs: ["a"]) == expected)
     }

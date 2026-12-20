@@ -31,11 +31,8 @@ nonisolated enum ReviewAnswerParser {
     /// format, a second object that revises the first). Their entries count together.
     static func parse(_ text: String, expectedIDs: [String]) -> ReviewParsedAnswer {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // 1. The whole text is a JSON object: it is the answer when it holds a `verdicts` array, and
-        //    nothing is when it does not (reading 8: a JSON value that is not an object with a `verdicts`
-        //    array is not an answer).
-        if let whole = jsonObject(trimmed) {
-            guard let list = whole["verdicts"] as? [Any] else { return .unreadable }
+        // 1. The whole text is the object.
+        if let list = jsonObject(trimmed)?["verdicts"] as? [Any] {
             return verdicts(in: list, expectedIDs: expectedIDs)
         }
         // 2. The object sits in other text. A text that begins with `[` is never an answer (the plan's
