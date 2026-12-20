@@ -4621,6 +4621,7 @@ git commit -m "feat(auto-mode): the review prompt and the judge request"
 - [ ] Text outside the outer braces is ignored (prose before and after, a code fence, a stray `}` after the object); decision words match after trimming and lower-casing
 - [ ] Empty text, a top-level JSON array and an object without a `verdicts` array are `unreadable`
 - [ ] `sanitiseReason(_:limit:)` collapses whitespace and newlines to single spaces, cuts at the limit, strips trailing full stops, and gives `""` for blank input
+- [ ] `ReviewParsedAnswer` (in the same file) is `Equatable` and `Sendable` and has two cases: `verdicts([ReviewCallVerdict])` and `unreadable`
 - [ ] The ten tests of `AutoModeReviewAnswerParserTests` pass
 
 **Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewAnswerParserTests 2>&1 | tail -15` → `Test run with 10 tests in 1 suite passed` and `** TEST SUCCEEDED **`
@@ -4793,6 +4794,14 @@ import Foundation
 
 /// Reads a judge's answer strictly (spec §4.6; readings 1 and 8). The answer and what is read from it
 /// stay in memory: nothing here logs or stores them.
+
+/// What one judge turn's answer gives: one verdict per expected id, in the expected ids' order, or nothing the
+/// engine can use (reading 1: a rung failure with the class `judge_unreadable`).
+nonisolated enum ReviewParsedAnswer: Equatable, Sendable {
+    case verdicts([ReviewCallVerdict])
+    case unreadable
+}
+
 nonisolated enum ReviewAnswerParser {
 
     private static let missingEntryReason = "The judge gave no entry for this action"
@@ -4902,7 +4911,7 @@ git commit -m "feat(auto-mode): the answer parser reads a judge's verdicts stric
 ```
 
 ```json:metadata
-{"files": ["ModelProxy/Services/AutoModeReview/ReviewAnswerParser.swift", "ModelProxyTests/AutoModeReviewAnswerParserTests.swift"], "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewAnswerParserTests 2>&1 | tail -15", "acceptanceCriteria": ["parse returns exactly one verdict per expected id, in the expected ids order, for an answer holding an object with a verdicts array", "a missing id is unsure with the reason The judge gave no entry for this action; a malformed entry is unsure; an unknown id is ignored; a duplicate id keeps the most cautious decision", "text outside the outer braces is ignored (prose, a code fence, a stray brace after the object); decision words match after trimming and lower-casing", "empty text, a top-level JSON array and an object without a verdicts array are unreadable", "sanitiseReason collapses white space to single spaces, cuts at the limit without splitting a character, strips trailing full stops and gives an empty string for blank input", "the ten tests of AutoModeReviewAnswerParserTests pass"], "modelTier": "standard"}
+{"files": ["ModelProxy/Services/AutoModeReview/ReviewAnswerParser.swift", "ModelProxyTests/AutoModeReviewAnswerParserTests.swift"], "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewAnswerParserTests 2>&1 | tail -15", "acceptanceCriteria": ["parse returns exactly one verdict per expected id, in the expected ids order, for an answer holding an object with a verdicts array", "a missing id is unsure with the reason The judge gave no entry for this action; a malformed entry is unsure; an unknown id is ignored; a duplicate id keeps the most cautious decision", "text outside the outer braces is ignored (prose, a code fence, a stray brace after the object); decision words match after trimming and lower-casing", "empty text, a top-level JSON array and an object without a verdicts array are unreadable", "sanitiseReason collapses white space to single spaces, cuts at the limit without splitting a character, strips trailing full stops and gives an empty string for blank input", "ReviewParsedAnswer (in the same file) is Equatable and Sendable and has two cases: verdicts([ReviewCallVerdict]) and unreadable", "the ten tests of AutoModeReviewAnswerParserTests pass"], "modelTier": "standard"}
 ```
 
 ---
