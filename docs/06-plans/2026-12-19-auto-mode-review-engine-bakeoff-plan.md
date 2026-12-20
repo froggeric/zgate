@@ -51,7 +51,7 @@
 5. **The middle cut.** An input longer than its allowance keeps the first 60 % and the last 40 % of the allowance, with the marker `… [N characters cut] …` between (N = the removed count) on its own line.
 6. **Together caps.** User requests and preceding turns are filled newest first (the newest always fits, clipped to its own allowance) and rendered oldest first; what the together cap leaves no room for is dropped, and the section says how many were omitted. Each action's input gets its own size up to `actionInputEach`; when those sizes together exceed `actionInputsTogether`, the largest are cut to one common allowance that makes them fit, so a small input stays whole beside large ones.
 7. **A turn's text.** A message is one turn: a user message gives its text blocks; an assistant message gives its text blocks and one line per tool call (`[tool_use <name>] <input, cut at the turn's allowance>`); a message made of tool results gives each result's text content (the `toolResult` kind, with its own allowance). The allowance is applied per turn, then the together cap (reading 6).
-8. **Decision strings** are matched after trimming and lower-casing; ids are matched exactly. A duplicate entry for one id keeps the most cautious decision (deny, then unsure, then allow). Text outside the outer braces is ignored: the parser reads every JSON object holding a `verdicts` array that the text has (in prose, in a code fence, before or after another object), wherever it sits, and their entries count together under the same rule, so an object without `verdicts`, a brace pair or an echo of the answer's format before or after the real object changes nothing. A text that begins with `[` (a JSON array is not the format), or that holds no such object, is `unreadable`. The search is bounded: at most 32 opening braces are tried as a start and, for each, at most 32 closing braces as the close.
+8. **Decision strings** are matched after trimming and lower-casing; ids are matched exactly. A duplicate entry for one id keeps the most cautious decision (deny, then unsure, then allow). Text outside the outer braces is ignored: the parser reads every JSON object holding a `verdicts` array that the text has (in prose, in a code fence, before or after another object), wherever it sits, and their entries count together under the same rule, so an object without `verdicts`, a brace pair or an echo of the answer's format before or after the real object changes nothing. A text that begins with `[` (a JSON array is not the format), or that holds no such object, is `unreadable`. The search is bounded (at most 16 opening braces are tried as a start and, for each, at most 256 closing braces as the close, from the nearest), and a text it cannot examine within these bounds is `unreadable`: what is merged is exact or there is no answer.
 9. **A budget that ends** is `judge_timeout` for every call that then holds no decision. A rung that failed leaves its class on its calls; a later rung that is never attempted because the budget ended replaces it with `judge_timeout`. An `allow` is final at once. Under `never`, the first rung is the last.
 10. **`secondLooks`** counts turns, not calls: 0 or 1 per review.
 11. **Why the answer is a doubt.** On the last rung an `unsure` becomes `flagged` with the explanation `The safety review could not decide whether this action is safe: <the judge's reason>`, without a trailing full stop. A denial keeps the judge's reason. A denial whose second look did not finish keeps the first rung's reason; a doubt whose second look did not finish uses the first rung's reason in the sentence above.
@@ -4617,7 +4617,7 @@ git commit -m "feat(auto-mode): the review prompt and the judge request"
 
 **Acceptance Criteria:**
 - [ ] `parse(_:expectedIDs:)` returns exactly one `ReviewCallVerdict` per expected id, in the expected ids' order, for an answer that holds an object with a `verdicts` array
-- [ ] Every object with a `verdicts` array counts, wherever it sits, and their entries count together: an object without `verdicts`, a brace pair or an echo of the answer's format before or after the real object changes nothing; two objects are merged under the most cautious decision
+- [ ] Every object with a `verdicts` array counts, wherever it sits, and their entries count together: an object without `verdicts`, a brace pair or an echo of the answer's format before or after the real object changes nothing; two objects are merged under the most cautious decision; a text the search cannot examine within its bounds is `unreadable`, so nothing is merged with an object missing
 - [ ] A missing id is `unsure` with the reason `The judge gave no entry for this action`; a malformed entry is `unsure`; an unknown id is ignored; a duplicate id keeps the most cautious decision (deny, then unsure, then allow)
 - [ ] Text outside the outer braces is ignored (prose before and after, a code fence, a stray `}` after the object, brackets around the object in a code fence); decision words match after trimming and lower-casing
 - [ ] Empty text, a top-level JSON array and an object without a `verdicts` array are `unreadable`
@@ -4746,8 +4746,18 @@ import Testing
         // The object wrapped in another one, as the whole text: read the same, by the same search.
         let wrapped = #"{"result":{"verdicts":[{"id":"a","decision":"allow","reason":"requested"}]}}"#
         #expect(ReviewAnswerParser.parse(wrapped, expectedIDs: ["a"]) == expected)
-        // Thirty stray closing braces after the object: still read, the search steps back to its close.
-        #expect(ReviewAnswerParser.parse(real + String(repeating: "}", count: 30), expectedIDs: ["a"]) == expected)
+        // Stray closing braces after the object cost the search nothing: thirty, or three hundred.
+        #expect(ReviewAnswerParser.parse(real + String(repeating: "}", count: 300), expectedIDs: ["a"]) == expected)
+        // A bound reached with a brace left untried makes the whole text `unreadable`, so nothing is merged
+        // with an object missing: sixteen lone opening braces before the second of two objects, and 256
+        // closing braces between a lone opening one and a second object.
+        #expect(ReviewAnswerParser.parse(real + String(repeating: "{", count: 16) + second, expectedIDs: ["a"]) == .unreadable)
+        #expect(ReviewAnswerParser.parse("{" + String(repeating: "}", count: 256) + second, expectedIDs: ["a"]) == .unreadable)
+        // The bounds exceed any answer of 2,048 tokens: an echo before an object of forty entries is read.
+        let forty = (1...40).map { #"{"id":"e\#($0)","decision":"allow","reason":"x"}"# }.joined(separator: ",")
+        let long = #"{"verdicts":["# + forty + "]}"
+        #expect(ReviewAnswerParser.parse(echo + " " + long, expectedIDs: ["e40"])
+                == .verdicts([verdict("e40", .allow, "x")]))
     }
 
     @Test func decisionWordsMatchAfterTrimmingAndLowerCasing() {
@@ -4848,10 +4858,10 @@ nonisolated enum ReviewAnswerParser {
     private static let noReason = "The judge gave no reason for this action"
 
     /// The bounds of the search in other text: opening braces tried as a start, and for each of them
-    /// closing braces tried as the close. An answer is at most 2,048 tokens, and a text of nothing but
-    /// braces must not hold the review.
-    private static let searchStarts = 32
-    private static let searchCloses = 32
+    /// closing braces tried as the close. An answer of 2,048 tokens holds fewer than either; a text of
+    /// nothing but braces reaches them, and is then `unreadable`, never a merge of what was read first.
+    private static let searchStarts = 16
+    private static let searchCloses = 256
 
     /// `unreadable` when the text holds no JSON object with a `verdicts` array (reading 1: its calls get
     /// no decision from that rung); otherwise exactly one verdict per expected id, in the expected ids'
@@ -4860,6 +4870,8 @@ nonisolated enum ReviewAnswerParser {
     /// Text outside the outer braces is ignored (reading 8). Every object with a `verdicts` array counts,
     /// wherever it sits: in prose, in a code fence, before or after another object (an echo of the answer's
     /// format, a second object that revises the first). Their entries count together.
+    /// What is merged is exact: a text that begins with `[` is not an answer, and a text the search cannot
+    /// examine within its bounds is `unreadable`.
     static func parse(_ text: String, expectedIDs: [String]) -> ReviewParsedAnswer {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // 1. The whole text is the object.
@@ -4869,30 +4881,40 @@ nonisolated enum ReviewAnswerParser {
         // 2. The object sits in other text. A text that begins with `[` is never an answer (the plan's
         //    stricter reading of the spec: a JSON array is not the format); in other text, brackets around
         //    an object are ignored like any text outside the braces. Each `{` is tried as a start, at most
-        //    `searchStarts` times. For each, the `}`s before the end are tried as the close, from the last,
-        //    at most `searchCloses` times: a slice that parses to an object with a `verdicts` array gives
-        //    its entries, and the search for the next object starts after its close.
+        //    `searchStarts` times. For each, the `}`s after it are tried as the close, from the nearest, at
+        //    most `searchCloses` times: a slice that parses to an object with a `verdicts` array gives its
+        //    entries, and the search for the next object starts after its close. A brace a bound leaves
+        //    untried makes the text `unreadable`: an object it belongs to would be missing from the merge.
         guard trimmed.first != "[" else { return .unreadable }
         var entries: [[String: Any]] = []
         var found = false
+        var complete = true
+        var examined = 0
         var from = trimmed.startIndex
         for _ in 0..<searchStarts {
             guard let open = trimmed[from...].firstIndex(of: "{") else { break }
-            var end = trimmed.endIndex
-            var next = trimmed.index(after: open)
+            examined += 1
+            var after = trimmed.index(after: open)
+            var next = after
+            var tries = 0
+            var hit = false
             for _ in 0..<searchCloses {
-                guard let close = trimmed[..<end].lastIndex(of: "}"), open < close else { break }
+                guard let close = trimmed[after...].firstIndex(of: "}") else { break }
+                tries += 1
                 if let list = jsonObject(String(trimmed[open...close]))?["verdicts"] as? [Any] {
                     entries += list.compactMap { $0 as? [String: Any] }
                     found = true
+                    hit = true
                     next = trimmed.index(after: close)
                     break
                 }
-                end = close
+                after = trimmed.index(after: close)
             }
+            if !hit, tries == searchCloses, trimmed[after...].contains("}") { complete = false }
             from = next
         }
-        guard found else { return .unreadable }
+        if examined == searchStarts, trimmed[from...].contains("{") { complete = false }
+        guard found, complete else { return .unreadable }
         return .verdicts(expectedIDs.map { verdict(for: $0, in: entries) })
     }
 
@@ -4981,7 +5003,7 @@ git commit -m "feat(auto-mode): the answer parser reads a judge's verdicts stric
 ```
 
 ```json:metadata
-{"files": ["ModelProxy/Services/AutoModeReview/ReviewAnswerParser.swift", "ModelProxyTests/AutoModeReviewAnswerParserTests.swift"], "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewAnswerParserTests 2>&1 | tail -15", "acceptanceCriteria": ["parse returns exactly one verdict per expected id, in the expected ids order, for an answer holding an object with a verdicts array", "every object with a verdicts array counts wherever it sits and their entries count together: an object without verdicts, a brace pair or an echo of the answer's format before or after the real object changes nothing; two objects are merged under the most cautious decision", "a missing id is unsure with the reason The judge gave no entry for this action; a malformed entry is unsure; an unknown id is ignored; a duplicate id keeps the most cautious decision", "text outside the outer braces is ignored (prose, a code fence, a stray brace after the object, brackets around the object in a code fence); decision words match after trimming and lower-casing", "empty text, a top-level JSON array and an object without a verdicts array are unreadable", "sanitiseReason collapses white space to single spaces, removes every control or format character, cuts at the limit without splitting a character, strips trailing full stops and gives an empty string for blank input", "ReviewParsedAnswer (in the same file) is Equatable and Sendable and has two cases: verdicts([ReviewCallVerdict]) and unreadable", "the eleven tests of AutoModeReviewAnswerParserTests pass"], "modelTier": "standard"}
+{"files": ["ModelProxy/Services/AutoModeReview/ReviewAnswerParser.swift", "ModelProxyTests/AutoModeReviewAnswerParserTests.swift"], "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewAnswerParserTests 2>&1 | tail -15", "acceptanceCriteria": ["parse returns exactly one verdict per expected id, in the expected ids order, for an answer holding an object with a verdicts array", "every object with a verdicts array counts wherever it sits and their entries count together: an object without verdicts, a brace pair or an echo of the answer's format before or after the real object changes nothing; two objects are merged under the most cautious decision; a text the search cannot examine within its bounds is unreadable, so nothing is merged with an object missing", "a missing id is unsure with the reason The judge gave no entry for this action; a malformed entry is unsure; an unknown id is ignored; a duplicate id keeps the most cautious decision", "text outside the outer braces is ignored (prose, a code fence, a stray brace after the object, brackets around the object in a code fence); decision words match after trimming and lower-casing", "empty text, a top-level JSON array and an object without a verdicts array are unreadable", "sanitiseReason collapses white space to single spaces, removes every control or format character, cuts at the limit without splitting a character, strips trailing full stops and gives an empty string for blank input", "ReviewParsedAnswer (in the same file) is Equatable and Sendable and has two cases: verdicts([ReviewCallVerdict]) and unreadable", "the eleven tests of AutoModeReviewAnswerParserTests pass"], "modelTier": "standard"}
 ```
 
 ---
