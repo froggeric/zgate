@@ -3792,11 +3792,11 @@ import Testing
         #expect(build(input(userTexts: ten)).userRequests.components(separatedBy: "\n\n").filter { $0.hasPrefix("x") }.count == 6)
         #expect(build(input(userTexts: ten), .second(prior: [])).userRequests
                 == (1...6).map { _ in text(2_000) }.joined(separator: "\n\n") + "\n\n(4 older requests omitted)")
-        // The turn count: the last 6 messages, the last 30.
+        // The turn count: the last 6 messages, the last 30; what the count leaves out is said too.
         let turns = (1...40).map { ReviewTurn(kind: .user, text: "turn \($0)") }
         #expect(build(input(turns: turns)).recentTurns.contains("[user] turn 35\n")
                 && build(input(turns: turns)).recentTurns.hasSuffix("[user] turn 40\n\n(34 earlier turns omitted)"))
-        #expect(build(input(turns: turns), .second(prior: [])).recentTurns == (11...40).map { "[user] turn \($0)" }.joined(separator: "\n\n"))
+        #expect(build(input(turns: turns), .second(prior: [])).recentTurns == (11...40).map { "[user] turn \($0)" }.joined(separator: "\n\n") + "\n\n(10 earlier turns omitted)")
     }
 
     // MARK: - Review Focus 1 and 5
@@ -3857,8 +3857,8 @@ import Testing
         #expect(firstTurns.hasPrefix("[user] t5 ") && firstTurns.contains("[assistant] t10 "))
         #expect(firstTurns.hasSuffix("\n\n(4 earlier turns omitted)") && !firstTurns.contains("t4 "))
 
-        // Second look: 30 turns of 1,000 characters; the together cap of 24,000 keeps the newest 24.
-        let many = (1...30).map { ReviewTurn(kind: .user, text: text(1_000, tag: "t\($0) ")) }
+        // Second look: 30 turns of 990 characters, 997 with the label; the together cap of 24,000 keeps the newest 24.
+        let many = (1...30).map { ReviewTurn(kind: .user, text: text(990, tag: "t\($0) ")) }
         let secondTurns = build(input(turns: many), .second(prior: [])).recentTurns
         #expect(secondTurns.components(separatedBy: "\n\n").count == 25)
         #expect(secondTurns.hasPrefix("[user] t7 ") && secondTurns.hasSuffix("(6 earlier turns omitted)"))
@@ -3924,8 +3924,9 @@ import Testing
     @Test func rulesRenderInTheOrderOfReading3AndNothingElse() {
         let context = ReviewClassifierContext.parse(#"""
         {"permission_mode":"auto","platform":"macos","live_cwd":"/repo","home_dir":"/Users/a","classify_all_shell":false,
-         "case_insensitive_paths":false,"block_reads_outside_working_directories":true,"is_remote_mode":false,"restricted":true,
-         "trusted_directories":{"primary":{"path":"/repo","resolved":["/private/repo"]},"additional":["/srv/app"],"network":["api.github.com"]},
+         "case_insensitive_paths":false,"is_remote_mode":false,"restricted":true,
+         "trusted_directories":{"primary":{"path":"/repo","resolved":["/private/repo"]},"additional":["/srv/app"],"network":["api.github.com"],
+                              "block_reads_outside_working_directories":true},
          "rules":{"allow":["Read"],"deny":["rm -rf /",{"tool":"Bash","pattern":"curl *"}],"ask":["Bash(git push:*)"]},
          "auto_mode":{"allow":["Edit"],"soft_deny":["WebFetch"],"hard_deny":["Bash(sudo:*)"],"environment":["CI=github"]},
          "user_identity":"someone","rule_roots":{"userSettings":"/x"},"classifier_facts":{"bashPrescreenRetry":"true"},
@@ -3956,12 +3957,12 @@ import Testing
 
     @Test func rulesAreCutAtSixThousandCharactersAndTheDenyRulesSurvive() {
         let deny = (0..<40).map { String(format: "deny-%03d ", $0) + String(repeating: "y", count: 200) }
-        let rules = build(input(context: ReviewClassifierContext(autoHardDeny: ["Bash(sudo:*)"], ruleDeny: deny))).rules
+        let rules = build(input(context: ReviewClassifierContext(ruleDeny: deny, autoHardDeny: ["Bash(sudo:*)"]))).rules
         #expect(rules.count == 6_000)
         #expect(rules.hasPrefix("hard-deny rules:\n- Bash(sudo:*)\ndeny rules:\n- deny-000 "))
         #expect(!rules.contains("\nallow rules"))
         // The same cap in the second look; nothing without a context.
-        #expect(build(input(context: ReviewClassifierContext(autoHardDeny: ["Bash(sudo:*)"], ruleDeny: deny)), .second(prior: [])).rules == rules)
+        #expect(build(input(context: ReviewClassifierContext(ruleDeny: deny, autoHardDeny: ["Bash(sudo:*)"])), .second(prior: [])).rules == rules)
         #expect(build(input()).rules == "none")
         let empty = build(input(context: ReviewClassifierContext())).rules
         #expect(empty.hasPrefix("hard-deny rules: none\ndeny rules: none") && empty.hasSuffix("git_state: unknown"))
@@ -4117,8 +4118,9 @@ nonisolated struct ReviewPacketBuilder: Sendable {
     }
 
     /// Reading 6: filled newest first, rendered oldest first; what the together cap drops is counted.
+    /// The texts come oldest first, as Task 3's adapter fills them.
     private static func requests(_ texts: [String], limits: ReviewPacketLimits) -> String {
-        let fill = fillNewestFirst(texts.map { String($0.prefix(limits.userRequestEach)) }, together: limits.userRequestsTogether)
+        let fill = fillNewestFirst(texts.reversed().map { String($0.prefix(limits.userRequestEach)) }, together: limits.userRequestsTogether)
         return section(Array(fill.kept.reversed()), omitted: fill.omitted, noun: "request", adjective: "older")
     }
 
