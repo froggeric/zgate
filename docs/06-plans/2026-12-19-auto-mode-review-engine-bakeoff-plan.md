@@ -5106,6 +5106,12 @@ import Testing
         #expect(uses["a"] == ["type": "evaluated", "outcome": "not_flagged"])
         #expect(uses["b"] == ["type": "evaluated", "outcome": "flagged",
                               "explanation": sentence + ": the scope is unclear"])
+        // A judge that gave no reason at all: the fixed sentence for a denial; the doubt's sentence
+        // alone, with no colon and nothing after it.
+        let bare = try toolUses(outcome([verdict("a", .deny, " "), verdict("b", .unsure, "")]))
+        #expect(bare["a"] == ["type": "evaluated", "outcome": "flagged",
+                              "explanation": "The judge gave no reason for this action"])
+        #expect(bare["b"] == ["type": "evaluated", "outcome": "flagged", "explanation": sentence])
     }
 
     @Test func aRungThatFailedIsUnavailableWithItsClass() throws {
@@ -5217,11 +5223,11 @@ import Testing
         #expect(delta["stop_reason"] as? String == "tool_use")
         #expect(delta["stop_sequence"] is NSNull)
         var rest = delta
-        let results = rest.removeValue(forKey: "safeguard_results")
+        let written = rest.removeValue(forKey: "safeguard_results")
         #expect(canonical(rest) == canonical(before["delta"]))
         // The results are the ones `resultsData` writes for the outcome.
         let expected = try results(reviewed)
-        #expect(canonical(results) == canonical(expected))
+        #expect(canonical(written) == canonical(expected))
     }
 
     @Test func theMergeThrowsUnlessTheDataIsAnObjectWithAnObjectUnderDelta() {
