@@ -5088,7 +5088,8 @@ import Testing
         #expect(unsupported.count == 1)
         #expect(unsupported["type"] as? String == "unsupported")
         // No rung, yet something recorded: not "unsupported", which would let every call run with no
-        // verdict. Each id is refused, with the class recorded for it and `judge_timeout` otherwise.
+        // verdict. An id without a verdict is refused, with the class recorded for it and `judge_timeout`
+        // otherwise; an id with a verdict keeps it.
         let failed = try toolUses(outcome([], failures: ["a": .judgeError], resolved: false))
         #expect(failed["a"] == ["type": "unavailable", "reason": "judge_error"])
         #expect(failed["b"] == ["type": "unavailable", "reason": "judge_timeout"])
@@ -5264,19 +5265,20 @@ import Testing
 
     @Test func theMergeThrowsUnlessTheDataIsAMessageDeltaWithAnObjectUnderDelta() {
         let reviewed = outcome([verdict("a", .allow, "requested")])
-        let bad = [
-            #"["not", "an", "object"]"#,
-            #"{"type":"message_delta","delta":"tool_use"}"#,
-            #"{"type":"message_delta"}"#,
-            #"{"type":"content_block_delta","delta":{"text":"a"}}"#,
-            #"{"delta":{"stop_reason":"tool_use"}}"#,
-            "{not json",
-            "",
+        // Each refused shape gets its own error: the tap (Plan 2) tells them apart.
+        let bad: [(text: String, error: ReviewResultsEncoder.MergeError)] = [
+            (#"["not", "an", "object"]"#, .notAnObject),
+            ("{not json", .notAnObject),
+            ("", .notAnObject),
+            (#"{"type":"content_block_delta","delta":{"text":"a"}}"#, .notAMessageDelta),
+            (#"{"type":"ping","delta":"x"}"#, .notAMessageDelta),
+            (#"{"delta":{"stop_reason":"tool_use"}}"#, .notAMessageDelta),
+            (#"{"type":"message_delta","delta":"tool_use"}"#, .deltaNotAnObject),
+            (#"{"type":"message_delta"}"#, .deltaNotAnObject),
         ]
-        for text in bad {
-            let data = Data(text.utf8)
-            #expect(throws: (any Error).self) {
-                try ReviewResultsEncoder.merging(intoMessageDeltaJSON: data, outcome: reviewed)
+        for refused in bad {
+            #expect(throws: refused.error) {
+                try ReviewResultsEncoder.merging(intoMessageDeltaJSON: Data(refused.text.utf8), outcome: reviewed)
             }
         }
     }
@@ -5340,7 +5342,8 @@ nonisolated enum ReviewResultsEncoder {
         var status: [String: Any]
         // "unsupported" is the one answer that lets a call run with no verdict (the client's own allow),
         // so it takes more than the flag: nothing recorded either. An outcome that says "no rung" while
-        // a rung's verdict or failure stands is refused id by id.
+        // a rung's verdict or failure stands is answered id by id: a verdict stands, an allow included;
+        // every other id is refused.
         if outcome.resolved || !outcome.verdicts.isEmpty || !outcome.failures.isEmpty {
             var toolUses: [String: Any] = [:]
             for id in outcome.actionIDs where toolUses[id] == nil {     // a duplicate id is written once
