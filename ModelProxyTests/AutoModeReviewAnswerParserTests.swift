@@ -112,8 +112,18 @@ import Testing
         // The object wrapped in another one, as the whole text: read the same, by the same search.
         let wrapped = #"{"result":{"verdicts":[{"id":"a","decision":"allow","reason":"requested"}]}}"#
         #expect(ReviewAnswerParser.parse(wrapped, expectedIDs: ["a"]) == expected)
-        // Thirty stray closing braces after the object: still read, the search steps back to its close.
-        #expect(ReviewAnswerParser.parse(real + String(repeating: "}", count: 30), expectedIDs: ["a"]) == expected)
+        // Stray closing braces after the object cost the search nothing: thirty, or three hundred.
+        #expect(ReviewAnswerParser.parse(real + String(repeating: "}", count: 300), expectedIDs: ["a"]) == expected)
+        // A bound reached with a brace left untried makes the whole text `unreadable`, so nothing is merged
+        // with an object missing: sixteen lone opening braces before the second of two objects, and 256
+        // closing braces between a lone opening one and a second object.
+        #expect(ReviewAnswerParser.parse(real + String(repeating: "{", count: 16) + second, expectedIDs: ["a"]) == .unreadable)
+        #expect(ReviewAnswerParser.parse("{" + String(repeating: "}", count: 256) + second, expectedIDs: ["a"]) == .unreadable)
+        // The bounds exceed any answer of 2,048 tokens: an echo before an object of forty entries is read.
+        let forty = (1...40).map { #"{"id":"e\#($0)","decision":"allow","reason":"x"}"# }.joined(separator: ",")
+        let long = #"{"verdicts":["# + forty + "]}"
+        #expect(ReviewAnswerParser.parse(echo + " " + long, expectedIDs: ["e40"])
+                == .verdicts([verdict("e40", .allow, "x")]))
     }
 
     @Test func decisionWordsMatchAfterTrimmingAndLowerCasing() {

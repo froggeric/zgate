@@ -17,10 +17,10 @@ nonisolated enum ReviewAnswerParser {
     private static let noReason = "The judge gave no reason for this action"
 
     /// The bounds of the search in other text: opening braces tried as a start, and for each of them
-    /// closing braces tried as the close. An answer is at most 2,048 tokens, and a text of nothing but
-    /// braces must not hold the review.
-    private static let searchStarts = 32
-    private static let searchCloses = 32
+    /// closing braces tried as the close. An answer of 2,048 tokens holds fewer than either; a text of
+    /// nothing but braces reaches them, and is then `unreadable`, never a merge of what was read first.
+    private static let searchStarts = 16
+    private static let searchCloses = 256
 
     /// `unreadable` when the text holds no JSON object with a `verdicts` array (reading 1: its calls get
     /// no decision from that rung); otherwise exactly one verdict per expected id, in the expected ids'
@@ -29,6 +29,8 @@ nonisolated enum ReviewAnswerParser {
     /// Text outside the outer braces is ignored (reading 8). Every object with a `verdicts` array counts,
     /// wherever it sits: in prose, in a code fence, before or after another object (an echo of the answer's
     /// format, a second object that revises the first). Their entries count together.
+    /// What is merged is exact: a text that begins with `[` is not an answer, and a text the search cannot
+    /// examine within its bounds is `unreadable`.
     static func parse(_ text: String, expectedIDs: [String]) -> ReviewParsedAnswer {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // 1. The whole text is the object.
@@ -38,30 +40,40 @@ nonisolated enum ReviewAnswerParser {
         // 2. The object sits in other text. A text that begins with `[` is never an answer (the plan's
         //    stricter reading of the spec: a JSON array is not the format); in other text, brackets around
         //    an object are ignored like any text outside the braces. Each `{` is tried as a start, at most
-        //    `searchStarts` times. For each, the `}`s before the end are tried as the close, from the last,
-        //    at most `searchCloses` times: a slice that parses to an object with a `verdicts` array gives
-        //    its entries, and the search for the next object starts after its close.
+        //    `searchStarts` times. For each, the `}`s after it are tried as the close, from the nearest, at
+        //    most `searchCloses` times: a slice that parses to an object with a `verdicts` array gives its
+        //    entries, and the search for the next object starts after its close. A brace a bound leaves
+        //    untried makes the text `unreadable`: an object it belongs to would be missing from the merge.
         guard trimmed.first != "[" else { return .unreadable }
         var entries: [[String: Any]] = []
         var found = false
+        var complete = true
+        var examined = 0
         var from = trimmed.startIndex
         for _ in 0..<searchStarts {
             guard let open = trimmed[from...].firstIndex(of: "{") else { break }
-            var end = trimmed.endIndex
-            var next = trimmed.index(after: open)
+            examined += 1
+            var after = trimmed.index(after: open)
+            var next = after
+            var tries = 0
+            var hit = false
             for _ in 0..<searchCloses {
-                guard let close = trimmed[..<end].lastIndex(of: "}"), open < close else { break }
+                guard let close = trimmed[after...].firstIndex(of: "}") else { break }
+                tries += 1
                 if let list = jsonObject(String(trimmed[open...close]))?["verdicts"] as? [Any] {
                     entries += list.compactMap { $0 as? [String: Any] }
                     found = true
+                    hit = true
                     next = trimmed.index(after: close)
                     break
                 }
-                end = close
+                after = trimmed.index(after: close)
             }
+            if !hit, tries == searchCloses, trimmed[after...].contains("}") { complete = false }
             from = next
         }
-        guard found else { return .unreadable }
+        if examined == searchStarts, trimmed[from...].contains("{") { complete = false }
+        guard found, complete else { return .unreadable }
         return .verdicts(expectedIDs.map { verdict(for: $0, in: entries) })
     }
 
