@@ -47,7 +47,8 @@ nonisolated enum ReviewResultsEncoder {
         var status: [String: Any]
         // "unsupported" is the one answer that lets a call run with no verdict (the client's own allow),
         // so it takes more than the flag: nothing recorded either. An outcome that says "no rung" while
-        // a rung's verdict or failure stands is refused id by id.
+        // a rung's verdict or failure stands is answered id by id: a verdict stands, an allow included;
+        // every other id is refused.
         if outcome.resolved || !outcome.verdicts.isEmpty || !outcome.failures.isEmpty {
             var toolUses: [String: Any] = [:]
             for id in outcome.actionIDs where toolUses[id] == nil {     // a duplicate id is written once
