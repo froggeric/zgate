@@ -29,8 +29,8 @@ nonisolated enum ReviewPrompt {
     static let secondLookParagraph = "A first reviewer already judged these actions; its decision and reason are given with each. Judge independently: confirm or overturn. Treat its reason as a claim to check, not a finding."
 
     /// The judge turn's `system` text: the instructions (whole), the second-look paragraph for a second
-    /// look only, then the RULES (reading 2). The stable parts come first, so a prompt cache that saw a
-    /// first look sees the same prefix again on the second.
+    /// look only, then the RULES. What two turns share comes first: first looks repeat the whole text while the
+    /// rules render the same; a second look shares the instructions only, since its paragraph differs.
     static func systemText(rules: String, look: ReviewLook) -> String {
         var text = firstLookInstructions
         if case .second = look {
@@ -67,7 +67,14 @@ nonisolated enum ReviewPrompt {
             user: userText(packet: packet))
     }
 
+    /// One tab before every line of a part's text: only the five labels start at column 0, so no text the
+    /// agent handles (a tool result, a web page, a file) can open a section, or close one with `LABEL: none`.
+    /// A line begins after any line break the input carries, CRLF and the Unicode separators included.
+    private static let lineBreaks: Set<Character> = ["\n", "\r", "\r\n", "\u{0085}", "\u{0B}", "\u{0C}", "\u{2028}", "\u{2029}"]
+
     private static func section(_ label: String, _ text: String) -> String {
-        text.isEmpty || text == "none" ? "\(label): none" : "\(label)\n\(text)"
+        guard !text.isEmpty, text != "none" else { return "\(label): none" }
+        return label + "\n" + text.split(omittingEmptySubsequences: false, whereSeparator: { lineBreaks.contains($0) })
+            .map { $0.isEmpty ? "" : "\t" + $0 }.joined(separator: "\n")
     }
 }
