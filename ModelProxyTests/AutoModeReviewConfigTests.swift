@@ -45,6 +45,7 @@ import Testing
         #expect(stored["enabled"] as? Bool == false && stored["timeBudgetSeconds"] as? Int == 90)
         #expect(try JSONDecoder().decode(AutoModeReviewConfig.self, from: JSONEncoder().encode(config)) == config)
         #expect(try decode(#"{"judgeMode":"automatic","secondLook":"doubt"}"#) == AutoModeReviewConfig(secondLook: .doubt))
+        #expect(try object(JSONEncoder().encode(AutoModeReviewConfig()))["judgeMode"] as? String == "automatic")
         // An empty alias is stored as it is; the ladder drops a fixed rung with no alias (Task 9).
         #expect(try decode(#"{"judgeMode":{"fixed":""}}"#).judgeMode == .fixed(modelAlias: ""))
     }
@@ -66,7 +67,7 @@ import Testing
     }
 
     @Test func appConfigRoundTripsTheValue() throws {
-        var config = AppConfig()
+        let config = AppConfig()
         config.autoModeReview.judgeMode = .fixed(modelAlias: "opus")
         config.autoModeReview.enabled = false
         config.autoModeReview.secondLook = .doubt
