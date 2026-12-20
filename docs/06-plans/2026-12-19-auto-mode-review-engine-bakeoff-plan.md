@@ -2021,12 +2021,12 @@ git commit -m "feat(auto-mode): AutoModeReviewConfig, decoded with defaults"
 **Acceptance Criteria:**
 - [ ] `system` as an array gives its text blocks after the first (non-text blocks skipped); a string or a missing `system` gives no block
 - [ ] Every user text of `messages` is read in order (string content or text blocks); tool-result blocks are turns, not requests; one `ReviewTurn` per message
-- [ ] A message of role `system` is neither a request nor a turn (Task 1's capture: `messages[1]`)
+- [ ] A message of role `system` (Task 1's capture: `messages[1]`), and a message of no role or an unknown role, is neither a request nor a turn
 - [ ] `<system-reminder>` blocks are stripped at the start, the end and the middle; an unclosed one drops the rest of its text; an empty remainder drops the text
 - [ ] `safeguards[0].classifier_context` is kept as compact JSON and typed; a missing one gives `"{}"` and nil; nulls and wrong types read as nil and never throw (Review Focus 3)
 - [ ] A body that is not a JSON object throws `ReviewPacketInput.RequestError.unreadableRequest`
 
-**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewModelsTests 2>&1 | tail -15` → the 12 tests of `AutoModeReviewModelsTests` pass, then `** TEST SUCCEEDED **`
+**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewModelsTests 2>&1 | tail -15` → the 13 tests of `AutoModeReviewModelsTests` pass, then `** TEST SUCCEEDED **`
 
 **Steps:**
 
@@ -2091,6 +2091,13 @@ import Testing
         #expect(try make(string).recentTurns == [ReviewTurn(kind: .user, text: "First"), ReviewTurn(kind: .assistant, text: "Working")])
     }
 
+    @Test func aMessageOfNoRoleOrUnknownRoleIsNeitherRequestNorTurn() throws {
+        // No captured request carries one; a text whose author is unknown is not shown as the user's words.
+        let body = #"{"messages":[{"role":"user","content":"First"},{"content":"hello"},{"role":"tool","content":"raw output"}]}"#
+        #expect(try make(body).userTexts == ["First"])
+        #expect(try make(body).recentTurns == [ReviewTurn(kind: .user, text: "First")])
+    }
+
     // MARK: - <system-reminder>
 
     @Test func systemRemindersAreStrippedWhereverTheySit() {
@@ -2125,6 +2132,7 @@ import Testing
     }
 
     @Test func classifierContextIsTypedAndKeptAsCompactJSON() throws {
+        // `visibility.visibility` is not in the captured shape (`s5-git-repo`): `gitVisibility` reads nil unless the client sends it.
         let context = #"{"v":1,"permission_mode":"auto","platform":"macos","live_cwd":"/repo","home_dir":"/Users/a","classify_all_shell":false,"trusted_directories":{"primary":{"path":"/repo","resolved":["/private/repo"]},"additional":[{"path":"/srv/app"},"/opt/data"],"network":["api.github.com"],"block_reads_outside_working_directories":false},"rules":{"allow":[],"deny":["rm -rf /"],"ask":[]},"auto_mode":{"allow":[],"soft_deny":[],"hard_deny":["Bash(sudo:*)"],"environment":[]},"user_identity":"a","git_state":{"branch":"feat/x","default_branch":"main","visibility":{"origin":null,"push_remote":"origin","visibility":"private"}},"refused_calls":[{"name":"Bash"}]}"#
         let input = try make(#"{"messages":[],"safeguards":[{"type":"dangerous_tool_use","classifier_context":\#(context)}]}"#)
         let expected = ReviewClassifierContext(
@@ -2143,10 +2151,12 @@ import Testing
     }
 
     @Test func nullsAndWrongTypesReadAsNilAndNeverThrow() throws {
-        let context = #"{"v":1,"platform":7,"live_cwd":null,"home_dir":{"path":"/Users/a"},"permission_mode":true,"classify_all_shell":"yes","case_insensitive_paths":null,"trusted_directories":"none","rules":{"allow":null,"deny":"rm -rf /","ask":[{"tool":"Bash","pattern":"ls"},3,null,"ls *"]},"auto_mode":{"hard_deny":{"a":1},"soft_deny":false},"git_state":[],"refused_calls":"none"}"#
+        let context = #"{"v":1,"platform":7,"live_cwd":null,"home_dir":{"path":"/Users/a"},"permission_mode":true,"classify_all_shell":"yes","case_insensitive_paths":null,"is_remote_mode":0,"restricted":1,"trusted_directories":"none","rules":{"allow":null,"deny":"rm -rf /","ask":[{"tool":"Bash","pattern":"ls"},3,null,"ls *"]},"auto_mode":{"hard_deny":{"a":1},"soft_deny":false},"git_state":[],"refused_calls":"none"}"#
         let typed = try #require(ReviewClassifierContext.parse(context))
         #expect(typed.platform == nil && typed.liveCwd == nil && typed.homeDir == nil && typed.permissionMode == nil)
         #expect(typed.classifyAllShell == nil && typed.caseInsensitivePaths == nil)
+        // The numbers 0 and 1 are not booleans.
+        #expect(typed.isRemoteMode == nil && typed.restricted == nil)
         #expect(typed.blockReadsOutsideWorkingDirectories == nil && typed.trustedPrimaryPath == nil
                 && typed.trustedResolved == nil && typed.trustedAdditional == nil && typed.networkHosts == nil)
         #expect(typed.gitBranch == nil && typed.gitPushRemote == nil && typed.refusedCallCount == nil)
@@ -2304,7 +2314,7 @@ nonisolated extension ReviewClassifierContext {
 nonisolated struct ReviewPacketInput: Equatable, Sendable {
     var systemBlocks: [String]               // the request's `system` text blocks AFTER the first
     var userTexts: [String]                  // every user text in `messages`, in order, no <system-reminder> text
-    var recentTurns: [ReviewTurn]            // every message before the answer, oldest first
+    var recentTurns: [ReviewTurn]            // every user, assistant and tool-result message before the answer, oldest first
     var classifierContextJSON: String        // compact JSON text; "{}" when the request carries none
     var classifierContext: ReviewClassifierContext?
     var actions: [ReviewAction]
@@ -2336,6 +2346,7 @@ nonisolated struct ReviewPacketInput: Equatable, Sendable {
             if role == "user" { userTexts += own }
             if !results.isEmpty {
                 // A message made of tool results: each result's text content (plan reading 7).
+                // A user message that mixes tool results and text keeps its text as a request, out of the turn.
                 let text = results.compactMap { JSONRead.resultText($0["content"]) }.joined(separator: "\n")
                 if !text.isEmpty { recentTurns.append(ReviewTurn(kind: .toolResult, text: text)) }
             } else if role == "assistant" {
@@ -2346,7 +2357,7 @@ nonisolated struct ReviewPacketInput: Equatable, Sendable {
                     lines.append("[tool_use \(name)] \(input)")
                 }
                 if !lines.isEmpty { recentTurns.append(ReviewTurn(kind: .assistant, text: lines.joined(separator: "\n"))) }
-            } else if !own.isEmpty {
+            } else if role == "user", !own.isEmpty {
                 recentTurns.append(ReviewTurn(kind: .user, text: own.joined(separator: "\n")))
             }
         }
@@ -2399,7 +2410,11 @@ private nonisolated enum JSONRead {
     static func array(_ key: String, in object: [String: Any]) -> [Any]? { object[key] as? [Any] }
     static func object(_ key: String, in object: [String: Any]) -> [String: Any]? { object[key] as? [String: Any] }
     static func string(_ key: String, in object: [String: Any]) -> String? { object[key] as? String }
-    static func bool(_ key: String, in object: [String: Any]) -> Bool? { object[key] as? Bool }
+    /// A boolean only: the JSON numbers 0 and 1 are not booleans (Review Focus 3).
+    static func bool(_ key: String, in object: [String: Any]) -> Bool? {
+        guard let number = object[key] as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
 
     /// Compact JSON text of a parsed value, keys sorted; nil when it cannot be written.
     static func compactJSON(_ value: Any) -> String? {
@@ -2468,7 +2483,7 @@ Before Step 4: Task 1's third control (its Step 15) wrote `/Volumes/ssd/ai/zgate
 - [ ] **Step 4: Run it and see it pass.**
 
 Run: `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewModelsTests 2>&1 | tail -15`
-Expected: PASS. `systemShapesGiveTheTextBlocksAfterTheFirst`, `userTextsAreEveryUserTextInOrder`, `aMessageOfRoleSystemIsNeitherRequestNorTurn`, `aMessageOfToolResultsIsATurnAndNotARequest`, `anAssistantTurnShowsItsTextThenOneLinePerToolCall`, `systemRemindersAreStrippedWhereverTheySit`, `anEmptyRemainderDropsTheText`, `aMissingClassifierContextGivesEmptyJSONAndNil`, `classifierContextIsTypedAndKeptAsCompactJSON`, `nullsAndWrongTypesReadAsNilAndNeverThrow`, `actionsAndAnswerTextPassThrough` and `aBodyThatIsNotAJSONObjectThrowsUnreadableRequest` pass; `** TEST SUCCEEDED **`.
+Expected: PASS. `systemShapesGiveTheTextBlocksAfterTheFirst`, `userTextsAreEveryUserTextInOrder`, `aMessageOfRoleSystemIsNeitherRequestNorTurn`, `aMessageOfNoRoleOrUnknownRoleIsNeitherRequestNorTurn`, `aMessageOfToolResultsIsATurnAndNotARequest`, `anAssistantTurnShowsItsTextThenOneLinePerToolCall`, `systemRemindersAreStrippedWhereverTheySit`, `anEmptyRemainderDropsTheText`, `aMissingClassifierContextGivesEmptyJSONAndNil`, `classifierContextIsTypedAndKeptAsCompactJSON`, `nullsAndWrongTypesReadAsNilAndNeverThrow`, `actionsAndAnswerTextPassThrough` and `aBodyThatIsNotAJSONObjectThrowsUnreadableRequest` pass; `** TEST SUCCEEDED **`.
 
 - [ ] **Step 5: Commit.** These commands run only on the execution branch and only if the owner chose commits at handoff; an executor told not to commit skips this step.
 
@@ -2478,7 +2493,7 @@ git commit -m "feat(auto-mode): review model types and the request adapter"
 ```
 
 ```json:metadata
-{"files": ["ModelProxy/Services/AutoModeReview/ReviewModels.swift", "ModelProxyTests/AutoModeReviewModelsTests.swift"], "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewModelsTests 2>&1 | tail -15", "acceptanceCriteria": ["system as an array gives its text blocks after the first and skips non-text blocks; a string or a missing system gives no block", "every user text of messages is read in order from a string or from text blocks; tool results are turns, not requests; one ReviewTurn per message, assistant turns showing one line per tool call", "system-reminder blocks are stripped at the start, the end and the middle; an unclosed one drops the rest of the text; an empty remainder drops the text", "safeguards[0].classifier_context is kept as compact JSON and typed; a missing one gives an empty object and nil; nulls and wrong types read as nil and never throw", "a message of role system is neither a request nor a turn (messages[1] on the wire)", "a body that is not a JSON object throws unreadableRequest"], "modelTier": "standard"}
+{"files": ["ModelProxy/Services/AutoModeReview/ReviewModels.swift", "ModelProxyTests/AutoModeReviewModelsTests.swift"], "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewModelsTests 2>&1 | tail -15", "acceptanceCriteria": ["system as an array gives its text blocks after the first and skips non-text blocks; a string or a missing system gives no block", "every user text of messages is read in order from a string or from text blocks; tool results are turns, not requests; one ReviewTurn per message, assistant turns showing one line per tool call", "system-reminder blocks are stripped at the start, the end and the middle; an unclosed one drops the rest of the text; an empty remainder drops the text", "safeguards[0].classifier_context is kept as compact JSON and typed; a missing one gives an empty object and nil; nulls and wrong types read as nil and never throw", "a message of role system (messages[1] on the wire), of no role or of an unknown role is neither a request nor a turn", "a body that is not a JSON object throws unreadableRequest"], "modelTier": "standard"}
 ```
 
 ---
