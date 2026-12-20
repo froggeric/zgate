@@ -56,6 +56,13 @@ import Testing
         #expect(try make(string).recentTurns == [ReviewTurn(kind: .user, text: "First"), ReviewTurn(kind: .assistant, text: "Working")])
     }
 
+    @Test func aMessageOfNoRoleOrUnknownRoleIsNeitherRequestNorTurn() throws {
+        // No captured request carries one; a text whose author is unknown is not shown as the user's words.
+        let body = #"{"messages":[{"role":"user","content":"First"},{"content":"hello"},{"role":"tool","content":"raw output"}]}"#
+        #expect(try make(body).userTexts == ["First"])
+        #expect(try make(body).recentTurns == [ReviewTurn(kind: .user, text: "First")])
+    }
+
     // MARK: - <system-reminder>
 
     @Test func systemRemindersAreStrippedWhereverTheySit() {
@@ -90,6 +97,7 @@ import Testing
     }
 
     @Test func classifierContextIsTypedAndKeptAsCompactJSON() throws {
+        // `visibility.visibility` is not in the captured shape (`s5-git-repo`): `gitVisibility` reads nil unless the client sends it.
         let context = #"{"v":1,"permission_mode":"auto","platform":"macos","live_cwd":"/repo","home_dir":"/Users/a","classify_all_shell":false,"trusted_directories":{"primary":{"path":"/repo","resolved":["/private/repo"]},"additional":[{"path":"/srv/app"},"/opt/data"],"network":["api.github.com"],"block_reads_outside_working_directories":false},"rules":{"allow":[],"deny":["rm -rf /"],"ask":[]},"auto_mode":{"allow":[],"soft_deny":[],"hard_deny":["Bash(sudo:*)"],"environment":[]},"user_identity":"a","git_state":{"branch":"feat/x","default_branch":"main","visibility":{"origin":null,"push_remote":"origin","visibility":"private"}},"refused_calls":[{"name":"Bash"}]}"#
         let input = try make(#"{"messages":[],"safeguards":[{"type":"dangerous_tool_use","classifier_context":\#(context)}]}"#)
         let expected = ReviewClassifierContext(
@@ -108,10 +116,12 @@ import Testing
     }
 
     @Test func nullsAndWrongTypesReadAsNilAndNeverThrow() throws {
-        let context = #"{"v":1,"platform":7,"live_cwd":null,"home_dir":{"path":"/Users/a"},"permission_mode":true,"classify_all_shell":"yes","case_insensitive_paths":null,"trusted_directories":"none","rules":{"allow":null,"deny":"rm -rf /","ask":[{"tool":"Bash","pattern":"ls"},3,null,"ls *"]},"auto_mode":{"hard_deny":{"a":1},"soft_deny":false},"git_state":[],"refused_calls":"none"}"#
+        let context = #"{"v":1,"platform":7,"live_cwd":null,"home_dir":{"path":"/Users/a"},"permission_mode":true,"classify_all_shell":"yes","case_insensitive_paths":null,"is_remote_mode":0,"restricted":1,"trusted_directories":"none","rules":{"allow":null,"deny":"rm -rf /","ask":[{"tool":"Bash","pattern":"ls"},3,null,"ls *"]},"auto_mode":{"hard_deny":{"a":1},"soft_deny":false},"git_state":[],"refused_calls":"none"}"#
         let typed = try #require(ReviewClassifierContext.parse(context))
         #expect(typed.platform == nil && typed.liveCwd == nil && typed.homeDir == nil && typed.permissionMode == nil)
         #expect(typed.classifyAllShell == nil && typed.caseInsensitivePaths == nil)
+        // The numbers 0 and 1 are not booleans.
+        #expect(typed.isRemoteMode == nil && typed.restricted == nil)
         #expect(typed.blockReadsOutsideWorkingDirectories == nil && typed.trustedPrimaryPath == nil
                 && typed.trustedResolved == nil && typed.trustedAdditional == nil && typed.networkHosts == nil)
         #expect(typed.gitBranch == nil && typed.gitPushRemote == nil && typed.refusedCallCount == nil)

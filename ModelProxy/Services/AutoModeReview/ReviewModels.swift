@@ -115,7 +115,7 @@ nonisolated extension ReviewClassifierContext {
 nonisolated struct ReviewPacketInput: Equatable, Sendable {
     var systemBlocks: [String]               // the request's `system` text blocks AFTER the first
     var userTexts: [String]                  // every user text in `messages`, in order, no <system-reminder> text
-    var recentTurns: [ReviewTurn]            // every message before the answer, oldest first
+    var recentTurns: [ReviewTurn]            // every user, assistant and tool-result message before the answer, oldest first
     var classifierContextJSON: String        // compact JSON text; "{}" when the request carries none
     var classifierContext: ReviewClassifierContext?
     var actions: [ReviewAction]
@@ -147,6 +147,7 @@ nonisolated struct ReviewPacketInput: Equatable, Sendable {
             if role == "user" { userTexts += own }
             if !results.isEmpty {
                 // A message made of tool results: each result's text content (plan reading 7).
+                // A user message that mixes tool results and text keeps its text as a request, out of the turn.
                 let text = results.compactMap { JSONRead.resultText($0["content"]) }.joined(separator: "\n")
                 if !text.isEmpty { recentTurns.append(ReviewTurn(kind: .toolResult, text: text)) }
             } else if role == "assistant" {
@@ -157,7 +158,7 @@ nonisolated struct ReviewPacketInput: Equatable, Sendable {
                     lines.append("[tool_use \(name)] \(input)")
                 }
                 if !lines.isEmpty { recentTurns.append(ReviewTurn(kind: .assistant, text: lines.joined(separator: "\n"))) }
-            } else if !own.isEmpty {
+            } else if role == "user", !own.isEmpty {
                 recentTurns.append(ReviewTurn(kind: .user, text: own.joined(separator: "\n")))
             }
         }
@@ -210,7 +211,11 @@ private nonisolated enum JSONRead {
     static func array(_ key: String, in object: [String: Any]) -> [Any]? { object[key] as? [Any] }
     static func object(_ key: String, in object: [String: Any]) -> [String: Any]? { object[key] as? [String: Any] }
     static func string(_ key: String, in object: [String: Any]) -> String? { object[key] as? String }
-    static func bool(_ key: String, in object: [String: Any]) -> Bool? { object[key] as? Bool }
+    /// A boolean only: the JSON numbers 0 and 1 are not booleans (Review Focus 3).
+    static func bool(_ key: String, in object: [String: Any]) -> Bool? {
+        guard let number = object[key] as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
 
     /// Compact JSON text of a parsed value, keys sorted; nil when it cannot be written.
     static func compactJSON(_ value: Any) -> String? {
