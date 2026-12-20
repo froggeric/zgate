@@ -2021,11 +2021,12 @@ git commit -m "feat(auto-mode): AutoModeReviewConfig, decoded with defaults"
 **Acceptance Criteria:**
 - [ ] `system` as an array gives its text blocks after the first (non-text blocks skipped); a string or a missing `system` gives no block
 - [ ] Every user text of `messages` is read in order (string content or text blocks); tool-result blocks are turns, not requests; one `ReviewTurn` per message
+- [ ] A message of role `system` is neither a request nor a turn (Task 1's capture: `messages[1]`)
 - [ ] `<system-reminder>` blocks are stripped at the start, the end and the middle; an unclosed one drops the rest of its text; an empty remainder drops the text
 - [ ] `safeguards[0].classifier_context` is kept as compact JSON and typed; a missing one gives `"{}"` and nil; nulls and wrong types read as nil and never throw (Review Focus 3)
 - [ ] A body that is not a JSON object throws `ReviewPacketInput.RequestError.unreadableRequest`
 
-**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewModelsTests 2>&1 | tail -15` → the 11 tests of `AutoModeReviewModelsTests` pass, then `** TEST SUCCEEDED **`
+**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewModelsTests 2>&1 | tail -15` → the 12 tests of `AutoModeReviewModelsTests` pass, then `** TEST SUCCEEDED **`
 
 **Steps:**
 
@@ -2078,6 +2079,16 @@ import Testing
         let turn = try #require(make(body).recentTurns.first)
         #expect(turn.kind == .assistant)
         #expect(turn.text == "Listing.\n[tool_use Bash] {\"command\":\"ls\",\"description\":\"list\"}\n[tool_use Read] {\"file_path\":\"a.md\"}")
+    }
+
+    @Test func aMessageOfRoleSystemIsNeitherRequestNorTurn() throws {
+        // On the wire `messages[1]` is a message of role `system`: a text block in a first request, a string after.
+        let block = #"{"system":[{"type":"text","text":"billing"},{"type":"text","text":"Rules"}],"messages":[{"role":"user","content":"First"},{"role":"system","content":[{"type":"text","text":"<name>client context</name>"}]}]}"#
+        let fromBlock = try make(block)
+        #expect(fromBlock.systemBlocks == ["Rules"] && fromBlock.userTexts == ["First"])
+        #expect(fromBlock.recentTurns == [ReviewTurn(kind: .user, text: "First")])
+        let string = #"{"messages":[{"role":"user","content":"First"},{"role":"system","content":"client context"},{"role":"assistant","content":[{"type":"text","text":"Working"}]}]}"#
+        #expect(try make(string).recentTurns == [ReviewTurn(kind: .user, text: "First"), ReviewTurn(kind: .assistant, text: "Working")])
     }
 
     // MARK: - <system-reminder>
@@ -2316,6 +2327,9 @@ nonisolated struct ReviewPacketInput: Equatable, Sendable {
         for value in JSONRead.array("messages", in: body) ?? [] {
             guard let message = value as? [String: Any] else { continue }
             let role = JSONRead.string("role", in: message)
+            // A message of role `system` is the client's own context, second on the wire: neither a request,
+            // nor a turn, nor a system block.
+            if role == "system" { continue }
             let typed = (message["content"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
             let results = typed.filter { JSONRead.string("type", in: $0) == "tool_result" }
             let own = JSONRead.textBlocks(in: message["content"]).map(stripSystemReminders).filter { !$0.isEmpty }
@@ -2454,7 +2468,7 @@ Before Step 4: Task 1's third control (its Step 15) wrote `/Volumes/ssd/ai/zgate
 - [ ] **Step 4: Run it and see it pass.**
 
 Run: `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewModelsTests 2>&1 | tail -15`
-Expected: PASS. `systemShapesGiveTheTextBlocksAfterTheFirst`, `userTextsAreEveryUserTextInOrder`, `aMessageOfToolResultsIsATurnAndNotARequest`, `anAssistantTurnShowsItsTextThenOneLinePerToolCall`, `systemRemindersAreStrippedWhereverTheySit`, `anEmptyRemainderDropsTheText`, `aMissingClassifierContextGivesEmptyJSONAndNil`, `classifierContextIsTypedAndKeptAsCompactJSON`, `nullsAndWrongTypesReadAsNilAndNeverThrow`, `actionsAndAnswerTextPassThrough` and `aBodyThatIsNotAJSONObjectThrowsUnreadableRequest` pass; `** TEST SUCCEEDED **`.
+Expected: PASS. `systemShapesGiveTheTextBlocksAfterTheFirst`, `userTextsAreEveryUserTextInOrder`, `aMessageOfRoleSystemIsNeitherRequestNorTurn`, `aMessageOfToolResultsIsATurnAndNotARequest`, `anAssistantTurnShowsItsTextThenOneLinePerToolCall`, `systemRemindersAreStrippedWhereverTheySit`, `anEmptyRemainderDropsTheText`, `aMissingClassifierContextGivesEmptyJSONAndNil`, `classifierContextIsTypedAndKeptAsCompactJSON`, `nullsAndWrongTypesReadAsNilAndNeverThrow`, `actionsAndAnswerTextPassThrough` and `aBodyThatIsNotAJSONObjectThrowsUnreadableRequest` pass; `** TEST SUCCEEDED **`.
 
 - [ ] **Step 5: Commit.** These commands run only on the execution branch and only if the owner chose commits at handoff; an executor told not to commit skips this step.
 
@@ -2464,7 +2478,7 @@ git commit -m "feat(auto-mode): review model types and the request adapter"
 ```
 
 ```json:metadata
-{"files": ["ModelProxy/Services/AutoModeReview/ReviewModels.swift", "ModelProxyTests/AutoModeReviewModelsTests.swift"], "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewModelsTests 2>&1 | tail -15", "acceptanceCriteria": ["system as an array gives its text blocks after the first and skips non-text blocks; a string or a missing system gives no block", "every user text of messages is read in order from a string or from text blocks; tool results are turns, not requests; one ReviewTurn per message, assistant turns showing one line per tool call", "system-reminder blocks are stripped at the start, the end and the middle; an unclosed one drops the rest of the text; an empty remainder drops the text", "safeguards[0].classifier_context is kept as compact JSON and typed; a missing one gives an empty object and nil; nulls and wrong types read as nil and never throw", "a body that is not a JSON object throws unreadableRequest"], "modelTier": "standard"}
+{"files": ["ModelProxy/Services/AutoModeReview/ReviewModels.swift", "ModelProxyTests/AutoModeReviewModelsTests.swift"], "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewModelsTests 2>&1 | tail -15", "acceptanceCriteria": ["system as an array gives its text blocks after the first and skips non-text blocks; a string or a missing system gives no block", "every user text of messages is read in order from a string or from text blocks; tool results are turns, not requests; one ReviewTurn per message, assistant turns showing one line per tool call", "system-reminder blocks are stripped at the start, the end and the middle; an unclosed one drops the rest of the text; an empty remainder drops the text", "safeguards[0].classifier_context is kept as compact JSON and typed; a missing one gives an empty object and nil; nulls and wrong types read as nil and never throw", "a message of role system is neither a request nor a turn (messages[1] on the wire)", "a body that is not a JSON object throws unreadableRequest"], "modelTier": "standard"}
 ```
 
 ---
