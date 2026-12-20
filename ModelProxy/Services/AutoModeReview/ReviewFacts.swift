@@ -259,7 +259,9 @@ private nonisolated enum FactsShell {
         }
         func endSegment() {
             endToken()
-            if !current.tokens.isEmpty { segments.append(current) }
+            // A segment with no word is not recorded. One that a `|` led into, as after `|` at a line end, is not the
+            // pipeline's end: the pipe stays pending for the first segment of the next line.
+            if !current.tokens.isEmpty { segments.append(current) } else { pipedNext = pipedNext || current.piped }
             current = Segment(text: "")
             current.piped = pipedNext
             pipedNext = false
@@ -360,6 +362,28 @@ private nonisolated enum FactsShell {
                 // A pipe feeds the next segment; `||` does not.
                 if i + 1 < chars.count && chars[i + 1] == "|" { i += 1 } else { pipedNext = true }
                 endSegment()
+            } else if c == "$", i + 2 < chars.count, chars[i + 1] == "(", chars[i + 2] == "(" {
+                // An arithmetic expansion is passed over as one word: a `<<` in it is a shift, and nothing in it is an
+                // operator, a comment or a heredoc start. It ends after the `))` that closes it, nested parentheses counted.
+                var depth = 2
+                var end = i + 3
+                while end < chars.count, depth > 0 {
+                    if chars[end] == "(" { depth += 1 } else if chars[end] == ")" { depth -= 1 }
+                    end += 1
+                }
+                if depth > 0 {
+                    // Unclosed: at the end of its segment, the first `;`, `&`, `|` or line break, or of the command.
+                    end = i + 3
+                    while end < chars.count, chars[end] != ";", chars[end] != "&", chars[end] != "|", !chars[end].isNewline {
+                        end += 1
+                    }
+                }
+                current.substitution = true
+                token += String(chars[i..<end])
+                current.text += String(chars[i..<end])
+                text += String(chars[(i + 1)..<end])
+                inToken = true
+                i = end - 1
             } else if let doc = heredoc() {
                 // The operator and its terminator are written in the segment, but are no word of it.
                 endToken()
