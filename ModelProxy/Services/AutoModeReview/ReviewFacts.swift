@@ -22,38 +22,53 @@ nonisolated enum ReviewFacts {
         let foldCase = context.map { $0.caseInsensitivePaths == true || $0.platform == "macos" } ?? true
         let pairs = FactsJSON.pairs(input)
         let command = input["command"] as? String
-        let segments = command.map(FactsShell.segments(of:)) ?? []
-        // Paths: every path-like string value, then the path-like words of a shell command.
-        var pathLike = pairs.map { $0.text }.filter { $0 != command && FactsPath.isPathLike($0) }
+        // A command is not read as a value: its own scan reads its whole text, line breaks included.
+        let values = pairs.filter { $0.text != command }
+        let scanned = command.map(FactsShell.read) ?? FactsShell.Command(segments: [], text: "")
+        let segments = scanned.segments
+        // Paths: every path-like string value, then the path-like words of a shell command; a quoted word only when it
+        // is absolute, since a quoted `~` is literal to the shell.
+        var pathLike = values.map { $0.text }.filter(FactsPath.isPathLike)
         pathLike += segments.flatMap { $0.unquoted }.filter(FactsPath.isPathLike)
+        pathLike += segments.flatMap { $0.tokens.filter(\.quoted).map(\.text) }.filter { word in
+            word.hasPrefix("/") && !word.contains { $0.isNewline }
+        }
         var seen: Set<String> = []
         for raw in pathLike {
             guard seen.insert(raw).inserted else { continue }
             lines.add(FactsPath.line(raw, home: home, cwd: cwd, roots: roots, foldCase: foldCase))
         }
-        for line in FactsShell.lines(segments, roots: roots, foldCase: foldCase, home: home, cwd: cwd) {
+        // The segments' raw texts come last: a long script loses them to the limit, never a flag or a host label.
+        let shell = FactsShell.lines(segments, roots: roots, foldCase: foldCase, home: home, cwd: cwd)
+        for line in shell.facts {
             lines.add(line)
         }
-        for line in FactsNet.lines(pairs, segments: segments, trusted: context?.networkHosts) {
+        for line in FactsNet.lines(values, segments: segments, text: scanned.text, trusted: context?.networkHosts) {
             lines.add(line)
         }
         lines.add(FactsGit.line(context))
+        for line in shell.texts {
+            lines.add(line)
+        }
         return lines.text
     }
 }
 
-/// Collects lines up to the limit: the line that does not fit is cut, the rest are dropped.
+/// Collects lines up to the limit: the line that does not fit is cut and ends with `…`, and nothing follows it.
 private nonisolated struct FactsLines {
     private var lines: [String] = []
     private var count = 0
+    private var cut = false
 
     mutating func add(_ line: String) {
+        guard !cut else { return }
         let separator = lines.isEmpty ? 0 : 1
         let room = ReviewFacts.characterLimit - count - separator
         guard room > 0 else { return }
-        let kept = line.prefix(room)
-        lines.append(String(kept))
-        count += separator + kept.count
+        cut = line.count > room
+        let kept = line.prefix(room - (cut ? 1 : 0))
+        lines.append(String(kept) + (cut ? "…" : ""))
+        count += separator + kept.count + (cut ? 1 : 0)
     }
 
     var text: String { lines.joined(separator: "\n") }
@@ -203,11 +218,26 @@ private nonisolated enum FactsShell {
         var tokens: [Token] = []
         var piped = false
         var substitution = false
+        /// The heredoc bodies the segment's line starts, in the order of their operators.
+        var heredocs: [Heredoc] = []
         var unquoted: [String] { tokens.filter { !$0.quoted }.map { $0.text } }
     }
 
-    /// Splits on `;`, `&&`, `||`, `|` and line breaks outside quotes.
-    static func segments(of command: String) -> [Segment] {
+    /// A heredoc body: the lines of data after its operator's line; the terminator line is not one of them.
+    nonisolated struct Heredoc {
+        var terminator: String
+        var lines: Int
+    }
+
+    /// A command read: its segments, and its text without the comments (heredoc bodies kept), which its URLs are read from.
+    nonisolated struct Command {
+        var segments: [Segment]
+        var text: String
+    }
+
+    /// Splits on `;`, `&&`, `||`, `|` and line breaks outside quotes. A comment ends the segment it starts in and is
+    /// not read; a heredoc body is data: it is not split, and yields nothing but its URLs.
+    static func read(_ command: String) -> Command {
         let chars = Array(command)
         var segments: [Segment] = []
         var current = Segment(text: "")
@@ -217,6 +247,10 @@ private nonisolated enum FactsShell {
         var inToken = false
         var quote: Character?
         var escaped = false
+        var text = ""
+        // The heredocs whose body starts at the next line break, in the order of their operators.
+        var pending: [(segment: Int, terminator: String, tabs: Bool)] = []
+        var i = 0
         func endToken() {
             if inToken { current.tokens.append(Token(text: token, quoted: tokenQuoted)) }
             token = ""
@@ -230,9 +264,71 @@ private nonisolated enum FactsShell {
             current.piped = pipedNext
             pipedNext = false
         }
-        var i = 0
+        /// Skips the body of each heredoc started on the line that ended: up to and including its terminator line, or to
+        /// the end of the command. The body is not split; it stays in the text its URLs are read from.
+        func skipBodies() {
+            for doc in pending {
+                let from = i
+                var lines = 0
+                while i < chars.count {
+                    let start = i
+                    while i < chars.count, !chars[i].isNewline { i += 1 }
+                    var line = chars[start..<i]
+                    if doc.tabs { while line.first == "\t" { line = line.dropFirst() } }
+                    let terminated = line.elementsEqual(doc.terminator)
+                    if i < chars.count { i += 1 }
+                    if terminated { break }
+                    lines += 1
+                }
+                text += String(chars[from..<i])
+                // A segment with no word is dropped: its index is then past the last segment.
+                if doc.segment < segments.count {
+                    segments[doc.segment].heredocs.append(Heredoc(terminator: doc.terminator, lines: lines))
+                }
+            }
+            pending = []
+        }
+        /// The heredoc operator that starts at `i`: `<<` or `<<-` and the word after it, quotes removed; nil for anything
+        /// else, a here-string `<<<` included.
+        func heredoc() -> (terminator: String, tabs: Bool, end: Int)? {
+            guard chars[i] == "<", i + 1 < chars.count, chars[i + 1] == "<",
+                  i == 0 || chars[i - 1] != "<", i + 2 == chars.count || chars[i + 2] != "<" else { return nil }
+            var j = i + 2
+            let tabs = j < chars.count && chars[j] == "-"
+            if tabs { j += 1 }
+            while j < chars.count, chars[j] == " " || chars[j] == "\t" { j += 1 }
+            var word = ""
+            var open: Character?
+            while j < chars.count {
+                let d = chars[j]
+                if let q = open {
+                    if d == q { open = nil } else { word.append(d) }
+                } else if d == "'" || d == "\"" {
+                    open = d
+                } else if d == "\\", j + 1 < chars.count {
+                    j += 1
+                    word.append(chars[j])
+                } else if d.isNewline || " \t;|&<>()".contains(d) {
+                    break
+                } else {
+                    word.append(d)
+                }
+                j += 1
+            }
+            guard !word.isEmpty, open == nil else { return nil }
+            return (word, tabs, j)
+        }
         while i < chars.count {
             let c = chars[i]
+            // A comment: a `#` outside quotes that starts a word. The segment ends here; the rest of the line is not read.
+            if quote == nil && c == "#" && !inToken {
+                endSegment()
+                while i < chars.count, !chars[i].isNewline { i += 1 }
+                if i < chars.count { i += 1 }
+                skipBodies()
+                continue
+            }
+            text.append(c)
             if let q = quote {
                 current.text.append(c)
                 if escaped {
@@ -249,8 +345,14 @@ private nonisolated enum FactsShell {
                     }
                     token.append(c)
                 }
-            } else if c == ";" || c == "\n" || c == "\r" {
+            } else if c == ";" {
                 endSegment()
+            } else if c == "\n" || c == "\r" || (!pending.isEmpty && c.isNewline) {
+                // A heredoc body starts after the line break, a CR LF included, which is one character in Swift.
+                endSegment()
+                i += 1
+                skipBodies()
+                continue
             } else if c == "&" && i + 1 < chars.count && chars[i + 1] == "&" {
                 endSegment()
                 i += 1
@@ -258,6 +360,13 @@ private nonisolated enum FactsShell {
                 // A pipe feeds the next segment; `||` does not.
                 if i + 1 < chars.count && chars[i + 1] == "|" { i += 1 } else { pipedNext = true }
                 endSegment()
+            } else if let doc = heredoc() {
+                // The operator and its terminator are written in the segment, but are no word of it.
+                endToken()
+                current.text += String(chars[i..<doc.end])
+                text += String(chars[(i + 1)..<doc.end])
+                pending.append((segments.count, doc.terminator, doc.tabs))
+                i = doc.end - 1
             } else {
                 current.text.append(c)
                 if c == "\"" || c == "'" {
@@ -267,6 +376,7 @@ private nonisolated enum FactsShell {
                 } else if c == "\\" && i + 1 < chars.count {
                     token.append(chars[i + 1])
                     current.text.append(chars[i + 1])
+                    text.append(chars[i + 1])
                     inToken = true
                     i += 1
                 } else if c == " " || c == "\t" {
@@ -282,7 +392,8 @@ private nonisolated enum FactsShell {
             i += 1
         }
         endSegment()
-        return segments
+        skipBodies()
+        return Command(segments: segments, text: text)
     }
 
     /// `NAME=value`: what a shell assigns before it runs the command.
@@ -341,6 +452,11 @@ private nonisolated enum FactsShell {
         if words.contains("nohup") && words.last == "&" { found.append(("persistent job", "nohup … &")) }
         if segment.piped && interpreters.contains(program) { found.append(("interpreter pipe", program)) }
         if segment.substitution { found.append(("command substitution", "$()")) }
+        // A body fed to an interpreter is executed: the judge is pointed at it, and reads it in the action's input.
+        for doc in segment.heredocs {
+            let fed = interpreters.contains(program)
+            found.append((fed ? "interpreter heredoc" : "heredoc", fed ? "\(program), \(doc.lines) lines" : "\(doc.terminator), \(doc.lines) lines"))
+        }
         found += gitFlags(words)
         return found
     }
@@ -383,20 +499,22 @@ private nonisolated enum FactsShell {
         return flags
     }
 
-    static func lines(_ segments: [Segment], roots: [String], foldCase: Bool, home: String?, cwd: String?) -> [String] {
-        var lines: [String] = []
+    /// Each segment's command word and flags, then the segments' texts: those come after the URLs and the git state.
+    static func lines(_ segments: [Segment], roots: [String], foldCase: Bool, home: String?, cwd: String?) -> (facts: [String], texts: [String]) {
+        var facts: [String] = []
+        var texts: [String] = []
         for (offset, segment) in segments.enumerated() {
             let n = offset + 1
             let shown = segment.text.trimmingCharacters(in: .whitespaces)
-            lines.append("segment \(n): \(shown.count > shownLimit ? String(shown.prefix(shownLimit)) + "…" : shown)")
+            texts.append("segment \(n): \(shown.count > shownLimit ? String(shown.prefix(shownLimit)) + "…" : shown)")
             if let word = segment.unquoted.first(where: { !isAssignment($0) }) {
-                lines.append("segment \(n) command: \(word)")
+                facts.append("segment \(n) command: \(word)")
             }
             for flag in flags(segment, roots: roots, foldCase: foldCase, home: home, cwd: cwd) {
-                lines.append("segment \(n) flag: \(flag.name) (\(flag.word))")
+                facts.append("segment \(n) flag: \(flag.name) (\(flag.word))")
             }
         }
-        return lines
+        return (facts, texts)
     }
 }
 
@@ -467,13 +585,16 @@ private nonisolated enum FactsNet {
         return host.lowercased()
     }
 
-    static func lines(_ pairs: [(key: String, text: String)], segments: [FactsShell.Segment], trusted: [String]?) -> [String] {
+    /// `text` is the shell command without its comments: a command of several lines is no value, and a body keeps its URLs.
+    static func lines(_ pairs: [(key: String, text: String)], segments: [FactsShell.Segment], text: String,
+                      trusted: [String]?) -> [String] {
         var found: [String] = []
         var hosts: [String] = []
         for pair in pairs {
             found += FactsNet.urls(in: pair.text)
             if hostKeys.contains(pair.key), let name = bare(pair.text) { hosts.append(name) }
         }
+        found += FactsNet.urls(in: text)
         for segment in segments where FactsShell.hostTools.contains(FactsShell.programs(segment).last ?? "") {
             for word in segment.unquoted.dropFirst() where !word.hasPrefix("-") && !word.contains("://") {
                 if let name = bare(word) { hosts.append(name) }
