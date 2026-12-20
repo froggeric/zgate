@@ -16,33 +16,68 @@ nonisolated enum ReviewAnswerParser {
     private static let unusableDecisionReason = "The judge gave no usable decision for this action"
     private static let noReason = "The judge gave no reason for this action"
 
+    /// The bounds of the search in other text: opening braces tried as a start, and for each of them
+    /// closing braces tried as the close. An answer is at most 2,048 tokens, and a text of nothing but
+    /// braces must not hold the review.
+    private static let searchStarts = 32
+    private static let searchCloses = 32
+
     /// `unreadable` when the text holds no JSON object with a `verdicts` array (reading 1: its calls get
     /// no decision from that rung); otherwise exactly one verdict per expected id, in the expected ids'
     /// order. A missing or malformed entry is `unsure`.
+    ///
+    /// Text outside the outer braces is ignored (reading 8). Every object with a `verdicts` array counts,
+    /// wherever it sits: in prose, in a code fence, before or after another object (an echo of the answer's
+    /// format, a second object that revises the first). Their entries count together.
     static func parse(_ text: String, expectedIDs: [String]) -> ReviewParsedAnswer {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // 1. The whole text is the object.
+        // 1. The whole text is a JSON object: it is the answer when it holds a `verdicts` array, and
+        //    nothing is when it does not (reading 8: a JSON value that is not an object with a `verdicts`
+        //    array is not an answer).
         if let whole = jsonObject(trimmed) {
-            return verdicts(in: whole, expectedIDs: expectedIDs)
+            guard let list = whole["verdicts"] as? [Any] else { return .unreadable }
+            return verdicts(in: list, expectedIDs: expectedIDs)
         }
-        // 2. The object sits in prose: the first `{` to the last `}`; when that does not parse, the
-        //    preceding `}`, at most five times. A JSON array at the top level is never an answer.
-        guard let open = trimmed.firstIndex(of: "{"), trimmed.first != "[" else { return .unreadable }
-        var end = trimmed.endIndex
-        for _ in 0..<6 {
-            guard let close = trimmed[..<end].lastIndex(of: "}"), open < close else { break }
-            if let object = jsonObject(String(trimmed[open...close])) {
-                return verdicts(in: object, expectedIDs: expectedIDs)
+        // 2. The object sits in other text. A text that begins with `[` is never an answer (the plan's
+        //    stricter reading of the spec: a JSON array is not the format); in other text, brackets around
+        //    an object are ignored like any text outside the braces. Each `{` is tried as a start, at most
+        //    `searchStarts` times. For each, the `}`s before the end are tried as the close, from the last,
+        //    at most `searchCloses` times: a slice that parses to an object with a `verdicts` array gives
+        //    its entries, and the search for the next object starts after its close.
+        guard trimmed.first != "[" else { return .unreadable }
+        var entries: [[String: Any]] = []
+        var found = false
+        var from = trimmed.startIndex
+        for _ in 0..<searchStarts {
+            guard let open = trimmed[from...].firstIndex(of: "{") else { break }
+            var end = trimmed.endIndex
+            var next = trimmed.index(after: open)
+            for _ in 0..<searchCloses {
+                guard let close = trimmed[..<end].lastIndex(of: "}"), open < close else { break }
+                if let list = jsonObject(String(trimmed[open...close]))?["verdicts"] as? [Any] {
+                    entries += list.compactMap { $0 as? [String: Any] }
+                    found = true
+                    next = trimmed.index(after: close)
+                    break
+                }
+                end = close
             }
-            end = close
+            from = next
         }
-        return .unreadable
+        guard found else { return .unreadable }
+        return .verdicts(expectedIDs.map { verdict(for: $0, in: entries) })
     }
 
     /// Collapses a judge's reason to one line: every run of white space (newlines included) becomes one
-    /// space, trailing full stops go, and the line is cut at `limit` characters, never inside one.
+    /// space, control and format characters are removed, trailing full stops go, and the line is cut at
+    /// `limit` characters, never inside one.
     static func sanitiseReason(_ text: String, limit: Int = 240) -> String {
         var line = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        // A control or format character that is not white space (an escape sequence, a bell, a bidi
+        // override, a zero-width space) has no place in a line the user reads.
+        line.unicodeScalars.removeAll { scalar in
+            scalar.properties.generalCategory == .control || scalar.properties.generalCategory == .format
+        }
         stripTail(&line)
         guard limit > 0 else { return "" }
         if line.count > limit {
@@ -64,8 +99,7 @@ nonisolated enum ReviewAnswerParser {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
-    private static func verdicts(in object: [String: Any], expectedIDs: [String]) -> ReviewParsedAnswer {
-        guard let list = object["verdicts"] as? [Any] else { return .unreadable }
+    private static func verdicts(in list: [Any], expectedIDs: [String]) -> ReviewParsedAnswer {
         // An entry that is not an object counts for nothing: its id is missing.
         let entries = list.compactMap { $0 as? [String: Any] }
         return .verdicts(expectedIDs.map { verdict(for: $0, in: entries) })

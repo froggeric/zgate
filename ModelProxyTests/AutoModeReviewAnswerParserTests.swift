@@ -56,6 +56,9 @@ import Testing
         // Ids are matched exactly, not after trimming or folding case.
         #expect(ReviewAnswerParser.parse(#"{"verdicts":[{"id":"A ","decision":"deny","reason":"x"}]}"#,
                                          expectedIDs: ["a"]) == .verdicts([verdict("a", .unsure, missing)]))
+        // An id that is not a string is nobody's, its digits notwithstanding.
+        #expect(ReviewAnswerParser.parse(#"{"verdicts":[{"id":7,"decision":"deny","reason":"x"}]}"#,
+                                         expectedIDs: ["7"]) == .verdicts([verdict("7", .unsure, missing)]))
     }
 
     @Test func aDuplicateIdKeepsTheMostCautiousDecision() {
@@ -69,6 +72,9 @@ import Testing
         let broken = #"{"verdicts":[{"id":"a","decision":"allow","reason":"first"},{"id":"a","decision":"maybe"}]}"#
         #expect(ReviewAnswerParser.parse(broken, expectedIDs: ["a"])
                 == .verdicts([verdict("a", .unsure, "The judge gave no usable decision for this action")]))
+        // Among equals the first entry stays.
+        let tied = #"{"verdicts":[{"id":"a","decision":"deny","reason":"first"},{"id":"a","decision":"Deny","reason":"second"}]}"#
+        #expect(ReviewAnswerParser.parse(tied, expectedIDs: ["a"]) == .verdicts([verdict("a", .deny, "first")]))
     }
 
     @Test func textAroundTheObjectIsIgnored() {
@@ -80,8 +86,31 @@ import Testing
         #expect(ReviewAnswerParser.parse(fence + "json\n" + object + "\n" + fence, expectedIDs: ["a"]) == expected)
         // A `}` in the prose after the object: the first slice does not parse, the preceding `}` does.
         #expect(ReviewAnswerParser.parse(object + " Done. }", expectedIDs: ["a"]) == expected)
-        // A second object in the prose: the answer is the first one.
+        // A second object in the prose, without `verdicts`: it counts for nothing.
         #expect(ReviewAnswerParser.parse(object + " Note {\"see\": \"above\"}", expectedIDs: ["a"]) == expected)
+        // Brackets around the object in a code fence are text outside the braces too. (A text that is
+        // itself a JSON array is never an answer: the unreadable test pins it.)
+        #expect(ReviewAnswerParser.parse(fence + "json\n[" + object + "]\n" + fence, expectedIDs: ["a"]) == expected)
+    }
+
+    @Test func everyObjectWithVerdictsCountsWhereverItSits() {
+        let real = #"{"verdicts":[{"id":"a","decision":"allow","reason":"requested"}]}"#
+        let expected = ReviewParsedAnswer.verdicts([verdict("a", .allow, "requested")])
+        // An object without verdicts, a brace pair and a lone brace in the leading prose.
+        #expect(ReviewAnswerParser.parse(#"{"note":"first"} a {b} { then "# + real, expectedIDs: ["a"]) == expected)
+        // The answer's format, echoed before the object and after it: its id is nobody's.
+        let echo = #"{"verdicts":[{"id":"<action id>","decision":"allow|deny|unsure","reason":"…","rule":"<optional>"}]}"#
+        #expect(ReviewAnswerParser.parse(echo + " So: " + real, expectedIDs: ["a"]) == expected)
+        #expect(ReviewAnswerParser.parse(real + " (format: " + echo + ")", expectedIDs: ["a"]) == expected)
+        // Two objects that revise each other: the most cautious decision of each id wins, from either object.
+        let first = #"{"verdicts":[{"id":"a","decision":"allow","reason":"first"},{"id":"b","decision":"deny","reason":"kept"}]}"#
+        let second = #"{"verdicts":[{"id":"a","decision":"deny","reason":"second"}]}"#
+        #expect(ReviewAnswerParser.parse(first + " Corrected: " + second, expectedIDs: ["a", "b"]) == .verdicts([
+            verdict("a", .deny, "second"),
+            verdict("b", .deny, "kept"),
+        ]))
+        // Thirty stray closing braces after the object: still read, the search steps back to its close.
+        #expect(ReviewAnswerParser.parse(real + String(repeating: "}", count: 30), expectedIDs: ["a"]) == expected)
     }
 
     @Test func decisionWordsMatchAfterTrimmingAndLowerCasing() {
@@ -104,6 +133,8 @@ import Testing
         // A JSON array at the top level, even one that holds the right object.
         #expect(ReviewAnswerParser.parse(#"[{"verdicts":[{"id":"a","decision":"allow","reason":"x"}]}]"#,
                                          expectedIDs: ["a"]) == .unreadable)
+        // An array of entries, with no `verdicts` object anywhere.
+        #expect(ReviewAnswerParser.parse(#"[{"id":"a","decision":"allow","reason":"x"}]"#, expectedIDs: ["a"]) == .unreadable)
         // An object without a verdicts array, and one whose verdicts is not an array.
         #expect(ReviewAnswerParser.parse(#"{"decision":"allow"}"#, expectedIDs: ["a"]) == .unreadable)
         #expect(ReviewAnswerParser.parse(#"{"verdicts":"allow"}"#, expectedIDs: ["a"]) == .unreadable)
@@ -130,6 +161,10 @@ import Testing
         // The cut counts characters, never bytes.
         let flags = ReviewAnswerParser.sanitiseReason(String(repeating: "é", count: 250), limit: 10)
         #expect(flags == String(repeating: "é", count: 10))
+        // A control or format character that is not white space is removed: a bell, an escape, a bidi
+        // override, a zero-width space.
+        #expect(ReviewAnswerParser.sanitiseReason("Deletes \u{0007}the \u{001B}[31mnotes\u{202E}. \u{200B}")
+                == "Deletes the [31mnotes")
     }
 
     @Test func aVerdictsReasonAndRuleAreSanitised() {
