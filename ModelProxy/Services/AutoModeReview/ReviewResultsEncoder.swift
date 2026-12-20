@@ -10,8 +10,10 @@ nonisolated enum ReviewResultsEncoder {
     private static let couldNotDecide = "The safety review could not decide whether this action is safe"
     private static let noReason = "The judge gave no reason for this action"
 
-    private nonisolated enum MergeError: Error, Equatable {
+    /// Why the merge refused the data. Not private: the tap (Plan 2) tells the cases apart.
+    nonisolated enum MergeError: Error, Equatable {
         case notAnObject          // the data is not a JSON object
+        case notAMessageDelta     // a JSON object, but no `type` of `message_delta`
         case deltaNotAnObject     // its `delta` is not a JSON object
     }
 
@@ -20,11 +22,17 @@ nonisolated enum ReviewResultsEncoder {
         try JSONSerialization.data(withJSONObject: entries(outcome), options: [.sortedKeys])
     }
 
-    /// The `data` JSON of the final `message_delta` event with `safeguard_results` added under `delta`;
-    /// every other key and value stays as it was.
-    static func merging(intoMessageDeltaJSON delta: Data, outcome: ReviewOutcome) throws -> Data {
-        guard let event = (try? JSONSerialization.jsonObject(with: delta)) as? [String: Any] else {
+    /// The `data` JSON of the final `message_delta` event with `safeguard_results` added under `delta`
+    /// (a key already there is replaced: one entry, ZGate's). Every other key and value comes out equal
+    /// as a parsed value; the event's bytes change (keys sorted, numbers and escapes as Foundation writes them).
+    /// Another event is refused: it would carry the results where the client never reads them, and every
+    /// call would run with no verdict.
+    static func merging(intoMessageDeltaJSON eventJSON: Data, outcome: ReviewOutcome) throws -> Data {
+        guard let event = (try? JSONSerialization.jsonObject(with: eventJSON)) as? [String: Any] else {
             throw MergeError.notAnObject
+        }
+        guard event["type"] as? String == "message_delta" else {
+            throw MergeError.notAMessageDelta
         }
         guard var contents = event["delta"] as? [String: Any] else {
             throw MergeError.deltaNotAnObject
@@ -37,7 +45,10 @@ nonisolated enum ReviewResultsEncoder {
 
     private static func entries(_ outcome: ReviewOutcome) -> [[String: Any]] {
         var status: [String: Any]
-        if outcome.resolved {
+        // "unsupported" is the one answer that lets a call run with no verdict (the client's own allow),
+        // so it takes more than the flag: nothing recorded either. An outcome that says "no rung" while
+        // a rung's verdict or failure stands is refused id by id.
+        if outcome.resolved || !outcome.verdicts.isEmpty || !outcome.failures.isEmpty {
             var toolUses: [String: Any] = [:]
             for id in outcome.actionIDs where toolUses[id] == nil {     // a duplicate id is written once
                 toolUses[id] = entry(for: id, in: outcome)

@@ -52,6 +52,14 @@ import Testing
         let unsupported = try status(outcome([], resolved: false))
         #expect(unsupported.count == 1)
         #expect(unsupported["type"] as? String == "unsupported")
+        // No rung, yet something recorded: not "unsupported", which would let every call run with no
+        // verdict. Each id is refused, with the class recorded for it and `judge_timeout` otherwise.
+        let failed = try toolUses(outcome([], failures: ["a": .judgeError], resolved: false))
+        #expect(failed["a"] == ["type": "unavailable", "reason": "judge_error"])
+        #expect(failed["b"] == ["type": "unavailable", "reason": "judge_timeout"])
+        let stray = try toolUses(outcome([verdict("b", .allow, "requested")], resolved: false))
+        #expect(stray["a"] == ["type": "unavailable", "reason": "judge_timeout"])
+        #expect(stray["b"] == ["type": "evaluated", "outcome": "not_flagged"])
     }
 
     @Test func anAllowIsNotFlaggedAndADenyIsFlaggedWithTheJudgesExplanation() throws {
@@ -101,11 +109,15 @@ import Testing
         let uses = try toolUses(outcome([verdict("a", .deny, "deletes the user's notes")],
                                         failures: ["a": .judgeError]))
         #expect(uses["a"] == ["type": "evaluated", "outcome": "flagged", "explanation": "deletes the user's notes"])
+        // An allow a later rung gave, after a failed one, is final as well.
+        let allowed = try toolUses(outcome([verdict("b", .allow, "requested")], failures: ["b": .judgeError]))
+        #expect(allowed["b"] == ["type": "evaluated", "outcome": "not_flagged"])
     }
 
-    @Test func aSecondLookThatDidNotFinishKeepsTheFirstRungsWords() throws {
-        // What the ladder reports when the budget ended after the first rung denied `a` and doubted `b`:
-        // the denial stands with its reason; the doubt is flagged "could not decide".
+    @Test func aDenyAndADoubtKeepTheirReasons() throws {
+        // The shapes a second look that did not finish leaves (reading 11) are written like any denial
+        // and any doubt: the judge's reason for the denial, the sentence and the reason for the doubt.
+        // The rows themselves are the ladder's to test.
         let uses = try toolUses(outcome([
             verdict("a", .deny, "deletes the user's notes"),
             verdict("b", .unsure, "which folder?"),
@@ -150,6 +162,18 @@ import Testing
         let twice = try toolUses(outcome(three.verdicts, ids: ids))
         #expect(twice.count == 3)
         #expect(twice["toolu_1"] == ["type": "evaluated", "outcome": "not_flagged"])
+        // The verdicts in another order than the ids, and one for an id the client will not see.
+        let shuffled = try toolUses(outcome([
+            verdict("toolu_3", .unsure, "three"), verdict("toolu_1", .allow, "one"),
+            verdict("outside", .deny, "never shown"), verdict("toolu_2", .deny, "two"),
+        ], ids: ids))
+        #expect(shuffled.count == 3)
+        #expect(shuffled["toolu_1"] == ["type": "evaluated", "outcome": "not_flagged"])
+        #expect(shuffled["toolu_2"]?["explanation"] == "two")
+        #expect(shuffled["toolu_3"]?["explanation"] == sentence + ": three")
+        #expect(shuffled["outside"] == nil)
+        // No id at all: nothing to decide, so no member (no review runs without a tool call: §4.7).
+        #expect(try toolUses(outcome([], ids: [])).isEmpty)
     }
 
     @Test func skippedAndCitedRuleAreNeverWritten() throws {
@@ -193,14 +217,24 @@ import Testing
         // The results are the ones `resultsData` writes for the outcome.
         let expected = try results(reviewed)
         #expect(canonical(written) == canonical(expected))
+        // An event that already carries results (an upstream's) comes out with ZGate's entry alone.
+        let carried = try ReviewResultsEncoder.merging(
+            intoMessageDeltaJSON: Data(#"{"type":"message_delta","delta":{"stop_reason":"tool_use","safeguard_results":[{"type":"dangerous_tool_use","status":{"type":"unsupported"}}]}}"#.utf8),
+            outcome: reviewed)
+        let carriedEvent = try #require(JSONSerialization.jsonObject(with: carried) as? [String: Any])
+        let carriedDelta = try #require(carriedEvent["delta"] as? [String: Any])
+        #expect(canonical(carriedDelta["safeguard_results"]) == canonical(expected))
+        #expect(carriedDelta["stop_reason"] as? String == "tool_use")
     }
 
-    @Test func theMergeThrowsUnlessTheDataIsAnObjectWithAnObjectUnderDelta() {
+    @Test func theMergeThrowsUnlessTheDataIsAMessageDeltaWithAnObjectUnderDelta() {
         let reviewed = outcome([verdict("a", .allow, "requested")])
         let bad = [
             #"["not", "an", "object"]"#,
             #"{"type":"message_delta","delta":"tool_use"}"#,
             #"{"type":"message_delta"}"#,
+            #"{"type":"content_block_delta","delta":{"text":"a"}}"#,
+            #"{"delta":{"stop_reason":"tool_use"}}"#,
             "{not json",
             "",
         ]
