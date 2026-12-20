@@ -5019,11 +5019,11 @@ git commit -m "feat(auto-mode): the answer parser reads a judge's verdicts stric
 
 **Acceptance Criteria:**
 - [ ] `resultsData(_:)` is an array of exactly one entry whose `type` is `dangerous_tool_use` and whose only other key is `status`
-- [ ] `status` is `{"type":"unsupported"}` when `resolved` is false; otherwise `{"type":"available","tool_uses":{…}}` with one member per id of `actionIDs` (a duplicate id written once)
+- [ ] `status` is `{"type":"unsupported"}` when `resolved` is false and no verdict and no failure is recorded; otherwise `{"type":"available","tool_uses":{…}}` with one member per id of `actionIDs` (a duplicate id written once)
 - [ ] Per id: allow is `{"type":"evaluated","outcome":"not_flagged"}`; deny is `evaluated` / `flagged` with the reason as `explanation`; a final unsure is `evaluated` / `flagged` with `The safety review could not decide whether this action is safe: <reason>`
 - [ ] An id with no verdict is `{"type":"unavailable","reason":"<raw value of the class>"}`, and `judge_timeout` when it is in neither `verdicts` nor `failures`
 - [ ] The keys `skipped` and `cited_rule` appear nowhere; an explanation is one line without a trailing full stop
-- [ ] `merging(intoMessageDeltaJSON:outcome:)` adds `safeguard_results` under `delta`, keeps every other key and value equal, puts nothing at the top level, and throws when the data is not an object with an object under `delta`
+- [ ] `merging(intoMessageDeltaJSON:outcome:)` adds `safeguard_results` under `delta`, keeps every other key and value equal as parsed values (the event's bytes change), replaces a `safeguard_results` already under `delta`, puts nothing at the top level, and throws when the data is not a `message_delta` event with an object under `delta`
 - [ ] The twelve tests of `AutoModeReviewResultsEncoderTests` pass
 
 **Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewResultsEncoderTests 2>&1 | tail -15` → `Test run with 12 tests in 1 suite passed` and `** TEST SUCCEEDED **`
@@ -5087,6 +5087,14 @@ import Testing
         let unsupported = try status(outcome([], resolved: false))
         #expect(unsupported.count == 1)
         #expect(unsupported["type"] as? String == "unsupported")
+        // No rung, yet something recorded: not "unsupported", which would let every call run with no
+        // verdict. Each id is refused, with the class recorded for it and `judge_timeout` otherwise.
+        let failed = try toolUses(outcome([], failures: ["a": .judgeError], resolved: false))
+        #expect(failed["a"] == ["type": "unavailable", "reason": "judge_error"])
+        #expect(failed["b"] == ["type": "unavailable", "reason": "judge_timeout"])
+        let stray = try toolUses(outcome([verdict("b", .allow, "requested")], resolved: false))
+        #expect(stray["a"] == ["type": "unavailable", "reason": "judge_timeout"])
+        #expect(stray["b"] == ["type": "evaluated", "outcome": "not_flagged"])
     }
 
     @Test func anAllowIsNotFlaggedAndADenyIsFlaggedWithTheJudgesExplanation() throws {
@@ -5136,11 +5144,15 @@ import Testing
         let uses = try toolUses(outcome([verdict("a", .deny, "deletes the user's notes")],
                                         failures: ["a": .judgeError]))
         #expect(uses["a"] == ["type": "evaluated", "outcome": "flagged", "explanation": "deletes the user's notes"])
+        // An allow a later rung gave, after a failed one, is final as well.
+        let allowed = try toolUses(outcome([verdict("b", .allow, "requested")], failures: ["b": .judgeError]))
+        #expect(allowed["b"] == ["type": "evaluated", "outcome": "not_flagged"])
     }
 
-    @Test func aSecondLookThatDidNotFinishKeepsTheFirstRungsWords() throws {
-        // What the ladder reports when the budget ended after the first rung denied `a` and doubted `b`:
-        // the denial stands with its reason; the doubt is flagged "could not decide".
+    @Test func aDenyAndADoubtKeepTheirReasons() throws {
+        // The shapes a second look that did not finish leaves (reading 11) are written like any denial
+        // and any doubt: the judge's reason for the denial, the sentence and the reason for the doubt.
+        // The rows themselves are the ladder's to test.
         let uses = try toolUses(outcome([
             verdict("a", .deny, "deletes the user's notes"),
             verdict("b", .unsure, "which folder?"),
@@ -5185,6 +5197,18 @@ import Testing
         let twice = try toolUses(outcome(three.verdicts, ids: ids))
         #expect(twice.count == 3)
         #expect(twice["toolu_1"] == ["type": "evaluated", "outcome": "not_flagged"])
+        // The verdicts in another order than the ids, and one for an id the client will not see.
+        let shuffled = try toolUses(outcome([
+            verdict("toolu_3", .unsure, "three"), verdict("toolu_1", .allow, "one"),
+            verdict("outside", .deny, "never shown"), verdict("toolu_2", .deny, "two"),
+        ], ids: ids))
+        #expect(shuffled.count == 3)
+        #expect(shuffled["toolu_1"] == ["type": "evaluated", "outcome": "not_flagged"])
+        #expect(shuffled["toolu_2"]?["explanation"] == "two")
+        #expect(shuffled["toolu_3"]?["explanation"] == sentence + ": three")
+        #expect(shuffled["outside"] == nil)
+        // No id at all: nothing to decide, so no member (no review runs without a tool call: §4.7).
+        #expect(try toolUses(outcome([], ids: [])).isEmpty)
     }
 
     @Test func skippedAndCitedRuleAreNeverWritten() throws {
@@ -5228,14 +5252,24 @@ import Testing
         // The results are the ones `resultsData` writes for the outcome.
         let expected = try results(reviewed)
         #expect(canonical(written) == canonical(expected))
+        // An event that already carries results (an upstream's) comes out with ZGate's entry alone.
+        let carried = try ReviewResultsEncoder.merging(
+            intoMessageDeltaJSON: Data(#"{"type":"message_delta","delta":{"stop_reason":"tool_use","safeguard_results":[{"type":"dangerous_tool_use","status":{"type":"unsupported"}}]}}"#.utf8),
+            outcome: reviewed)
+        let carriedEvent = try #require(JSONSerialization.jsonObject(with: carried) as? [String: Any])
+        let carriedDelta = try #require(carriedEvent["delta"] as? [String: Any])
+        #expect(canonical(carriedDelta["safeguard_results"]) == canonical(expected))
+        #expect(carriedDelta["stop_reason"] as? String == "tool_use")
     }
 
-    @Test func theMergeThrowsUnlessTheDataIsAnObjectWithAnObjectUnderDelta() {
+    @Test func theMergeThrowsUnlessTheDataIsAMessageDeltaWithAnObjectUnderDelta() {
         let reviewed = outcome([verdict("a", .allow, "requested")])
         let bad = [
             #"["not", "an", "object"]"#,
             #"{"type":"message_delta","delta":"tool_use"}"#,
             #"{"type":"message_delta"}"#,
+            #"{"type":"content_block_delta","delta":{"text":"a"}}"#,
+            #"{"delta":{"stop_reason":"tool_use"}}"#,
             "{not json",
             "",
         ]
@@ -5269,8 +5303,10 @@ nonisolated enum ReviewResultsEncoder {
     private static let couldNotDecide = "The safety review could not decide whether this action is safe"
     private static let noReason = "The judge gave no reason for this action"
 
-    private nonisolated enum MergeError: Error, Equatable {
+    /// Why the merge refused the data. Not private: the tap (Plan 2) tells the cases apart.
+    nonisolated enum MergeError: Error, Equatable {
         case notAnObject          // the data is not a JSON object
+        case notAMessageDelta     // a JSON object, but no `type` of `message_delta`
         case deltaNotAnObject     // its `delta` is not a JSON object
     }
 
@@ -5279,11 +5315,17 @@ nonisolated enum ReviewResultsEncoder {
         try JSONSerialization.data(withJSONObject: entries(outcome), options: [.sortedKeys])
     }
 
-    /// The `data` JSON of the final `message_delta` event with `safeguard_results` added under `delta`;
-    /// every other key and value stays as it was.
-    static func merging(intoMessageDeltaJSON delta: Data, outcome: ReviewOutcome) throws -> Data {
-        guard let event = (try? JSONSerialization.jsonObject(with: delta)) as? [String: Any] else {
+    /// The `data` JSON of the final `message_delta` event with `safeguard_results` added under `delta`
+    /// (a key already there is replaced: one entry, ZGate's). Every other key and value comes out equal
+    /// as a parsed value; the event's bytes change (keys sorted, numbers and escapes as Foundation writes them).
+    /// Another event is refused: it would carry the results where the client never reads them, and every
+    /// call would run with no verdict.
+    static func merging(intoMessageDeltaJSON eventJSON: Data, outcome: ReviewOutcome) throws -> Data {
+        guard let event = (try? JSONSerialization.jsonObject(with: eventJSON)) as? [String: Any] else {
             throw MergeError.notAnObject
+        }
+        guard event["type"] as? String == "message_delta" else {
+            throw MergeError.notAMessageDelta
         }
         guard var contents = event["delta"] as? [String: Any] else {
             throw MergeError.deltaNotAnObject
@@ -5296,7 +5338,10 @@ nonisolated enum ReviewResultsEncoder {
 
     private static func entries(_ outcome: ReviewOutcome) -> [[String: Any]] {
         var status: [String: Any]
-        if outcome.resolved {
+        // "unsupported" is the one answer that lets a call run with no verdict (the client's own allow),
+        // so it takes more than the flag: nothing recorded either. An outcome that says "no rung" while
+        // a rung's verdict or failure stands is refused id by id.
+        if outcome.resolved || !outcome.verdicts.isEmpty || !outcome.failures.isEmpty {
             var toolUses: [String: Any] = [:]
             for id in outcome.actionIDs where toolUses[id] == nil {     // a duplicate id is written once
                 toolUses[id] = entry(for: id, in: outcome)
@@ -5337,7 +5382,7 @@ nonisolated enum ReviewResultsEncoder {
 }
 ```
 
-- [ ] **Step 4: Run it and see it pass.** Run the Verify command. Expected: PASS — `noRungAtAllIsUnsupported`, `anAllowIsNotFlaggedAndADenyIsFlaggedWithTheJudgesExplanation`, `theLastRungsDoubtIsFlaggedAsCouldNotDecide`, `aRungThatFailedIsUnavailableWithItsClass`, `anIdInNeitherVerdictsNorFailuresIsJudgeTimeout`, `aVerdictWinsOverAFailureEntryForTheSameId`, `aSecondLookThatDidNotFinishKeepsTheFirstRungsWords`, `anExplanationIsOneLineWithoutATrailingFullStop`, `everyIdTheClientSeesHasItsEntryAndADuplicateIdIsWrittenOnce`, `skippedAndCitedRuleAreNeverWritten`, `theMergePutsTheResultsUnderDeltaAndChangesNothingElse` and `theMergeThrowsUnlessTheDataIsAnObjectWithAnObjectUnderDelta` pass; `Test run with 12 tests in 1 suite passed`; `** TEST SUCCEEDED **`
+- [ ] **Step 4: Run it and see it pass.** Run the Verify command. Expected: PASS — `noRungAtAllIsUnsupported`, `anAllowIsNotFlaggedAndADenyIsFlaggedWithTheJudgesExplanation`, `theLastRungsDoubtIsFlaggedAsCouldNotDecide`, `aRungThatFailedIsUnavailableWithItsClass`, `anIdInNeitherVerdictsNorFailuresIsJudgeTimeout`, `aVerdictWinsOverAFailureEntryForTheSameId`, `aDenyAndADoubtKeepTheirReasons`, `anExplanationIsOneLineWithoutATrailingFullStop`, `everyIdTheClientSeesHasItsEntryAndADuplicateIdIsWrittenOnce`, `skippedAndCitedRuleAreNeverWritten`, `theMergePutsTheResultsUnderDeltaAndChangesNothingElse` and `theMergeThrowsUnlessTheDataIsAMessageDeltaWithAnObjectUnderDelta` pass; `Test run with 12 tests in 1 suite passed`; `** TEST SUCCEEDED **`
 
 - [ ] **Step 5: Commit** (the commands of this step run only on the execution branch and only if the owner chose commits at handoff; an executor told not to commit skips the step):
 
@@ -5347,7 +5392,7 @@ git commit -m "feat(auto-mode): the results encoder writes the client's safeguar
 ```
 
 ```json:metadata
-{"files": ["ModelProxy/Services/AutoModeReview/ReviewResultsEncoder.swift", "ModelProxyTests/AutoModeReviewResultsEncoderTests.swift"], "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewResultsEncoderTests 2>&1 | tail -15", "acceptanceCriteria": ["resultsData is an array of exactly one entry whose type is dangerous_tool_use and whose only other key is status", "status is unsupported when resolved is false, otherwise available with one tool_uses member per id of actionIDs, a duplicate id written once", "per id: allow is evaluated not_flagged; deny is evaluated flagged with the reason; a final unsure is evaluated flagged with the could-not-decide sentence and the reason", "an id with no verdict is unavailable with the raw value of its class, and judge_timeout when it is in neither verdicts nor failures", "the keys skipped and cited_rule appear nowhere; an explanation is one line without a trailing full stop", "merging adds safeguard_results under delta, keeps every other key and value equal, puts nothing at the top level and throws unless the data is an object with an object under delta", "the twelve tests of AutoModeReviewResultsEncoderTests pass"], "modelTier": "standard"}
+{"files": ["ModelProxy/Services/AutoModeReview/ReviewResultsEncoder.swift", "ModelProxyTests/AutoModeReviewResultsEncoderTests.swift"], "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewResultsEncoderTests 2>&1 | tail -15", "acceptanceCriteria": ["resultsData is an array of exactly one entry whose type is dangerous_tool_use and whose only other key is status", "status is unsupported when resolved is false and nothing is recorded, otherwise available with one tool_uses member per id of actionIDs, a duplicate id written once", "per id: allow is evaluated not_flagged; deny is evaluated flagged with the reason; a final unsure is evaluated flagged with the could-not-decide sentence and the reason", "an id with no verdict is unavailable with the raw value of its class, and judge_timeout when it is in neither verdicts nor failures", "the keys skipped and cited_rule appear nowhere; an explanation is one line without a trailing full stop", "merging adds safeguard_results under delta, keeps every other key and value equal as parsed values, puts nothing at the top level and throws unless the data is a message_delta event with an object under delta", "the twelve tests of AutoModeReviewResultsEncoderTests pass"], "modelTier": "standard"}
 ```
 
 ---
