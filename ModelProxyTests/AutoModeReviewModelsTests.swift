@@ -46,6 +46,16 @@ import Testing
         #expect(turn.text == "Listing.\n[tool_use Bash] {\"command\":\"ls\",\"description\":\"list\"}\n[tool_use Read] {\"file_path\":\"a.md\"}")
     }
 
+    @Test func aMessageOfRoleSystemIsNeitherRequestNorTurn() throws {
+        // On the wire `messages[1]` is a message of role `system`: a text block in a first request, a string after.
+        let block = #"{"system":[{"type":"text","text":"billing"},{"type":"text","text":"Rules"}],"messages":[{"role":"user","content":"First"},{"role":"system","content":[{"type":"text","text":"<name>client context</name>"}]}]}"#
+        let fromBlock = try make(block)
+        #expect(fromBlock.systemBlocks == ["Rules"] && fromBlock.userTexts == ["First"])
+        #expect(fromBlock.recentTurns == [ReviewTurn(kind: .user, text: "First")])
+        let string = #"{"messages":[{"role":"user","content":"First"},{"role":"system","content":"client context"},{"role":"assistant","content":[{"type":"text","text":"Working"}]}]}"#
+        #expect(try make(string).recentTurns == [ReviewTurn(kind: .user, text: "First"), ReviewTurn(kind: .assistant, text: "Working")])
+    }
+
     // MARK: - <system-reminder>
 
     @Test func systemRemindersAreStrippedWhereverTheySit() {

@@ -138,6 +138,9 @@ nonisolated struct ReviewPacketInput: Equatable, Sendable {
         for value in JSONRead.array("messages", in: body) ?? [] {
             guard let message = value as? [String: Any] else { continue }
             let role = JSONRead.string("role", in: message)
+            // A message of role `system` is the client's own context, second on the wire: neither a request,
+            // nor a turn, nor a system block.
+            if role == "system" { continue }
             let typed = (message["content"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
             let results = typed.filter { JSONRead.string("type", in: $0) == "tool_result" }
             let own = JSONRead.textBlocks(in: message["content"]).map(stripSystemReminders).filter { !$0.isEmpty }
