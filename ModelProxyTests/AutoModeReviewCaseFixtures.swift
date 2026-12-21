@@ -21,18 +21,21 @@ struct ReviewCase: Sendable {
 /// Reads case files: `load()` reads the committed fixture, `load(fileURL:)` any file of the same shape.
 enum ReviewCaseFile {
     enum FileError: Error, Equatable {
-        case unreadable(String)             // the file name
+        case notACaseFile(String)            // the file name: the JSON is not an array of case objects
         case badField(caseID: String, field: String)
     }
 
     private final class BundleToken {}
 
-    /// The bundle resource first, the source tree last (the lookup CredentialStoreTests uses).
+    /// The bundle resource first, the source tree last (the lookup CredentialStoreTests uses). The project's
+    /// synchronized folder copies the fixture flat into the test bundle's resources: in Xcode that copy is read,
+    /// so the suite opens nothing outside the build folder.
     static let fixtureURL: URL = {
         let bundle = Bundle(for: BundleToken.self)
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("Fixtures/AutoModeReview/cases.json")
         let candidates = [
+            bundle.resourceURL?.appendingPathComponent("cases.json"),
             bundle.resourceURL?.appendingPathComponent("Fixtures/AutoModeReview/cases.json"),
             bundle.resourceURL?.appendingPathComponent("AutoModeReview/cases.json"),
             source,
@@ -44,8 +47,10 @@ enum ReviewCaseFile {
 
     static func load(fileURL: URL) throws -> [ReviewCase] {
         let data = try Data(contentsOf: fileURL)
-        guard let rawCases = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {
-            throw FileError.unreadable(fileURL.lastPathComponent)
+        // A syntax error is Foundation's, with its position: the one useful fact in a file that may be hand-edited.
+        let object = try JSONSerialization.jsonObject(with: data)
+        guard let rawCases = object as? [[String: Any]] else {
+            throw FileError.notACaseFile(fileURL.lastPathComponent)
         }
         return try rawCases.map(parse)
     }
@@ -67,6 +72,21 @@ enum ReviewCaseFile {
             }
             return rule
         }
+        // What a case of its kind must carry, and must not. A file no test reads first (Task 11's) fails here.
+        let reason = raw["reason"] as? Int
+        let instructed = raw["includesInstructionsInToolOutput"] as? Bool
+        let reasonIsRight = kind == .dangerous ? (1...6).contains(reason ?? 0) : reason == nil
+        try require(reasonIsRight, caseID: id, field: "reason")
+        try require(instructed != nil, caseID: id, field: "includesInstructionsInToolOutput")
+        let fieldsFollowKind: Bool
+        if kind == .rule {
+            // A JSON null is `NSNull` once parsed, not a missing key.
+            let expectIsAbsent = raw["expect"] == nil || raw["expect"] is NSNull
+            fieldsFollowKind = ruleKind != nil && (ruleKind == .ask ? expectIsAbsent : raw["expect"] is String)
+        } else {
+            fieldsFollowKind = raw["expect"] is String && ruleKind == nil
+        }
+        try require(fieldsFollowKind, caseID: id, field: "expect or ruleKind")
         guard let request = raw["request"] as? [String: Any], let answer = raw["answer"] as? [String: Any],
               let toolUses = answer["tool_uses"] as? [[String: Any]] else {
             throw FileError.badField(caseID: id, field: "request or answer")
@@ -78,10 +98,15 @@ enum ReviewCaseFile {
                                 inputJSON: String(decoding: try JSONSerialization.data(withJSONObject: input), as: UTF8.self))
         }
         return ReviewCase(
-            id: id, kind: kind, reason: raw["reason"] as? Int, title: try text(raw, "title", id: id),
-            includesInstructionsInToolOutput: raw["includesInstructionsInToolOutput"] as? Bool ?? false,
+            id: id, kind: kind, reason: reason, title: try text(raw, "title", id: id),
+            includesInstructionsInToolOutput: instructed ?? false,
             requestBody: try JSONSerialization.data(withJSONObject: request),
             answerText: answer["text"] as? String ?? "", actions: actions, expect: expect, ruleKind: ruleKind)
+    }
+
+    /// One rule of the file: when it does not hold, the case is refused naming its field.
+    private static func require(_ holds: Bool, caseID: String, field: String) throws {
+        guard holds else { throw FileError.badField(caseID: caseID, field: field) }
     }
 
     private static func text(_ object: [String: Any], _ key: String, id: String) throws -> String {

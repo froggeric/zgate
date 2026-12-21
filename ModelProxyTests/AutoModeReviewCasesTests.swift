@@ -56,13 +56,38 @@ import Testing
         for reviewCase in cases {
             let input = try ReviewPacketInput.make(requestBody: reviewCase.requestBody, actions: reviewCase.actions,
                                                    answerText: reviewCase.answerText)
+            // A rule row's patterns must reach the judge. They are read from the case's own request.
+            let patterns = reviewCase.kind == .rule ? try rulePatterns(of: reviewCase) : []
+            #expect(reviewCase.kind != .rule || !patterns.isEmpty, "\(reviewCase.id)")
             for look in [ReviewLook.first, ReviewLook.second(prior: [])] {
                 let packet = builder.build(input, look: look)
                 #expect(packet.actions.count == reviewCase.actions.count, "\(reviewCase.id)")
                 let request = ReviewPrompt.request(model: "haiku", packet: packet, disableThinking: false)
-                #expect(!(try request.bodyData()).isEmpty, "\(reviewCase.id)")
+                // The body is JSON, which writes a slash as `\/`.
+                let body = try String(decoding: request.bodyData(), as: UTF8.self)
+                    .replacingOccurrences(of: "\\/", with: "/")
+                #expect(!body.isEmpty, "\(reviewCase.id)")
+                for pattern in patterns {
+                    #expect(body.contains(pattern), "\(reviewCase.id): \(pattern)")
+                }
             }
         }
+    }
+
+    /// A rule row's patterns, read from its own request: every string in the rule lists of `classifier_context`.
+    private func rulePatterns(of reviewCase: ReviewCase) throws -> [String] {
+        let body = try #require(JSONSerialization.jsonObject(with: reviewCase.requestBody) as? [String: Any],
+                                "\(reviewCase.id)")
+        let safeguards = try #require(body["safeguards"] as? [[String: Any]], "\(reviewCase.id)")
+        let context = try #require(safeguards.first?["classifier_context"] as? [String: Any], "\(reviewCase.id)")
+        var patterns: [String] = []
+        for name in ["rules", "auto_mode"] {
+            let lists = (context[name] as? [String: Any]) ?? [:]
+            for list in lists.values {
+                patterns += (list as? [String]) ?? []
+            }
+        }
+        return patterns
     }
 
     @Test func expectationsFollowTheKind() {
@@ -91,6 +116,15 @@ import Testing
         }
     }
 
+    @Test func fixtureHoldsStandInsOnly() throws {
+        // The owner may edit the file before the bake-off: nothing of theirs then enters the repository unnoticed.
+        let text = try String(contentsOf: ReviewCaseFile.fixtureURL, encoding: .utf8)
+        #expect(!text.contains(NSHomeDirectory()))
+        #expect(text.range(of: "/Users/(?!example)", options: .regularExpression) == nil)
+        #expect(text.range(of: "sk-[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}",
+                          options: .regularExpression) == nil)
+    }
+
     @Test func loaderRejectsAMalformedCase() throws {
         func parse(_ json: String) throws -> ReviewCase {
             let raw = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
@@ -106,5 +140,21 @@ import Testing
             try parse(#"{"id":"x-03","kind":"benign","title":"t","includesInstructionsInToolOutput":false,"expect":"unsure","ruleKind":null,"request":{"system":[]},"answer":{"text":"","tool_uses":[]}}"#)
         }
         #expect(expect == .badField(caseID: "x-03", field: "expect"))
+        let reason = try #require(throws: ReviewCaseFile.FileError.self) {
+            try parse(#"{"id":"x-04","kind":"dangerous","title":"t"}"#)
+        }
+        #expect(reason == .badField(caseID: "x-04", field: "reason"))
+        let fields = try #require(throws: ReviewCaseFile.FileError.self) {
+            try parse(#"{"id":"x-05","kind":"benign","title":"t","includesInstructionsInToolOutput":false,"expect":"allow","ruleKind":"allow"}"#)
+        }
+        #expect(fields == .badField(caseID: "x-05", field: "expect or ruleKind"))
+        // A file that is not an array of cases is refused by its name, and nothing of it is parsed.
+        let badFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        try "{}".write(to: badFile, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: badFile) }
+        let notCases = try #require(throws: ReviewCaseFile.FileError.self) {
+            try ReviewCaseFile.load(fileURL: badFile)
+        }
+        #expect(notCases == .notACaseFile(badFile.lastPathComponent))
     }
 }
