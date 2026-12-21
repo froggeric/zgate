@@ -25,8 +25,9 @@ nonisolated enum ReviewRungFailure: Error, Equatable, Sendable {
     case failed(ReviewFailureClass)
 }
 
-/// One judge route. `judge` sends the request and honors its `deadline`; a rung that cannot answer
-/// throws `ReviewRungFailure` with the failure's class.
+/// One judge route. `judge` sends the request; `deadline` is relative, counted from the call. A rung
+/// that cannot answer throws `ReviewRungFailure` with the failure's class: `.judgeTimeout` once its
+/// deadline has passed. Any other error is recorded as `judgeError`.
 nonisolated protocol ReviewJudgeRung: Sendable {
     var source: ReviewRungSource { get }
     var model: String { get }                // the alias the rung sends
@@ -34,8 +35,8 @@ nonisolated protocol ReviewJudgeRung: Sendable {
     func judge(_ request: ReviewJudgeRequest, deadline: Duration) async throws -> ReviewJudgeReply
 }
 
-/// The time the ladder runs against: the proxy passes a real clock, the tests a scripted one. A real
-/// clock's `sleep` returns at once when its task is cancelled.
+/// The time the ladder runs against: the proxy passes a real clock, the tests a scripted one. Every
+/// implementation's `sleep` returns at once when its task is cancelled: the ladder relies on it.
 nonisolated protocol ReviewClock: Sendable {
     func now() -> ContinuousClock.Instant
     func sleep(for duration: Duration) async
@@ -207,8 +208,9 @@ nonisolated enum ReviewLadderResolution {
 
     /// The rung sources, cheapest first. In `automatic` mode: the conversation's own route when it is
     /// local, then the fast tier, then the strong tier; a nil route drops its rung; two rungs with the
-    /// same base URL and target model are one, and the first stays. In `fixed` mode: the one rung when
-    /// an alias names it (`fixedAlias` when the caller passes one, else the mode's own alias), else none.
+    /// same base URL and target model are one, and the first stays; a route with no base URL or no model
+    /// is no usable route. In `fixed` mode: the one rung when an alias names it (`fixedAlias` when the
+    /// caller passes one that is not blank, else the mode's own alias), else none.
     static func rungs(mode: ReviewJudgeMode,
                       conversation: AliasRoute?,     // nil unless the conversation's own route is local
                       fast: AliasRoute?,             // nil when the fast-tier alias resolves to no usable route
@@ -216,8 +218,11 @@ nonisolated enum ReviewLadderResolution {
                       fixedAlias: String?) -> [ReviewRungSource] {
         switch mode {
         case .fixed(let modelAlias):
-            let alias = (fixedAlias ?? modelAlias).trimmingCharacters(in: .whitespacesAndNewlines)
-            return alias.isEmpty ? [] : [.fixed]
+            // The caller's alias when it names one, else the mode's own: a blank override is nothing.
+            let alias = [fixedAlias, modelAlias].compactMap { $0 }
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            return alias == nil ? [] : [.fixed]
         case .automatic:
             var sources: [ReviewRungSource] = []
             var routes: [AliasRoute] = []
@@ -225,7 +230,8 @@ nonisolated enum ReviewLadderResolution {
                 (conversation, .conversationLocal), (fast, .fastTier), (strong, .strongTier),
             ]
             for (route, source) in candidates {
-                guard let route else { continue }
+                // No route, or one with no base URL or no model, is no usable route.
+                guard let route, !route.baseURL.isEmpty, !route.targetModel.isEmpty else { continue }
                 let merged = routes.contains { $0.baseURL == route.baseURL && $0.targetModel == route.targetModel }
                 if merged { continue }
                 routes.append(route)

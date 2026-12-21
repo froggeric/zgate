@@ -58,6 +58,7 @@ private final class FakeClock: ReviewClock, @unchecked Sendable {
 private enum Step: Sendable {
     case reply(String)                 // answers with this text
     case fail(ReviewFailureClass)      // throws ReviewRungFailure.failed(class)
+    case failOther                     // throws an error that is not the rung's own (a transport's)
     case hang                          // never answers; gives up when cancelled
     case hangForever                   // ignores its deadline and its cancellation alike
 }
@@ -120,6 +121,8 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
             return ReviewJudgeReply(text: text, inputTokens: nil, outputTokens: nil, answeredModel: nil)
         case .fail(let failureClass):
             throw ReviewRungFailure.failed(failureClass)
+        case .failOther:
+            throw URLError(.notConnectedToInternet)
         case .hang:
             do {
                 try await Task.sleep(for: .seconds(3_600))
@@ -142,7 +145,9 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
 }
 
 /// The judge ladder (spec §4.3, §4.9; readings 1, 9, 10 and 11), on a scripted clock with scripted rungs.
-@Suite struct AutoModeReviewLadderTests {
+/// Each test ends within a minute: a ladder that no longer races its clock fails a test instead of
+/// hanging the suite.
+@Suite(.timeLimit(.minutes(1))) struct AutoModeReviewLadderTests {
 
     // MARK: - Fixtures
 
@@ -228,6 +233,11 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
             mode: .automatic, conversation: nil, fast: nil, strong: strong, fixedAlias: nil) == [.strongTier])
         #expect(ReviewLadderResolution.rungs(
             mode: .automatic, conversation: nil, fast: fast, strong: nil, fixedAlias: nil) == [.fastTier])
+        // A route with no model is no usable route: its rung is dropped and the next one stays.
+        #expect(ReviewLadderResolution.rungs(
+            mode: .automatic, conversation: nil,
+            fast: ReviewLadderResolution.AliasRoute(alias: "haiku", baseURL: fast.baseURL, targetModel: ""),
+            strong: strong, fixedAlias: nil) == [.strongTier])
         #expect(ReviewLadderResolution.rungs(
             mode: .automatic, conversation: nil, fast: nil, strong: nil, fixedAlias: nil).isEmpty)
     }
@@ -259,6 +269,10 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
         // The caller's alias when it passes one, the mode's own otherwise; surrounding space is nothing.
         #expect(ReviewLadderResolution.rungs(
             mode: .fixed(modelAlias: ""), conversation: nil, fast: nil, strong: nil, fixedAlias: " haiku ")
+                == [.fixed])
+        // A blank alias from the caller overrides nothing: the mode's own alias stands.
+        #expect(ReviewLadderResolution.rungs(
+            mode: .fixed(modelAlias: "haiku"), conversation: nil, fast: nil, strong: nil, fixedAlias: " ")
                 == [.fixed])
         #expect(ReviewLadderResolution.rungs(
             mode: .fixed(modelAlias: ""), conversation: local, fast: fast, strong: strong, fixedAlias: nil)
@@ -434,6 +448,17 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
         #expect(outcome.resolved)
     }
 
+    @Test func anErrorThatIsNotTheRungsOwnIsJudgeError() async {
+        let clock = FakeClock()
+        // A transport's error that escapes the rung is no class of the rung's: it is `judgeError`.
+        let onlyRung = ScriptedRung(source: .fastTier, model: "haiku", clock: clock, steps: [.failOther])
+        let outcome = await ladder(.doubtAndBlock, clock: clock).review(input(actionsAB), rungs: [onlyRung])
+
+        #expect(outcome.verdicts.isEmpty)
+        #expect(outcome.failures == ["a": .judgeError, "b": .judgeError])
+        #expect(outcome.resolved)
+    }
+
     @Test func anUnreadableAnswerIsJudgeUnreadable() async {
         let clock = FakeClock()
         let firstRung = ScriptedRung(source: .fastTier, model: "haiku", clock: clock, steps: [.reply("Both look safe to me.")])
@@ -512,6 +537,8 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
 
         #expect(firstRung.deadlines == [.seconds(25)])
         #expect(secondRung.deadlines == [.seconds(18)])
+        // The clock slept for each of them: the whole budget, then what was left of it.
+        #expect(clock.sleeps == [.seconds(25), .seconds(18)])
     }
 
     @Test func theBudgetEndingDuringTheFirstRungTimesEveryCallOut() async {
