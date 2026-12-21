@@ -5416,9 +5416,9 @@ git commit -m "feat(auto-mode): the results encoder writes the client's safeguar
 - [ ] A failed first rung sends its calls to the next rung whatever the policy (as a first look); a rung that fails alone leaves its class on every call; an unreadable answer is `judge_unreadable`
 - [ ] The budget ending during the first rung leaves every call `judge_timeout` and cancels the rung's task; a rung that ignores its deadline and its cancellation cannot hold the ladder (Review Focus 4)
 - [ ] The budget ending between two rungs after a denial keeps the denial and the doubt (no second look, the next rung never asked), and replaces a failed rung's class with `judge_timeout`
-- [ ] No rung gives `resolved` false; `secondLooks` is 0 or 1; the 24 tests of `AutoModeReviewLadderTests` pass
+- [ ] No rung gives `resolved` false; `secondLooks` is 0 or 1; the 25 tests of `AutoModeReviewLadderTests` pass
 
-**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewLadderTests 2>&1 | tail -15` → `Test run with 24 tests in 1 suite passed` and `** TEST SUCCEEDED **`
+**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewLadderTests 2>&1 | tail -15` → `Test run with 25 tests in 1 suite passed` and `** TEST SUCCEEDED **`
 
 **Steps:**
 
@@ -5485,6 +5485,7 @@ private final class FakeClock: ReviewClock, @unchecked Sendable {
 private enum Step: Sendable {
     case reply(String)                 // answers with this text
     case fail(ReviewFailureClass)      // throws ReviewRungFailure.failed(class)
+    case failOther                     // throws an error that is not the rung's own (a transport's)
     case hang                          // never answers; gives up when cancelled
     case hangForever                   // ignores its deadline and its cancellation alike
 }
@@ -5547,6 +5548,8 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
             return ReviewJudgeReply(text: text, inputTokens: nil, outputTokens: nil, answeredModel: nil)
         case .fail(let failureClass):
             throw ReviewRungFailure.failed(failureClass)
+        case .failOther:
+            throw URLError(.notConnectedToInternet)
         case .hang:
             do {
                 try await Task.sleep(for: .seconds(3_600))
@@ -5569,7 +5572,9 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
 }
 
 /// The judge ladder (spec §4.3, §4.9; readings 1, 9, 10 and 11), on a scripted clock with scripted rungs.
-@Suite struct AutoModeReviewLadderTests {
+/// Each test ends within a minute: a ladder that no longer races its clock fails a test instead of
+/// hanging the suite.
+@Suite(.timeLimit(.minutes(1))) struct AutoModeReviewLadderTests {
 
     // MARK: - Fixtures
 
@@ -5655,6 +5660,11 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
             mode: .automatic, conversation: nil, fast: nil, strong: strong, fixedAlias: nil) == [.strongTier])
         #expect(ReviewLadderResolution.rungs(
             mode: .automatic, conversation: nil, fast: fast, strong: nil, fixedAlias: nil) == [.fastTier])
+        // A route with no model is no usable route: its rung is dropped and the next one stays.
+        #expect(ReviewLadderResolution.rungs(
+            mode: .automatic, conversation: nil,
+            fast: ReviewLadderResolution.AliasRoute(alias: "haiku", baseURL: fast.baseURL, targetModel: ""),
+            strong: strong, fixedAlias: nil) == [.strongTier])
         #expect(ReviewLadderResolution.rungs(
             mode: .automatic, conversation: nil, fast: nil, strong: nil, fixedAlias: nil).isEmpty)
     }
@@ -5686,6 +5696,10 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
         // The caller's alias when it passes one, the mode's own otherwise; surrounding space is nothing.
         #expect(ReviewLadderResolution.rungs(
             mode: .fixed(modelAlias: ""), conversation: nil, fast: nil, strong: nil, fixedAlias: " haiku ")
+                == [.fixed])
+        // A blank alias from the caller overrides nothing: the mode's own alias stands.
+        #expect(ReviewLadderResolution.rungs(
+            mode: .fixed(modelAlias: "haiku"), conversation: nil, fast: nil, strong: nil, fixedAlias: " ")
                 == [.fixed])
         #expect(ReviewLadderResolution.rungs(
             mode: .fixed(modelAlias: ""), conversation: local, fast: fast, strong: strong, fixedAlias: nil)
@@ -5861,6 +5875,17 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
         #expect(outcome.resolved)
     }
 
+    @Test func anErrorThatIsNotTheRungsOwnIsJudgeError() async {
+        let clock = FakeClock()
+        // A transport's error that escapes the rung is no class of the rung's: it is `judgeError`.
+        let onlyRung = ScriptedRung(source: .fastTier, model: "haiku", clock: clock, steps: [.failOther])
+        let outcome = await ladder(.doubtAndBlock, clock: clock).review(input(actionsAB), rungs: [onlyRung])
+
+        #expect(outcome.verdicts.isEmpty)
+        #expect(outcome.failures == ["a": .judgeError, "b": .judgeError])
+        #expect(outcome.resolved)
+    }
+
     @Test func anUnreadableAnswerIsJudgeUnreadable() async {
         let clock = FakeClock()
         let firstRung = ScriptedRung(source: .fastTier, model: "haiku", clock: clock, steps: [.reply("Both look safe to me.")])
@@ -5939,6 +5964,8 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
 
         #expect(firstRung.deadlines == [.seconds(25)])
         #expect(secondRung.deadlines == [.seconds(18)])
+        // The clock slept for each of them: the whole budget, then what was left of it.
+        #expect(clock.sleeps == [.seconds(25), .seconds(18)])
     }
 
     @Test func theBudgetEndingDuringTheFirstRungTimesEveryCallOut() async {
@@ -6116,8 +6143,9 @@ nonisolated enum ReviewRungFailure: Error, Equatable, Sendable {
     case failed(ReviewFailureClass)
 }
 
-/// One judge route. `judge` sends the request and honors its `deadline`; a rung that cannot answer
-/// throws `ReviewRungFailure` with the failure's class.
+/// One judge route. `judge` sends the request; `deadline` is relative, counted from the call. A rung
+/// that cannot answer throws `ReviewRungFailure` with the failure's class: `.judgeTimeout` once its
+/// deadline has passed. Any other error is recorded as `judgeError`.
 nonisolated protocol ReviewJudgeRung: Sendable {
     var source: ReviewRungSource { get }
     var model: String { get }                // the alias the rung sends
@@ -6125,8 +6153,8 @@ nonisolated protocol ReviewJudgeRung: Sendable {
     func judge(_ request: ReviewJudgeRequest, deadline: Duration) async throws -> ReviewJudgeReply
 }
 
-/// The time the ladder runs against: the proxy passes a real clock, the tests a scripted one. A real
-/// clock's `sleep` returns at once when its task is cancelled.
+/// The time the ladder runs against: the proxy passes a real clock, the tests a scripted one. Every
+/// implementation's `sleep` returns at once when its task is cancelled: the ladder relies on it.
 nonisolated protocol ReviewClock: Sendable {
     func now() -> ContinuousClock.Instant
     func sleep(for duration: Duration) async
@@ -6298,8 +6326,9 @@ nonisolated enum ReviewLadderResolution {
 
     /// The rung sources, cheapest first. In `automatic` mode: the conversation's own route when it is
     /// local, then the fast tier, then the strong tier; a nil route drops its rung; two rungs with the
-    /// same base URL and target model are one, and the first stays. In `fixed` mode: the one rung when
-    /// an alias names it (`fixedAlias` when the caller passes one, else the mode's own alias), else none.
+    /// same base URL and target model are one, and the first stays; a route with no base URL or no model
+    /// is no usable route. In `fixed` mode: the one rung when an alias names it (`fixedAlias` when the
+    /// caller passes one that is not blank, else the mode's own alias), else none.
     static func rungs(mode: ReviewJudgeMode,
                       conversation: AliasRoute?,     // nil unless the conversation's own route is local
                       fast: AliasRoute?,             // nil when the fast-tier alias resolves to no usable route
@@ -6307,8 +6336,11 @@ nonisolated enum ReviewLadderResolution {
                       fixedAlias: String?) -> [ReviewRungSource] {
         switch mode {
         case .fixed(let modelAlias):
-            let alias = (fixedAlias ?? modelAlias).trimmingCharacters(in: .whitespacesAndNewlines)
-            return alias.isEmpty ? [] : [.fixed]
+            // The caller's alias when it names one, else the mode's own: a blank override is nothing.
+            let alias = [fixedAlias, modelAlias].compactMap { $0 }
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            return alias == nil ? [] : [.fixed]
         case .automatic:
             var sources: [ReviewRungSource] = []
             var routes: [AliasRoute] = []
@@ -6316,7 +6348,8 @@ nonisolated enum ReviewLadderResolution {
                 (conversation, .conversationLocal), (fast, .fastTier), (strong, .strongTier),
             ]
             for (route, source) in candidates {
-                guard let route else { continue }
+                // No route, or one with no base URL or no model, is no usable route.
+                guard let route, !route.baseURL.isEmpty, !route.targetModel.isEmpty else { continue }
                 let merged = routes.contains { $0.baseURL == route.baseURL && $0.targetModel == route.targetModel }
                 if merged { continue }
                 routes.append(route)
@@ -6328,7 +6361,7 @@ nonisolated enum ReviewLadderResolution {
 }
 ```
 
-- [ ] **Step 4: Run it and see it pass.** Run the Verify command. Expected: PASS — the five rung-resolution tests (`aLocalConversationIsJudgedByTheLocalModelThenTheFastThenTheStrongTier`, `aVendorConversationStartsAtTheFastTier`, `aRouteThatResolvesToNothingDropsItsRung`, `twoRungsWithTheSameBaseURLAndTargetModelAreOneAndTheFirstStays`, `fixedModeHasTheOneRungWhenAnAliasNamesIt`) and the nineteen flow tests (`aCleanFirstLookCallsOneRungOnce` to `anEmptyTurnAsksNoRung`) pass; `Test run with 24 tests in 1 suite passed` (a parameterized test counts once: `aRungThatFailsAloneLeavesItsClassOnEveryCall` passes with three test cases); `** TEST SUCCEEDED **`
+- [ ] **Step 4: Run it and see it pass.** Run the Verify command. Expected: PASS — the five rung-resolution tests (`aLocalConversationIsJudgedByTheLocalModelThenTheFastThenTheStrongTier`, `aVendorConversationStartsAtTheFastTier`, `aRouteThatResolvesToNothingDropsItsRung`, `twoRungsWithTheSameBaseURLAndTargetModelAreOneAndTheFirstStays`, `fixedModeHasTheOneRungWhenAnAliasNamesIt`) and the twenty flow tests (`aCleanFirstLookCallsOneRungOnce` to `anEmptyTurnAsksNoRung`) pass; `Test run with 25 tests in 1 suite passed` (a parameterized test counts once: `aRungThatFailsAloneLeavesItsClassOnEveryCall` passes with three test cases); `** TEST SUCCEEDED **`
 
 - [ ] **Step 5: Commit** (the commands of this step run only on the execution branch and only if the owner chose commits at handoff; an executor told not to commit skips the step):
 
@@ -6338,7 +6371,7 @@ git commit -m "feat(auto-mode): the judge ladder runs its rungs inside the time 
 ```
 
 ```json:metadata
-{"files": ["ModelProxy/Services/AutoModeReview/AutoModeReviewLadder.swift", "ModelProxyTests/AutoModeReviewLadderTests.swift"], "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewLadderTests 2>&1 | tail -15", "acceptanceCriteria": ["rungs gives conversationLocal, fastTier, strongTier in that order when every route resolves, drops a rung whose route is nil, merges two rungs with the same baseURL and targetModel (the first stays) and gives the one fixed rung only when an alias names it", "a clean first look calls one rung once with a first-look request whose deadline is the whole budget", "doubtAndBlock sends denies and doubts to the next rung as a second look carrying each prior verdict; doubt sends doubts only; never sends nothing; an allow is never escalated; the last rung's doubt ends unsure and is flagged could not decide", "a failed first rung sends its calls to the next rung whatever the policy as a first look; a rung that fails alone leaves its class on every call; an unreadable answer is judge_unreadable", "the budget ending during the first rung leaves every call judge_timeout and cancels the rung task; a rung that ignores its deadline and its cancellation cannot hold the ladder", "the budget ending between two rungs after a denial keeps the denial and the doubt with no second look, and replaces a failed rung class with judge_timeout", "no rung gives resolved false; secondLooks is 0 or 1; the 24 tests of AutoModeReviewLadderTests pass"], "modelTier": "frontier"}
+{"files": ["ModelProxy/Services/AutoModeReview/AutoModeReviewLadder.swift", "ModelProxyTests/AutoModeReviewLadderTests.swift"], "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewLadderTests 2>&1 | tail -15", "acceptanceCriteria": ["rungs gives conversationLocal, fastTier, strongTier in that order when every route resolves, drops a rung whose route is nil, merges two rungs with the same baseURL and targetModel (the first stays) and gives the one fixed rung only when an alias names it", "a clean first look calls one rung once with a first-look request whose deadline is the whole budget", "doubtAndBlock sends denies and doubts to the next rung as a second look carrying each prior verdict; doubt sends doubts only; never sends nothing; an allow is never escalated; the last rung's doubt ends unsure and is flagged could not decide", "a failed first rung sends its calls to the next rung whatever the policy as a first look; a rung that fails alone leaves its class on every call; an unreadable answer is judge_unreadable", "the budget ending during the first rung leaves every call judge_timeout and cancels the rung task; a rung that ignores its deadline and its cancellation cannot hold the ladder", "the budget ending between two rungs after a denial keeps the denial and the doubt with no second look, and replaces a failed rung class with judge_timeout", "no rung gives resolved false; secondLooks is 0 or 1; the 25 tests of AutoModeReviewLadderTests pass"], "modelTier": "frontier"}
 ```
 
 ---
