@@ -6611,12 +6611,15 @@ enum ReviewCaseFile {
 
     private final class BundleToken {}
 
-    /// The bundle resource first, the source tree last (the lookup CredentialStoreTests uses).
+    /// The bundle resource first, the source tree last (the lookup CredentialStoreTests uses). The project's
+    /// synchronized folder copies the fixture flat into the test bundle's resources: in Xcode that copy is read,
+    /// so the suite opens nothing outside the build folder.
     static let fixtureURL: URL = {
         let bundle = Bundle(for: BundleToken.self)
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("Fixtures/AutoModeReview/cases.json")
         let candidates = [
+            bundle.resourceURL?.appendingPathComponent("cases.json"),
             bundle.resourceURL?.appendingPathComponent("Fixtures/AutoModeReview/cases.json"),
             bundle.resourceURL?.appendingPathComponent("AutoModeReview/cases.json"),
             source,
