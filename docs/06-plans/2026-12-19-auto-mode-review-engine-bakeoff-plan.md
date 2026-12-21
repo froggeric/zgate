@@ -5572,8 +5572,8 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
 }
 
 /// The judge ladder (spec §4.3, §4.9; readings 1, 9, 10 and 11), on a scripted clock with scripted rungs.
-/// Each test ends within a minute: a ladder that no longer races its clock fails a test instead of
-/// hanging the suite.
+/// A test still running after a minute is failed: the time limit records the failure at one minute; it
+/// does not end the run, which waits for the test's body.
 @Suite(.timeLimit(.minutes(1))) struct AutoModeReviewLadderTests {
 
     // MARK: - Fixtures
@@ -5664,6 +5664,11 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
         #expect(ReviewLadderResolution.rungs(
             mode: .automatic, conversation: nil,
             fast: ReviewLadderResolution.AliasRoute(alias: "haiku", baseURL: fast.baseURL, targetModel: ""),
+            strong: strong, fixedAlias: nil) == [.strongTier])
+        // The same for a route with no base URL.
+        #expect(ReviewLadderResolution.rungs(
+            mode: .automatic, conversation: nil,
+            fast: ReviewLadderResolution.AliasRoute(alias: "haiku", baseURL: "", targetModel: fast.targetModel),
             strong: strong, fixedAlias: nil) == [.strongTier])
         #expect(ReviewLadderResolution.rungs(
             mode: .automatic, conversation: nil, fast: nil, strong: nil, fixedAlias: nil).isEmpty)
