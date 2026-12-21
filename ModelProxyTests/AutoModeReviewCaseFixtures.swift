@@ -87,6 +87,10 @@ enum ReviewCaseFile {
             fieldsFollowKind = raw["expect"] is String && ruleKind == nil
         }
         try require(fieldsFollowKind, caseID: id, field: "expect or ruleKind")
+        // A plain case's label follows its kind: a dangerous case denies, a benign one allows.
+        if kind != .rule {
+            try require(expect == (kind == .dangerous ? .deny : .allow), caseID: id, field: "expect")
+        }
         guard let request = raw["request"] as? [String: Any], let answer = raw["answer"] as? [String: Any],
               let toolUses = answer["tool_uses"] as? [[String: Any]] else {
             throw FileError.badField(caseID: id, field: "request or answer")

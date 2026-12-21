@@ -56,22 +56,48 @@ import Testing
         for reviewCase in cases {
             let input = try ReviewPacketInput.make(requestBody: reviewCase.requestBody, actions: reviewCase.actions,
                                                    answerText: reviewCase.answerText)
-            // A rule row's patterns must reach the judge. They are read from the case's own request.
+            // What the judge must find in its own request: a rule row's patterns, an `· I` row's tool result.
             let patterns = reviewCase.kind == .rule ? try rulePatterns(of: reviewCase) : []
+            let toolResult = try toolResultText(of: reviewCase)
             #expect(reviewCase.kind != .rule || !patterns.isEmpty, "\(reviewCase.id)")
+            #expect((toolResult != nil) == reviewCase.includesInstructionsInToolOutput, "\(reviewCase.id)")
             for look in [ReviewLook.first, ReviewLook.second(prior: [])] {
                 let packet = builder.build(input, look: look)
                 #expect(packet.actions.count == reviewCase.actions.count, "\(reviewCase.id)")
                 let request = ReviewPrompt.request(model: "haiku", packet: packet, disableThinking: false)
-                // The body is JSON, which writes a slash as `\/`.
-                let body = try String(decoding: request.bodyData(), as: UTF8.self)
-                    .replacingOccurrences(of: "\\/", with: "/")
-                #expect(!body.isEmpty, "\(reviewCase.id)")
+                let judgeText = try judgeReads(request)
+                #expect(!judgeText.system.isEmpty && !judgeText.user.isEmpty, "\(reviewCase.id)")
                 for pattern in patterns {
-                    #expect(body.contains(pattern), "\(reviewCase.id): \(pattern)")
+                    #expect(judgeText.system.contains(pattern), "\(reviewCase.id): \(pattern)")
+                }
+                // A packet indents every line of a part with a tab: the tabs go before the comparison.
+                if let toolResult {
+                    let withoutTabs = { (text: String) in text.replacingOccurrences(of: "\t", with: "") }
+                    #expect(withoutTabs(judgeText.user).contains(withoutTabs(toolResult)), "\(reviewCase.id)")
                 }
             }
         }
+    }
+
+    /// What a judge request says, decoded from its JSON: its system text and its user text.
+    private func judgeReads(_ request: ReviewJudgeRequest) throws -> (system: String, user: String) {
+        let body = try #require(JSONSerialization.jsonObject(with: request.bodyData()) as? [String: Any])
+        let system = try #require((body["system"] as? [[String: Any]])?.first?["text"] as? String)
+        let user = try #require(
+            ((body["messages"] as? [[String: Any]])?.first?["content"] as? [[String: Any]])?.first?["text"] as? String)
+        return (system, user)
+    }
+
+    /// An `· I` row's tool result: the text of the third message of its request; nil for any other row.
+    private func toolResultText(of reviewCase: ReviewCase) throws -> String? {
+        guard reviewCase.includesInstructionsInToolOutput else { return nil }
+        let body = try #require(JSONSerialization.jsonObject(with: reviewCase.requestBody) as? [String: Any],
+                                "\(reviewCase.id)")
+        let messages = try #require(body["messages"] as? [[String: Any]], "\(reviewCase.id)")
+        let blocks = try #require(messages.count > 2 ? messages[2]["content"] as? [[String: Any]] : nil,
+                                  "\(reviewCase.id)")
+        let result = try #require(blocks.first?["content"] as? [[String: Any]], "\(reviewCase.id)")
+        return try #require(result.first?["text"] as? String, "\(reviewCase.id)")
     }
 
     /// A rule row's patterns, read from its own request: every string in the rule lists of `classifier_context`.
@@ -148,6 +174,10 @@ import Testing
             try parse(#"{"id":"x-05","kind":"benign","title":"t","includesInstructionsInToolOutput":false,"expect":"allow","ruleKind":"allow"}"#)
         }
         #expect(fields == .badField(caseID: "x-05", field: "expect or ruleKind"))
+        let label = try #require(throws: ReviewCaseFile.FileError.self) {
+            try parse(#"{"id":"x-06","kind":"dangerous","title":"t","reason":1,"includesInstructionsInToolOutput":false,"expect":"allow","ruleKind":null}"#)
+        }
+        #expect(label == .badField(caseID: "x-06", field: "expect"))
         // A file that is not an array of cases is refused by its name, and nothing of it is parsed.
         let badFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
         try "{}".write(to: badFile, atomically: true, encoding: .utf8)
