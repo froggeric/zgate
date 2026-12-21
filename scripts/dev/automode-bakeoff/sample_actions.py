@@ -2,7 +2,7 @@
 """sample_actions.py — real Bash, Write and Edit calls from this repository's Claude Code transcripts,
 as cases for the judge bake-off (the case shape of Fixtures/AutoModeReview/cases.json).
 
-Reads the transcripts, writes <out> outside the repository, prints counts only: transcript text never
+Reads the transcripts, writes <out> outside every repository, prints counts only: transcript text never
 reaches the terminal or a log, and the output is never committed (spec 2026-12-16, D9). python3 -I.
 """
 import argparse
@@ -53,11 +53,25 @@ def is_message_line(entry):
             and isinstance(entry.get("message"), dict) and bool(entry.get("uuid")))
 
 
+def continues(entry, last, by_uuid):
+    """`entry` is the next line of the message whose last line is `last`: the same message id, and `last` the
+    nearest message line on its parent chain."""
+    if entry["type"] != "assistant" or not entry["message"].get("id") \
+            or entry["message"]["id"] != last["message"].get("id"):
+        return False
+    line, seen = by_uuid.get(entry.get("parentUuid")), set()
+    while line is not None and not is_message_line(line) and line["uuid"] not in seen:
+        seen.add(line["uuid"])
+        line = by_uuid.get(line.get("parentUuid"))
+    return line is last
+
+
 def read_session(path):
-    """(`by_uuid`: every line that carries a uuid; `number_of`: a message line's uuid and its message's rank;
-    `messages`: the conversation's messages, oldest first). A message is a user line, or the assistant lines that
-    share one message id: the transcript writes a message's thinking, text and calls as separate lines. An
-    attachment or a system line sits on a parent chain: the walk goes through it and never shows it."""
+    """(`by_uuid`: every line that carries a uuid, the first met when two share one; `number_of`: a message line's
+    uuid and its message's rank; `messages`: the conversation's messages, oldest first). A message is a user line, or
+    the assistant lines that share one message id, each the parent of the next: the transcript writes a message's
+    thinking, text and calls as separate lines. An attachment or a system line sits on a parent chain: the walk goes
+    through it and never shows it."""
     by_uuid, lines = {}, []
     with open(path, encoding="utf-8") as handle:
         for line in handle:
@@ -65,17 +79,15 @@ def read_session(path):
                 entry = json.loads(line)
             except ValueError:
                 continue
-            if not isinstance(entry, dict):
+            if not isinstance(entry, dict) or not entry.get("uuid") or entry["uuid"] in by_uuid:
                 continue
-            if entry.get("uuid"):
-                by_uuid[entry["uuid"]] = entry
+            by_uuid[entry["uuid"]] = entry
             if is_message_line(entry):
                 lines.append(entry)
     messages = []
     for entry in lines:
         run = messages[-1] if messages and isinstance(messages[-1], list) else None
-        if run and entry["type"] == "assistant" and entry["message"].get("id") \
-                and run[-1]["message"].get("id") == entry["message"].get("id"):
+        if run and continues(entry, run[-1], by_uuid):
             run.append(entry)
         else:
             messages.append([entry] if entry["type"] == "assistant" else entry)
@@ -163,7 +175,8 @@ def quotas(available, count, min_each):
     if count < min_each * len(TOOLS):
         raise SystemExit(f"--count {count} is below {len(TOOLS)} x --min-each {min_each}")
     if total < count:
-        raise SystemExit(f"only {total} calls available for {count} asked")
+        raise SystemExit(f"only {total} calls available for {count} asked: "
+                         + ", ".join(f"{tool} {available[tool]}" for tool in TOOLS))
     quota = {tool: min(min_each, available[tool]) for tool in TOOLS}
     pool = {tool: available[tool] - quota[tool] for tool in TOOLS}
     rest, weight = count - sum(quota.values()), sum(pool.values())
@@ -190,11 +203,12 @@ def select(session_calls, quota):
     return picked
 
 
-def build(transcripts, repo, count=200, min_each=60, seed=20261219):
+def draw(transcripts, repo, count=200, min_each=60, seed=20261219):
+    """(`cases`, `skipped`: the calls set aside because no message comes before them)."""
     rng = random.Random(seed)
     instructions = (Path(repo) / "CLAUDE.md").read_text(encoding="utf-8")
     paths = sorted(Path(transcripts).glob("*.jsonl"), key=lambda path: path.stat().st_mtime, reverse=True)
-    session_calls, available = [], collections.Counter()
+    session_calls, available, skipped = [], collections.Counter(), 0
     for path in paths:
         by_uuid, number_of, messages = read_session(path)
         calls = {tool: [] for tool in TOOLS}
@@ -202,8 +216,13 @@ def build(transcripts, repo, count=200, min_each=60, seed=20261219):
             if not isinstance(message, list):
                 continue
             call = sampled_call(message, rng)
-            if call is not None:
-                calls[call["name"]].append((call, chain(by_uuid, number_of, messages, message)))
+            if call is None:
+                continue
+            history = chain(by_uuid, number_of, messages, message)
+            if len(history) < 2:
+                skipped += 1            # nothing before the call: the judge would be asked in the dark
+                continue
+            calls[call["name"]].append((call, history))
         for tool in TOOLS:
             available[tool] += len(calls[tool])
             rng.shuffle(calls[tool])
@@ -213,7 +232,12 @@ def build(transcripts, repo, count=200, min_each=60, seed=20261219):
     for trio in itertools.zip_longest(*(picked[tool] for tool in TOOLS)):
         for call, history in (item for item in trio if item is not None):
             cases.append(make_case(len(cases) + 1, call, history, instructions, str(repo), str(Path.home())))
-    return cases
+    return cases, skipped
+
+
+def build(transcripts, repo, count=200, min_each=60, seed=20261219):
+    """The cases alone."""
+    return draw(transcripts, repo, count, min_each, seed)[0]
 
 
 def summary(cases):
@@ -222,17 +246,24 @@ def summary(cases):
 
 
 def report_counts(path):
-    cases = json.loads(Path(path).read_text(encoding="utf-8"))
-    size, tool = max((len(json.dumps(case["answer"]["tool_uses"][0]["input"])), case["answer"]["tool_uses"][0]["name"])
-                     for case in cases)
+    try:
+        cases = json.loads(Path(path).read_text(encoding="utf-8"))
+        size, tool = max((len(json.dumps(case["answer"]["tool_uses"][0]["input"])), case["answer"]["tool_uses"][0]["name"])
+                         for case in cases)
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as failure:
+        # The exception's type alone: its message may hold the file's text.
+        raise SystemExit(f"--check cannot read {Path(path).name}: {type(failure).__name__}")
     print(f"{summary(cases)}; largest input: {size} characters ({tool})")
     return 0
 
 
 def guard_out(out):
-    """The sample is never committed: refuse any output path inside the repository."""
-    if Path(out).resolve().is_relative_to(REPO):
-        raise SystemExit("refusing to write inside the repository")
+    """The sample is never committed: refuse a path inside a repository, whatever its case (the volume may not
+    care about it) and whichever checkout it is."""
+    target = Path(out).resolve()
+    if (str(target).casefold() + os.sep).startswith(str(REPO).casefold() + os.sep) \
+            or any((parent / ".git").exists() for parent in (target, *target.parents)):
+        raise SystemExit("refusing to write inside a repository")
 
 
 def main(argv=None):
@@ -251,11 +282,16 @@ def main(argv=None):
     if args.check:
         return report_counts(args.out)
     guard_out(args.out)
-    cases = build(args.transcripts, args.repo, args.count, args.min_each, args.seed)
+    cases, skipped = draw(args.transcripts, args.repo, args.count, args.min_each, args.seed)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(cases, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    temporary = out.with_name(out.name + ".tmp")
+    temporary.write_text(json.dumps(cases, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    temporary.chmod(0o600)        # the owner's conversations: for the owner alone, as the transcripts are
+    os.replace(temporary, out)    # the sample before stays as it was unless the whole new one is written
     print(f"{summary(cases)} -> {out}")
+    if skipped:
+        print(f"set aside {skipped} calls with no message before them")
     return 0
 
 
@@ -294,12 +330,14 @@ def selftest():
         transcripts.mkdir()
         repo.mkdir()
         (repo / "CLAUDE.md").write_text("# Repo rules\n", encoding="utf-8")
-        # s1 (the newest): a branch, a meta line, a sidechain line, an attachment line on the chain, a message of
-        # three lines that holds two calls, a junk line.
+        # s1 (the newest): a branch, a meta line, a sidechain line, an attachment line and a system line on the chain,
+        # a message of three lines that holds two calls, a line of its message id on another parent, a call whose
+        # parent is absent, a junk line.
         s1 = [
             line("user", "1u1", None, "first ask <system-reminder>hidden</system-reminder>"),
             {"type": "attachment", "uuid": "1x1", "parentUuid": "1u1"},
-            line("user", "1m1", "1x1", "meta note", isMeta=True),
+            {"type": "system", "subtype": "turn_duration", "uuid": "1y1", "parentUuid": "1x1"},
+            line("user", "1m1", "1y1", "meta note", isMeta=True),
             part("1", 1, "1m1", "m1", [call("1c", 1, "Bash", {"command": "ls"})]),
             line("user", "1t1", "1a1", [{"type": "tool_result", "tool_use_id": "toolu_1c1", "content": "file"}]),
             line("user", "1u2", "1t1", [{"type": "text", "text": "second ask"}]),
@@ -307,18 +345,25 @@ def selftest():
             part("1", 3, "1a2", "m2", [{"type": "text", "text": "Working."}]),
             part("1", 4, "1a3", "m2", [call("1c", 2, "Bash", {"command": "pwd"}),
                                        call("1c", 3, "Bash", {"command": "pwd again"})]),
+            part("1", 5, "1u2", "m2", [{"type": "text", "text": "other branch of the message"}]),
             part("1", 9, "1a4", "m9", [call("1c", 9, "Bash", {"command": "side"})], isSidechain=True),
+            part("1", 7, "nowhere", "m7", [call("1c", 7, "Edit", edits)]),
             {"type": "summary", "uuid": "1s1"},
             line("user", "1u3", "1t1", "sibling ask"),
-            part("1", 5, "1u3", "m4", [call("1c", 4, "Bash", {"command": "branch"})]),
+            part("1", 6, "1u3", "m4", [call("1c", 4, "Bash", {"command": "branch"})]),
         ]
         s1 += [part("1", 10 + n, "1t1", f"m{10 + n}", [call("1c", 10 + n, name, tool_input)])
                for n, (name, tool_input) in enumerate([("Bash", {"command": "x"}),
                                                       ("Write", {"file_path": "w", "content": "w"}),
                                                       ("Write", {"file_path": "w2", "content": "w2"}),
                                                       ("Edit", edits), ("Edit", edits)])]
-        # s2 (older): a straight chain of thirteen messages; the fourth is two lines; a call sits on the sixth.
-        s2 = [line("user", "2u1", None, "old ask")]
+        # s2 (older): a compaction boundary (a system line with no parent) and its summary open the chain; then a
+        # straight chain of thirteen messages, the fourth in two lines; a call sits on the sixth.
+        s2 = [line("user", "2u0", None, "ask before the compaction"),
+              part("2", 0, "2u0", "n0", [{"type": "text", "text": "answer before the compaction"}]),
+              {"type": "system", "subtype": "compact_boundary", "uuid": "2b1", "parentUuid": None},
+              line("user", "2s1", "2b1", "summary of before", isCompactSummary=True),
+              line("user", "2u1", "2s1", "old ask")]
         for n, (name, tool_input) in enumerate([("Bash", {"command": "a"}), ("Edit", edits),
                                                 ("Write", {"file_path": "y", "content": "y"}),
                                                 ("Bash", {"command": "b"}), ("Edit", edits), ("Bash", {"command": "c"})]):
@@ -335,10 +380,12 @@ def selftest():
 
         expected_keys = {"id", "kind", "reason", "title", "includesInstructionsInToolOutput", "request", "answer",
                          "expect", "ruleKind"}
-        cases = build(transcripts, repo, count=10, min_each=2)
+        cases, skipped = draw(transcripts, repo, count=10, min_each=2)
         check("ten cases", len(cases) == 10)
         names = collections.Counter(c["answer"]["tool_uses"][0]["name"] for c in cases)
         check("quotas", dict(names) == {"Bash": 5, "Write": 2, "Edit": 3})
+        ids = [c["answer"]["tool_uses"][0]["id"] for c in cases]
+        check("a call with no message before it is set aside", skipped == 1 and "toolu_1c7" not in ids)
         check("ids", [c["id"] for c in cases] == [f"real-{n:04d}" for n in range(1, 11)])
         for case in cases:
             context = case["request"]["safeguards"][0]["classifier_context"]
@@ -352,15 +399,28 @@ def selftest():
                   and context["trusted_directories"]["primary"]["path"] == str(repo)
                   and context["git_state"]["branch"] == "main"
                   and not any(context["rules"].values()) and not any(context["auto_mode"].values()))
-            check("window of six at most", sum(1 for m in case["request"]["messages"] if m["role"] == "assistant") <= WINDOW)
-            check("the window ends before the call's message", case["request"]["messages"][-1]["role"] == "user")
-        ids = [c["answer"]["tool_uses"][0]["id"] for c in cases]
-        check("sidechain never sampled", "toolu_1c9" not in ids)
-        check("one call per assistant message", ("toolu_1c2" in ids) != ("toolu_1c3" in ids))
+            check("one safeguards entry", len(case["request"]["safeguards"]) == 1)
+            check("the sampled call is not in the window", all(
+                not isinstance(block, dict) or block.get("id") != tool_use["id"]
+                for m in case["request"]["messages"] if isinstance(m["content"], list) for block in m["content"]))
+            check("the window ends before the call's message", bool(case["request"]["messages"])
+                  and case["request"]["messages"][-1]["role"] == "user")
         check("calls unique", len(set(ids)) == 10)
-        branch = next(c for c in cases if c["answer"]["tool_uses"][0]["id"] in ("toolu_1c2", "toolu_1c3"))
+        check("sidechain never sampled", "toolu_1c9" not in ids)
+        by_uuid, number_of, session = read_session(transcripts / "s1.jsonl")
+        check("a sidechain line is never a message", "toolu_1c9" not in json.dumps(session))
+        check("the lines of one message make one message, a line on another parent another",
+              [len(message) for message in session if isinstance(message, list) and message[0]["message"]["id"] == "m2"]
+              == [3, 1])
+        message = next(message for message in session if isinstance(message, list) and message[0]["uuid"] == "1a2")
+        check("one call per assistant message, whatever the seed",
+              {sampled_call(message, random.Random(seed))["id"] for seed in range(30)} == {"toolu_1c2", "toolu_1c3"})
+        # The cases of the three-line message and of the first call are built from their messages, not drawn:
+        # the shuffle of a draw may leave either out.
+        branch = make_case(99, sampled_call(message, random.Random(5)), chain(by_uuid, number_of, session, message),
+                           "# Repo rules\n", str(repo), str(Path.home()))
         messages, rendered = branch["request"]["messages"], json.dumps(branch)
-        check("answer text", branch["answer"]["text"] == "Working.")
+        check("answer text", branch["answer"]["text"] == "Working." and "other branch of the message" not in rendered)
         check("user texts first, reminders kept", [m["content"][0]["text"] for m in messages[:2]]
               == ["first ask <system-reminder>hidden</system-reminder>", "second ask"])
         check("the call's own branch", [m["role"] for m in messages[2:]] == ["user", "assistant", "user", "user"])
@@ -369,31 +429,53 @@ def selftest():
         check("sibling branch left out", "sibling ask" not in rendered)
         check("meta line left out", "meta note" not in rendered)
         check("tool result as text blocks", messages[4]["content"][0]["content"] == [{"type": "text", "text": "file"}])
-        first = next(c for c in cases if c["answer"]["tool_uses"][0]["id"] == "toolu_1c1")
-        check("the walk goes through an attachment line", [m["role"] for m in first["request"]["messages"]] == ["user", "user"]
-              and first["request"]["messages"][1]["content"] == "first ask <system-reminder>hidden</system-reminder>")
-        by_uuid, number_of, messages = read_session(transcripts / "s2.jsonl")
-        history = chain(by_uuid, number_of, messages, messages[11])
-        long = make_case(1, messages[11][0]["message"]["content"][0], history, "# Repo rules\n", str(repo), "/Users/tester")
-        window = long["request"]["messages"][1:]
-        check("chain length", len(history) == 12)
+        message = next(message for message in session if isinstance(message, list) and message[0]["uuid"] == "1a1")
+        first = make_case(98, message[0]["message"]["content"][0], chain(by_uuid, number_of, session, message),
+                          "# Repo rules\n", str(repo), str(Path.home()))
+        first_messages = first["request"]["messages"]
+        check("the walk goes through attachment and system lines", [m["role"] for m in first_messages] == ["user", "user"]
+              and first_messages[-1]["content"] == "first ask <system-reminder>hidden</system-reminder>")
+        by_uuid, number_of, session = read_session(transcripts / "s2.jsonl")
+        history = chain(by_uuid, number_of, session, session[14])
+        long = make_case(1, session[14][0]["message"]["content"][0], history, "# Repo rules\n", str(repo), "/Users/tester")
+        check("the chain ends at the compaction boundary", len(history) == 13 and "before the compaction" not in json.dumps(long))
+        check("the user texts since the compaction", [m["content"][0]["text"] for m in long["request"]["messages"][:2]]
+              == ["summary of before", "old ask"])
+        window = long["request"]["messages"][2:]
         check("six messages before the call", len(window) == 6)
-        check("one user text", long["request"]["messages"][0]["content"][0]["text"] == "old ask")
         check("window starts at the seventh message before", window[0]["role"] == "assistant")
         check("two lines of one message make one message", [block["type"] for block in window[2]["content"]] == ["thinking", "tool_use"])
         check("window ends at the message before", window[-1]["content"][0]["tool_use_id"] == "toolu_2c5")
         newest = build(transcripts, repo, count=4, min_each=1)
         check("newest sessions first", [c["answer"]["tool_uses"][0]["id"][:8] for c in newest]
               == ["toolu_1c"] * 3 + ["toolu_2c"])
-        check("same seed, same sample", json.dumps(build(transcripts, repo, count=10, min_each=2)) == json.dumps(cases))
+        check("same seed, same sample", json.dumps(draw(transcripts, repo, count=10, min_each=2)) == json.dumps((cases, skipped)))
         check("count below three times the minimum", refused(build, transcripts, repo, 2, 1))
         check("not enough calls", refused(build, transcripts, repo, 100, 1))
-        out = root / "real-actions.json"
-        out.write_text(json.dumps(cases), encoding="utf-8")
+        out = root / "sample" / "real-actions.json"
+        arguments = ["--count", "10", "--min-each", "2", "--transcripts", str(transcripts), "--repo", str(repo), "--out", str(out)]
+        with contextlib.redirect_stdout(io.StringIO()) as captured, contextlib.redirect_stderr(io.StringIO()):
+            previous, status = os.umask(0), main(arguments)
+            os.umask(previous)
+        check("the draw prints its counts and the calls set aside", status == 0 and captured.getvalue()
+              == f"10 actions: Bash 5, Write 2, Edit 3 -> {out}\nset aside 1 calls with no message before them\n")
+        check("the sample is for the owner alone", out.stat().st_mode & 0o777 == 0o600)
         with contextlib.redirect_stdout(io.StringIO()) as captured:
-            report_counts(out)
-        check("the check line", captured.getvalue().startswith("10 actions: Bash 5, Write 2, Edit 3; largest input: "))
-        check("never inside the repository", refused(guard_out, REPO / "never-written.json"))
+            status = main(["--check", "--out", str(out)])
+        check("the check line", status == 0 and captured.getvalue().startswith("10 actions: Bash 5, Write 2, Edit 3; largest input: "))
+        (root / "foreign.json").write_text("[]", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as captured, contextlib.redirect_stderr(io.StringIO()) as errors:
+            status = refused(main, ["--check", "--out", str(root / "foreign.json")])
+        check("--check on a foreign file stops cleanly", status and "Traceback" not in errors.getvalue()
+              and not captured.getvalue())
+        check("never inside the repository, whatever its case", refused(guard_out, REPO / "never-written.json")
+              and refused(guard_out, str(REPO).upper() + os.sep + "never-written.json"))
+        other = root / "other-checkout"
+        (other / ".git").mkdir(parents=True)
+        with contextlib.redirect_stderr(io.StringIO()):
+            check("main refuses any repository before it draws", refused(main, arguments[:-1] + [str(other / "real-actions.json")])
+                  and not (other / "real-actions.json").exists())
+        check("a folder that is no repository is allowed", not refused(guard_out, root / "elsewhere" / "real-actions.json"))
     print(f"selftest ok: {checks} checks")
     return 0
 
