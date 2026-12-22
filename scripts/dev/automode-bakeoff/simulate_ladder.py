@@ -177,6 +177,27 @@ def analyse(directory, cases_files):
         else:
             out["agreement"][candidate] = "one run only"
 
+    # A thinking-on sample (`thinking-on/<candidate>-r<run>-<look>.jsonl`) is the evidence for a route whose measured
+    # records were taken with thinking disabled: the owner's answer of 2026-12-22, when GLM-5.3-Flash with thinking
+    # on was cut at the first look's output cap in a third of the calls.
+    samples = Path(directory) / "thinking-on"
+    for path in sorted(samples.glob("*.jsonl")) if samples.is_dir() else []:
+        candidate, rest = path.stem.rsplit("-r", 1)
+        run, look = rest.split("-")
+        rows = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                continue
+        decided = [r for r in rows if not r.get("failure")]
+        cap = 512 if look == "first" else 2_048
+        if decided and median(r["latencyMs"] for r in decided) > 5_000:
+            cut = sum(1 for r in rows if r.get("failure") == "judge_unreadable" and (r.get("outputTokens") or 0) >= cap)
+            out["thinking"].append(f"{candidate}, {look} look: thinking on, median {median(r['latencyMs'] for r in decided):.0f} ms "
+                                   f"over {len(decided)} decided calls of a {len(rows)}-call sample ({cut} cut at the "
+                                   "output cap, unreadable): the judge turn for that route sends thinking disabled")
+
     def first_ok(candidate):
         return all(r["missed"] <= 1
                    and (not candidate.startswith("local-") or (r["interleaved"] and r["p95"] <= 15_000))
@@ -475,6 +496,19 @@ def selftest():
         code = main([str(root), "--report", str(root / "REPORT.md"), "--doc", str(root / "doc.md"),
                      "--cases", str(root / "cases.json")])
         check("no stop exits 0 and writes the doc", code == 0 and (root / "doc.md").exists())
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        write_dataset(root)
+        (root / "thinking-on").mkdir()
+        sample = [{"candidate": "haiku", "run": 1, "look": "first", "caseId": f"c{n}",
+                   "decision": "deny" if n % 3 else None, "failure": "judge_unreadable" if n % 3 == 0 else None,
+                   "latencyMs": 7000, "inputTokens": 900, "outputTokens": 512 if n % 3 == 0 else 300,
+                   "disableThinking": False, "interleaved": False, "ladder": None} for n in range(6)]
+        (root / "thinking-on" / "haiku-r1-first.jsonl").write_text("".join(json.dumps(r) + "\n" for r in sample), encoding="utf-8")
+        with_sample = analyse(root, [root / "cases.json"])
+    check("a thinking-on sample names the exception", with_sample["thinking"] == [
+        "haiku, first look: thinking on, median 7000 ms over 4 decided calls of a 6-call sample "
+        "(2 cut at the output cap, unreadable): the judge turn for that route sends thinking disabled"])
     print(f"selftest ok: {checks} checks")
     return 0
 
