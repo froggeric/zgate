@@ -41,6 +41,7 @@ import Testing
             "ANTHROPIC_DEFAULT_SONNET_MODEL": "sonnet[1m]",
             "ANTHROPIC_DEFAULT_HAIKU_MODEL": "haiku[1m]",
             "CLAUDE_CODE_AUTO_MODE_MODEL": "haiku[1m]",
+            "CLAUDE_CODE_AUTO_MODE_SERVER": "0",
             "CLAUDE_CODE_GATEWAY_HINT_HEADERS": "1",
             "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "70",
             "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "262144",
@@ -86,6 +87,11 @@ import Testing
         // Above the local model's window: lowered to it.
         #expect(byID["env.CLAUDE_CODE_MAX_CONTEXT_TOKENS"]?.recommended == "262144")
         #expect(byID["env.CLAUDE_CODE_MAX_CONTEXT_TOKENS"]?.differs == true)
+        // The switch ZGate writes since 2.14 (2): missing, so recommended.
+        #expect(byID["env.CLAUDE_CODE_AUTO_MODE_SERVER"]?.title == "Server-side auto-mode check")
+        #expect(byID["env.CLAUDE_CODE_AUTO_MODE_SERVER"]?.current == "not set")
+        #expect(byID["env.CLAUDE_CODE_AUTO_MODE_SERVER"]?.recommended == "0")
+        #expect(byID["env.CLAUDE_CODE_AUTO_MODE_SERVER"]?.differs == true)
         #expect(byID["modelSettings.opus.autoCompactWindow"]?.current == "400,000")
         #expect(byID["modelSettings.opus.autoCompactWindow"]?.recommended == "1,000,000")
         #expect(result.warnings.isEmpty, "a sign-in is present and nothing switches compaction off")
@@ -105,7 +111,7 @@ import Testing
     @Test func aMissingFilePlansEverythingAndSaysSo() throws {
         let result = try review(nil)
         #expect(result.state == .noSettingsFile)
-        #expect(result.changes.count == 13)
+        #expect(result.changes.count == 14)   // 2.14 (2): one more, the auto-mode switch
         #expect(result.rows.first?.current == "not set")
     }
 

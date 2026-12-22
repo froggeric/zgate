@@ -66,6 +66,7 @@ import Testing
             "set env.ANTHROPIC_DEFAULT_SONNET_MODEL",
             "set env.ANTHROPIC_DEFAULT_HAIKU_MODEL",
             "set env.CLAUDE_CODE_AUTO_MODE_MODEL",
+            "set env.CLAUDE_CODE_AUTO_MODE_SERVER",
             "set env.CLAUDE_CODE_GATEWAY_HINT_HEADERS",
             "set env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE",
             "set env.ANTHROPIC_CUSTOM_MODEL_OPTION",
@@ -93,6 +94,29 @@ import Testing
         #expect(lines.contains("rename modelSettings.glm-5.4"))
     }
 
+    @Test func theSwitchIsWrittenAsAStringOnlyWhenTheFileDiffers() throws {
+        let key = ["env", "CLAUDE_CODE_AUTO_MODE_SERVER"]
+        func withSwitch(_ value: String) -> String {
+            Self.today.replacingOccurrences(
+                of: "\"ANTHROPIC_DEFAULT_HAIKU_MODEL\": \"glm-5.3-flash[1m]\",",
+                with: "\"ANTHROPIC_DEFAULT_HAIKU_MODEL\": \"glm-5.3-flash[1m]\",\n    \"CLAUDE_CODE_AUTO_MODE_SERVER\": \"\(value)\",")
+        }
+        func change(_ text: String) throws -> ClaudeSettingsChange? {
+            ClaudeSetupPlanner.changes(for: try node(text), recommendation: Self.recommended)
+                .first { $0.path == key }
+        }
+        // Missing, or left on: set to 0. Already off: left alone.
+        #expect(try change(Self.today)?.previous == nil)
+        let set = try #require(try change(withSwitch("1")))
+        #expect(set.previous == "1" && set.value == "0" && set.number == false)
+        #expect(try change(withSwitch("0")) == nil)
+        // Applied, the file carries it as a string, not a number.
+        var root = try node(withSwitch("1"))
+        ClaudeSetupPlanner.apply(
+            ClaudeSetupPlanner.changes(for: root, recommendation: Self.recommended), to: &root)
+        #expect(root.value(at: key)?.text == "0")
+    }
+
     @Test func theFileAfterwards() throws {
         var root = try node(Self.today)
         ClaudeSetupPlanner.apply(
@@ -107,6 +131,7 @@ import Testing
             "ANTHROPIC_DEFAULT_SONNET_MODEL": "sonnet[1m]",
             "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "262144",
             "CLAUDE_CODE_AUTO_MODE_MODEL": "haiku[1m]",
+            "CLAUDE_CODE_AUTO_MODE_SERVER": "0",
             "CLAUDE_CODE_GATEWAY_HINT_HEADERS": "1",
             "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "70",
             "ANTHROPIC_CUSTOM_MODEL_OPTION": "local"
@@ -231,7 +256,7 @@ import Testing
 
     @Test func anEmptyFileGetsEveryManagedKey() throws {
         let changes = ClaudeSetupPlanner.changes(for: try node("{}"), recommendation: Self.recommended)
-        #expect(summary(changes).filter { $0.hasPrefix("set env.") }.count == 9)
+        #expect(summary(changes).filter { $0.hasPrefix("set env.") }.count == 10)   // 2.14 (2): one more, the auto-mode switch
         #expect(summary(changes).filter { $0.hasSuffix("autoCompactWindow") }.count == 4)
         #expect(!summary(changes).contains { $0.hasPrefix("remove") || $0.hasPrefix("rename") || $0.hasPrefix("copy") })
     }

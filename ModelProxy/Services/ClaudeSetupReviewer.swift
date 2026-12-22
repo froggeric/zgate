@@ -120,6 +120,7 @@ enum ClaudeSetupReviewer {
             env("ANTHROPIC_DEFAULT_\(role.uppercased())_MODEL", "\(role.capitalized) tier", recommended: id)
         }
         env("CLAUDE_CODE_AUTO_MODE_MODEL", "Auto-mode model", recommended: recommendation.haikuID)
+        env("CLAUDE_CODE_AUTO_MODE_SERVER", "Server-side auto-mode check", recommended: "0")
         env("CLAUDE_CODE_GATEWAY_HINT_HEADERS", "Gateway hint headers", recommended: "1")
         env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "Compaction percentage",
             recommended: String(recommendation.compactPercent))

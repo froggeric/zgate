@@ -114,6 +114,11 @@ struct ClaudeSetupSection: View {
                  + "Window and compaction behaviour measured on Claude Code 2.1.323.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+            Text("Server-side auto-mode check: on ZGate's relay and off-peak routes it gets no answer, so it is "
+                 + "recommended off (0): Claude Code then judges auto mode itself, on the auto-mode model. "
+                 + "Claude Code 2.1.352 says 0 stops working on 16 February 2027.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
         .task(id: reviewKey) {
             await model.refresh(context: ClaudeSetupModel.Context.from(

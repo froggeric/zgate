@@ -216,6 +216,11 @@ enum ClaudeSetupPlanner {
             set("ANTHROPIC_DEFAULT_\(role.uppercased())_MODEL", to: id) { $0 == id }
         }
         set("CLAUDE_CODE_AUTO_MODE_MODEL", to: recommendation.haikuID) { $0 == recommendation.haikuID }
+        // 0 has Claude Code judge auto mode with its own classifier: behind ZGate the
+        // server-side check gets no verdict (ProxyForwarder strips `safeguards`), and
+        // 2.1.352 has no classifier of its own without the switch. A bridge: the client
+        // says the switch stops working on 2027-02-16.
+        set("CLAUDE_CODE_AUTO_MODE_SERVER", to: "0") { $0 == "0" }
         set("CLAUDE_CODE_GATEWAY_HINT_HEADERS", to: "1") { $0 == "1" }
         set("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", to: String(recommendation.compactPercent)) {
             $0 == String(recommendation.compactPercent)

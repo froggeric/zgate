@@ -444,9 +444,11 @@ enum ProxyForwarder {
         // it is the broken pair the gateway protocol warns about — an
         // upstream 400 while it rides makes Claude Code blame the safety-check
         // request and deny every auto-mode tool use for the conversation.
-        // Dropping the field with its header keeps the client on its
-        // documented local-classifier fallback (no `safeguard_results` in
-        // relay responses either way).
+        // Dropping the field with its header leaves Claude Code without a
+        // server verdict. At CLAUDE_CODE_AUTO_MODE_SERVER=0 it runs its own
+        // classifier; without the switch, 2.1.352 refuses every action that
+        // needs a check (auto_mode_unchecked: no_check_in_session). No
+        // `safeguard_results` rides in relay responses either way.
         if target.vendorKind == .relay {
             let strippedBody = Self.stripSafeguardsField(in: forwardBodyData)
             if strippedBody.count != forwardBodyData.count {
