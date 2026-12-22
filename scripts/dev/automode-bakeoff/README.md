@@ -62,8 +62,9 @@ the loop and the engine by their recorded pids; then per relay candidate, throug
   `0600`. They hold the judges' reasons, including for real actions: they stay in the bake-off directory and are
   never committed.
 - A second measurement of a candidate uses its own directory (`ZG_BENCH_BAKEOFF_DIR` for the scripts,
-  `TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR` for the suite), because a recorded line is never run again.
+  `TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR` for the suite), because a final recorded line is never run again.
 - Splash's Messages route answers a request without `thinking` without thinking (its dialect reads an absent
   field as off): `disableThinking` changes nothing for the two local candidates.
 - The suite opens the directory's files from the Xcode test host. Where that directory sits on an external
   volume, the ad-hoc signed debug host raises macOS's consent dialog at its first open, once per relink: the
+  owner answers it, and it is never worked around.
