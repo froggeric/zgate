@@ -28,3 +28,36 @@ Work files stay outside the repository, in the bake-off directory: `$ZG_BENCH_BA
 - The output holds the owner's own conversations: it is written for the owner alone (mode `0600`), in place of
   the sample before it only once complete, and never committed. The directory is outside every repository, so
   nothing is added to `.gitignore`; the script refuses a path inside a repository, whatever its case.
+
+## The bake-off day
+
+Order, every step a checkbox in the plan (Task 12): with no engine and no benchmark arm running,
+`build-for-testing`; print the four plans and ask the owner; then per local candidate start the engine
+(`engine.py`), wait for `/status`, start `load_loop.py`, run `test-without-building` for both runs, and stop
+the loop and the engine by their recorded pids; then per relay candidate, through the running ZGate,
+`test-without-building` for both runs.
+
+- `engine.py start|wait|status|stop local-q4|local-q38`: one isolated engine on a benchmark port above the
+  harness's own (19290, 19291), the harness's command with `--max-context 32768` and no mmproj; its pid is
+  recorded in `<dir>/run/<candidate>.pid` and `stop` kills exactly that process group.
+- `load_loop.py http://127.0.0.1:<port> --log <dir>/load/<candidate>.jsonl`: a 2,000-token prompt and 256
+  decoded tokens, back to back, through `benchlib.http`, so the local latency is measured while a
+  conversation runs on the same engine. `kill -TERM` stops it; it prints its tally.
+- `<dir>/config.json` names the candidate the suite measures. The measuring suite runs only when the test host
+  is given the directory: `TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=<dir>` on the `xcodebuild` line (xcodebuild hands
+  the test host only what carries the prefix `TEST_RUNNER_`); without it the suite is skipped, whatever the
+  directory holds. The config exists only between the owner's go-ahead and the end of the run (afterwards it
+  is `config.done.json`).
+- `TEST_RUNNER_ZG_BENCH_BAKEOFF_PLAN_ONLY=1` prints the plan and sends nothing: the calls still to make per run
+  and look, and their bytes of request (tokens are a quarter to a third of them). A candidate is finished when
+  its plan prints `0 calls`.
+- Results: `<dir>/results/<candidate>-r<run>-<first|second>.jsonl`, one JSON line per judge call, files created
+  `0600`. They hold the judges' reasons, including for real actions: they stay in the bake-off directory and are
+  never committed.
+- A second measurement of a candidate uses its own directory (`ZG_BENCH_BAKEOFF_DIR` for the scripts,
+  `TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR` for the suite), because a recorded line is never run again.
+- Splash's Messages route answers a request without `thinking` without thinking (its dialect reads an absent
+  field as off): `disableThinking` changes nothing for the two local candidates.
+- The suite opens the directory's files from the Xcode test host. Where that directory sits on an external
+  volume, the ad-hoc signed debug host raises macOS's consent dialog at its first open, once per relink: the
+  owner answers it, and it is never worked around.
