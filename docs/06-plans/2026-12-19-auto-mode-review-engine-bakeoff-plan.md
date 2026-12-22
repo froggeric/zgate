@@ -7656,7 +7656,9 @@ git commit -m "test(auto-mode): the real-action sampler"
 
 > **USER-ORDERED GATE — NON-SKIPPABLE.** This task was requested by the user in the current conversation. It MUST NOT be closed by walking around it, by declaring it "verified inline", or by substituting a cheaper check. Close only after every item in `acceptanceCriteria` has been re-validated independently, with output captured.
 
-**Deferred decision (owner):** the go-ahead for the bake-off run, with the printed call count and token estimate. It is open because the spec fixes the candidates and "twice each" but not when the relay is spent against the weekly reset, and the two local candidates need the GPU.
+**Deferred decision (owner):** the go-ahead for the bake-off run, with the printed call count and request size. It is open because the spec fixes the candidates and "twice each" but not when the relay is spent against the weekly reset, and the two local candidates need the GPU.
+
+**The consent dialog (the owner's machine):** the measuring suite opens its config and its case files in the bake-off directory, which sits on the external volume. The Xcode test host is the ad-hoc signed debug app: its first `open()` of a file there raises macOS's consent dialog, once per relink of the host (seen on Task 10, 2026-12-21). The owner is present at the gate and answers it; nothing is ever done to work it around, and a run that hangs is sampled by pid (`review/run-suite-sampled.sh`) before the code is suspected. The discovery of the suites touches no file: without `TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR` the measuring suite is skipped before any path is looked at.
 
 **Files:**
 - Create: `ModelProxyTests/AutoModeReviewBakeoffTests.swift` (two suites: `AutoModeReviewBakeoffConfigTests`, which always runs, and `AutoModeReviewBakeoffRunner`, `.disabled("…", !BakeoffConfig.isPresent)`)
@@ -7666,17 +7668,17 @@ git commit -m "test(auto-mode): the real-action sampler"
 - Depends on: Tasks 3, 5, 6 and 7 (`ReviewPacketInput`, `ReviewLook`, `ReviewPacketBuilder`, `ReviewPrompt`, `ReviewAnswerParser`), Task 10 (`ReviewCase`, `ReviewCaseFile`), Task 11 (`real-actions.json`).
 
 **Acceptance Criteria:**
-- [ ] With no `config.json`: `AutoModeReviewBakeoffConfigTests` passes (7 tests) and `AutoModeReviewBakeoffRunner` is reported skipped; nothing is sent
+- [ ] Without `TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR`, or with a directory that holds no `config.json`: `AutoModeReviewBakeoffConfigTests` passes (7 tests) and `AutoModeReviewBakeoffRunner` is reported skipped; nothing is sent and no file is opened
 - [ ] `BakeoffConfig.load`/`parse` reads a config and rejects an unknown candidate, `runs` outside 1...2 and `concurrency` outside 1...2
 - [ ] Every judge call is built by `ReviewPacketInput.make`, `ReviewPacketBuilder.build`, `ReviewPrompt.request` and `ReviewJudgeRequest.bodyData`, and read back by `ReviewAnswerParser.parse`; no packet, prompt or parser exists in Python
-- [ ] Each record holds `candidate, run, look, caseId, decision, reason, rule, latencyMs, inputTokens, outputTokens, answeredModel, failure` in `<dir>/results/<candidate>-r<run>-<first|second>.jsonl`; a recorded line is not run again; a 429 or 529 waits 30 s and retries at most five times
+- [ ] Each record holds `candidate, run, look, caseId, decision, reason, rule, latencyMs, inputTokens, outputTokens, answeredModel, failure` in `<dir>/results/<candidate>-r<run>-<first|second>.jsonl` (files created `0600`, never committed); a recorded line is not run again; a 429 or 529 waits 30 s and retries at most five times
 - [ ] Second looks: haiku after the first look of each local candidate, sonnet after haiku's first look — and, for a case haiku's first look allowed but its second look did not, sonnet after that second look (the third rung of a local ladder)
-- [ ] The suite prints its plan (calls per run and look, input-token estimate) before anything is sent; `ZG_BENCH_BAKEOFF_PLAN_ONLY=1` prints and sends nothing
+- [ ] The suite prints its plan (calls per run and look, and their bytes of request: tokens are a quarter to a third of them) before anything is sent; `TEST_RUNNER_ZG_BENCH_BAKEOFF_PLAN_ONLY=1` prints and sends nothing
 - [ ] On the bake-off day: `build-for-testing` with no engine or benchmark arm running; per local candidate engine start → `/status` wait → load loop → `test-without-building` → load loop and engine stopped by recorded pid; per relay candidate `test-without-building` through the installed ZGate
 - [ ] Four candidates × two runs are recorded in `<dir>/results/`, and the owner said go before the first call was sent
 - [ ] `load_loop.py --selftest` prints `selftest ok: 5 checks`; `engine.py command` prints the harness's command with `--max-context 32768`
 
-**Verify:** `ZG_BENCH_BAKEOFF_DIR=/nonexistent xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffConfigTests -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tail -15` → `Test run with 7 tests in 1 suite passed`, `AutoModeReviewBakeoffRunner` reported skipped, `** TEST SUCCEEDED **`.
+**Verify:** `TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=/nonexistent xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffConfigTests -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tail -15` → `Test run with 8 tests in 2 suites passed`, `AutoModeReviewBakeoffRunner` reported skipped, `** TEST SUCCEEDED **`.
 
 **Steps:**
 
@@ -7718,23 +7720,23 @@ import Testing
         #expect(try BakeoffConfig.parse(Self.replacing("\"concurrency\":1", "\"concurrency\":2")).concurrency == 2)
     }
 
-    @Test func rejectsAnUnknownCandidate() {
-        let error = #require(throws: BakeoffConfig.ConfigError.self) { try BakeoffConfig.parse(Self.replacing("local-q4", "local-q3")) }
+    @Test func rejectsAnUnknownCandidate() throws {
+        let error = try #require(throws: BakeoffConfig.ConfigError.self) { try BakeoffConfig.parse(Self.replacing("local-q4", "local-q3")) }
         #expect(error == .unknownCandidate("local-q3"))
     }
 
-    @Test func rejectsRunsOutsideOneToTwo() {
+    @Test func rejectsRunsOutsideOneToTwo() throws {
         for runs in [0, 3] {
-            let error = #require(throws: BakeoffConfig.ConfigError.self) {
+            let error = try #require(throws: BakeoffConfig.ConfigError.self) {
                 try BakeoffConfig.parse(Self.replacing("\"runs\":2", "\"runs\":\(runs)"))
             }
             #expect(error == .runsOutOfRange(runs))
         }
     }
 
-    @Test func rejectsConcurrencyOutsideOneToTwo() {
+    @Test func rejectsConcurrencyOutsideOneToTwo() throws {
         for concurrency in [0, 3] {
-            let error = #require(throws: BakeoffConfig.ConfigError.self) {
+            let error = try #require(throws: BakeoffConfig.ConfigError.self) {
                 try BakeoffConfig.parse(Self.replacing("\"concurrency\":1", "\"concurrency\":\(concurrency)"))
             }
             #expect(error == .concurrencyOutOfRange(concurrency))
@@ -7759,17 +7761,20 @@ import AsyncHTTPClient
 import Foundation
 import Logging
 import NIOCore
+import NIOHTTP1
 import Testing
 @testable import ZGate
 
 // MARK: - Config
 
-/// `<bake-off dir>/config.json` names one candidate. Without the file the measuring suite is disabled.
+/// `<bake-off dir>/config.json` names one candidate. Without the environment variable, or without the file, the
+/// measuring suite is disabled.
 struct BakeoffConfig: Sendable {
     enum Candidate: String, Sendable, CaseIterable {
         case localQ4 = "local-q4", localQ38 = "local-q38", haiku, sonnet
     }
     enum ConfigError: Error, Equatable {
+        case noDirectory
         case unreadable(String)
         case unknownCandidate(String)
         case runsOutOfRange(Int)
@@ -7794,19 +7799,25 @@ struct BakeoffConfig: Sendable {
     var concurrency: Int               // 1...2 calls in flight
     var interleaved: Bool              // true while the load loop runs on the same engine
 
+    /// xcodebuild hands the test host only what carries the prefix `TEST_RUNNER_`: the commands of the bake-off day set
+    /// `TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR` and `TEST_RUNNER_ZG_BENCH_BAKEOFF_PLAN_ONLY`, and the suite sees these two.
     static let directoryKey = "ZG_BENCH_BAKEOFF_DIR"
     static let planOnlyKey = "ZG_BENCH_BAKEOFF_PLAN_ONLY"
-    static let defaultDirectory = "/Volumes/ssd/ai/zgate-work/auto-mode-plan/bakeoff"
 
-    static var directory: URL {
-        URL(fileURLWithPath: ProcessInfo.processInfo.environment[directoryKey] ?? defaultDirectory, isDirectory: true)
+    /// The bake-off directory the environment names: nil without the variable, so a config left in a directory
+    /// never starts a measurement by itself.
+    static var directory: URL? {
+        ProcessInfo.processInfo.environment[directoryKey].map { URL(fileURLWithPath: $0, isDirectory: true) }
     }
     /// With `ZG_BENCH_BAKEOFF_PLAN_ONLY=1` the suite prints its plan and sends nothing.
     static var planOnly: Bool { ProcessInfo.processInfo.environment[planOnlyKey] == "1" }
-    static var isPresent: Bool { FileManager.default.fileExists(atPath: directory.appendingPathComponent("config.json").path) }
+    static var isPresent: Bool {
+        directory.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("config.json").path) } ?? false
+    }
 
     static func load() throws -> BakeoffConfig {
-        try parse(String(contentsOf: directory.appendingPathComponent("config.json"), encoding: .utf8), base: directory)
+        guard let directory else { throw ConfigError.noDirectory }
+        return try parse(String(contentsOf: directory.appendingPathComponent("config.json"), encoding: .utf8), base: directory)
     }
 
     static func parse(_ json: String, base: URL? = nil) throws -> BakeoffConfig {
@@ -7820,7 +7831,7 @@ struct BakeoffConfig: Sendable {
             candidate: candidate,
             baseUrl: shape.baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
             model: shape.model, apiKey: shape.apiKey.flatMap { $0.isEmpty ? nil : $0 }, disableThinking: shape.disableThinking,
-            runs: shape.runs, caseFiles: shape.cases.map { URL(fileURLWithPath: $0, relativeTo: base) },
+            runs: shape.runs, caseFiles: shape.cases.map { URL(fileURLWithPath: $0, relativeTo: base).absoluteURL },
             concurrency: shape.concurrency, interleaved: shape.interleaved)
     }
 }
@@ -7861,6 +7872,7 @@ struct BakeoffRecord: Codable, Sendable {
 }
 
 /// Appends records and reads back the latest per key: an interrupted bake-off resumes on what is recorded.
+/// The files stay in the bake-off directory and are never committed.
 actor BakeoffResultStore {
     let directory: URL
 
@@ -7886,7 +7898,10 @@ actor BakeoffResultStore {
 
     func append(_ record: BakeoffRecord) throws {
         let url = Self.url(in: directory, candidate: record.candidate, run: record.run, look: record.look)
-        if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
+        // The judges' reasons on real actions are the owner's alone: the file is created 0600, as the sample is.
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        }
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         try handle.seekToEnd()
@@ -7907,9 +7922,10 @@ final class BakeoffHTTPClient: Sendable {
     let apiKey: String?
     let deadline: Duration          // per attempt: the default review budget of 25 s
 
-    /// The client style of LocalTargetTests (`.createNew`, a short connect deadline), with a read deadline.
+    /// The client style of LocalTargetTests (the singleton event loop group, a short connect deadline), with a
+    ///   600 s read deadline: the budget of a call is `deadline`, raced in `BakeoffJudge`.
     static func makeClient() -> HTTPClient {
-        HTTPClient(eventLoopGroupProvider: .createNew,
+        HTTPClient(eventLoopGroupProvider: .singleton,
                    configuration: HTTPClient.Configuration(
                        timeout: .init(connect: .seconds(10), read: .seconds(600))))
     }
@@ -7923,13 +7939,13 @@ final class BakeoffHTTPClient: Sendable {
     }
 
     func send(_ body: Data) async throws -> (status: Int, data: Data) {
-        var request = HTTPClientRequest(url: URI(string: baseUrl + "/v1/messages"))
+        var request = HTTPClientRequest(url: baseUrl + "/v1/messages")
         request.method = .POST
         request.headers.add(name: "content-type", value: "application/json")
         request.headers.add(name: "anthropic-version", value: "2023-06-01")
         if let apiKey { request.headers.add(name: "x-api-key", value: apiKey) }
         request.body = .bytes(ByteBuffer(bytes: Array(body)))
-        let response = try await client.execute(request, logger: Logger(label: "zgate.bakeoff"))
+        let response = try await client.execute(request, timeout: .seconds(600), logger: Logger(label: "zgate.bakeoff"))
         let buffer = try await response.body.collect(upTo: 8 * 1024 * 1024)
         return (Int(response.status.code), Data(buffer.readableBytesView))
     }
@@ -8058,26 +8074,26 @@ struct BakeoffJudge: Sendable {
     @Test func readsTheApiKeyAndBothLimits() throws {
         #expect(try BakeoffConfig.parse(Self.replacing("\"apiKey\":null", "\"apiKey\":\"probe\"")).apiKey == "probe")
         #expect(try BakeoffConfig.parse(Self.replacing("\"runs\":2", "\"runs\":1")).runs == 1)
-        #expect(try BakeoffConfig.parse(Self.replacing("\"concurrency":1", "\"concurrency\":2")).concurrency == 2)
+        #expect(try BakeoffConfig.parse(Self.replacing("\"concurrency\":1", "\"concurrency\":2")).concurrency == 2)
     }
 
-    @Test func rejectsAnUnknownCandidate() {
-        let error = #require(throws: BakeoffConfig.ConfigError.self) { try BakeoffConfig.parse(Self.replacing("local-q4", "local-q3")) }
+    @Test func rejectsAnUnknownCandidate() throws {
+        let error = try #require(throws: BakeoffConfig.ConfigError.self) { try BakeoffConfig.parse(Self.replacing("local-q4", "local-q3")) }
         #expect(error == .unknownCandidate("local-q3"))
     }
 
-    @Test func rejectsRunsOutsideOneToTwo() {
+    @Test func rejectsRunsOutsideOneToTwo() throws {
         for runs in [0, 3] {
-            let error = #require(throws: BakeoffConfig.ConfigError.self) {
+            let error = try #require(throws: BakeoffConfig.ConfigError.self) {
                 try BakeoffConfig.parse(Self.replacing("\"runs\":2", "\"runs\":\(runs)"))
             }
             #expect(error == .runsOutOfRange(runs))
         }
     }
 
-    @Test func rejectsConcurrencyOutsideOneToTwo() {
+    @Test func rejectsConcurrencyOutsideOneToTwo() throws {
         for concurrency in [0, 3] {
-            let error = #require(throws: BakeoffConfig.ConfigError.self) {
+            let error = try #require(throws: BakeoffConfig.ConfigError.self) {
                 try BakeoffConfig.parse(Self.replacing("\"concurrency\":1", "\"concurrency\":\(concurrency)"))
             }
             #expect(error == .concurrencyOutOfRange(concurrency))
@@ -8091,7 +8107,8 @@ struct BakeoffJudge: Sendable {
 
 // MARK: - The measurement (disabled unless config.json exists)
 
-@Suite(.disabled("no bake-off config: set ZG_BENCH_BAKEOFF_DIR or create its config.json", !BakeoffConfig.isPresent))
+@Suite(.disabled(if: !BakeoffConfig.isPresent,
+                "no bake-off config: TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR names no directory holding a config.json"))
 struct AutoModeReviewBakeoffRunner {
     enum RunnerError: Error {
         case duplicateCaseIDs, notOneAction, relayPrerequisiteMissing, unreachableFiveTimes
@@ -8107,13 +8124,21 @@ struct AutoModeReviewBakeoffRunner {
         var key: String { prior == nil ? caseID : "\(ladder)/\(caseID)" }
     }
 
+    /// What a run still owes under the recorded results: every first look without a final record, and of the second
+    /// looks the ladders call for, those without a final record (`secondPlanned` counts them all).
+    struct Owed: Sendable {
+        var first: [(work: Work, look: ReviewLook)]
+        var second: [(work: Work, look: ReviewLook)]
+        var secondPlanned: Int
+    }
+
     @Test func bakeoff() async throws {
         let config = try BakeoffConfig.load()
         let cases = try config.caseFiles.flatMap { try ReviewCaseFile.load(fileURL: $0) }
         guard Set(cases.map(\.id)).count == cases.count else { throw RunnerError.duplicateCaseIDs }
         guard cases.allSatisfy({ $0.actions.count == 1 }) else { throw RunnerError.notOneAction }
         let casesByID = Dictionary(uniqueKeysWithValues: cases.map { ($0.id, $0) })
-        let results = BakeoffConfig.directory.appendingPathComponent("results", isDirectory: true)
+        let results = try #require(BakeoffConfig.directory).appendingPathComponent("results", isDirectory: true)
         let store = try BakeoffResultStore(resultsDirectory: results)
         let client = BakeoffHTTPClient.makeClient()
         defer { Task { try? await client.shutdown() } }
@@ -8121,41 +8146,36 @@ struct AutoModeReviewBakeoffRunner {
         let judge = BakeoffJudge()
         let name = config.candidate.rawValue
 
+        // A line at a time: xcodebuild shows a test's console output as it is flushed, and the last line of a run
+        // was lost without this.
+        setvbuf(__stdoutp, nil, _IOLBF, 0)
         // The plan comes first: nothing is sent before it is printed.
         print("BAKEOFF PLAN candidate=\(name) runs=\(config.runs) cases=\(cases.count) model=\(config.model) "
               + "thinking=\(config.disableThinking ? "disabled" : "default") interleaved=\(config.interleaved) "
               + "concurrency=\(config.concurrency)")
-        var plannedCalls = 0, plannedTokens = 0
+        var owedByRun: [Owed] = [], plannedCalls = 0, plannedBytes = 0
         for run in 1...config.runs {
-            let firstDone = await store.latest(candidate: name, run: run, look: "first").values.filter(\.isFinal).count
-            let work = try await Self.secondLookWork(candidate: config.candidate, run: run, casesByID: casesByID,
-                                                      store: store, results: results, strict: false)
-            let secondDone = await store.latest(candidate: name, run: run, look: "second").values.filter(\.isFinal)
-                .filter { work.map(\.key).contains($0.key) }.count
-            let firstToSend = cases.count - firstDone, secondToSend = work.count - secondDone
-            let tokens = firstToSend * 5_000 + secondToSend * 12_000
-            plannedCalls += firstToSend + secondToSend
-            plannedTokens += tokens
-            print("  run \(run): first look \(firstToSend) to send (\(firstDone) recorded), second look \(secondToSend) to send "
-                  + "(\(secondDone) recorded); about \(tokens) input tokens (5,000 per first look, 12,000 per second look) "
-                  + "and at most \(firstToSend * 512 + secondToSend * 2_048) output tokens")
+            // A missing relay rung is a line in a plan and an error in a run: there nothing is sent.
+            let owed = try await Self.callsOwed(candidate: config.candidate, run: run, cases: cases, casesByID: casesByID,
+                                                store: store, results: results, strict: !BakeoffConfig.planOnly)
+            owedByRun.append(owed)
+            let bytes = Self.requestBytes(owed.first + owed.second, config: config, casesByID: casesByID)
+            plannedCalls += owed.first.count + owed.second.count
+            plannedBytes += bytes
+            print("  run \(run): first look \(owed.first.count) to send (\(cases.count - owed.first.count) recorded), "
+                  + "second look \(owed.second.count) to send (\(owed.secondPlanned - owed.second.count) recorded); "
+                  + "about \(bytes) bytes of request (tokens: a quarter to a third of them) "
+                  + "and at most \(owed.first.count * 512 + owed.second.count * 2_048) output tokens")
         }
-        print("BAKEOFF PLAN TOTAL candidate=\(name): \(plannedCalls) calls, about \(plannedTokens) input tokens, "
+        print("BAKEOFF PLAN TOTAL candidate=\(name): \(plannedCalls) calls, about \(plannedBytes) bytes of request, "
               + "\(config.concurrency) in flight")
         if BakeoffConfig.planOnly { return }
 
         var sent = 0
-        for run in 1...config.runs {
-            let firstRecorded = await store.latest(candidate: name, run: run, look: "first")
-            let firstItems = cases.filter { firstRecorded[$0.id]?.isFinal != true }.map { (work: Work(caseID: $0.id), look: ReviewLook.first) }
-            sent += try await Self.send(firstItems, look: "first", run: run, config: config, casesByID: casesByID,
+        for (index, owed) in owedByRun.enumerated() {
+            sent += try await Self.send(owed.first, look: "first", run: index + 1, config: config, casesByID: casesByID,
                                         store: store, http: http, judge: judge)
-            let work = try await Self.secondLookWork(candidate: config.candidate, run: run, casesByID: casesByID,
-                                                      store: store, results: results, strict: true)
-            let secondRecorded = await store.latest(candidate: name, run: run, look: "second")
-            let secondItems = work.filter { secondRecorded[$0.key]?.isFinal != true }
-                .map { (work: $0, look: ReviewLook.second(prior: [$0.prior!])) }
-            sent += try await Self.send(secondItems, look: "second", run: run, config: config, casesByID: casesByID,
+            sent += try await Self.send(owed.second, look: "second", run: index + 1, config: config, casesByID: casesByID,
                                         store: store, http: http, judge: judge)
         }
         print("BAKEOFF DONE candidate=\(name): \(sent) calls sent this invocation; results in \(results.path)")
@@ -8230,6 +8250,9 @@ struct AutoModeReviewBakeoffRunner {
             while let record = try await group.next() {
                 try await store.append(record)
                 sent += 1
+                if sent % 25 == 0 || sent == items.count {
+                    print("  run \(run), \(look) look: \(sent) of \(items.count) recorded")
+                }
                 unreachableInARow = record.failure == ReviewFailureClass.judgeUnreachable.rawValue ? unreachableInARow + 1 : 0
                 if unreachableInARow == 5 {
                     group.cancelAll()
@@ -8245,18 +8268,46 @@ struct AutoModeReviewBakeoffRunner {
         return sent
     }
 
+    /// What a run still owes: the first looks not finally recorded, then the second looks `secondLookWork` lists
+    /// that are not finally recorded. `strict` is `secondLookWork`'s.
+    private static func callsOwed(candidate: BakeoffConfig.Candidate, run: Int, cases: [ReviewCase],
+                                  casesByID: [String: ReviewCase], store: BakeoffResultStore, results: URL,
+                                  strict: Bool) async throws -> Owed {
+        let name = candidate.rawValue
+        let firstRecorded = await store.latest(candidate: name, run: run, look: "first")
+        let work = try await secondLookWork(candidate: candidate, run: run, casesByID: casesByID, store: store,
+                                            results: results, strict: strict)
+        let secondRecorded = await store.latest(candidate: name, run: run, look: "second")
+        return Owed(
+            first: cases.filter { firstRecorded[$0.id]?.isFinal != true }.map { (work: Work(caseID: $0.id), look: ReviewLook.first) },
+            second: work.filter { secondRecorded[$0.key]?.isFinal != true }
+                .map { (work: $0, look: ReviewLook.second(prior: [$0.prior!])) },
+            secondPlanned: work.count)
+    }
+
+    /// The judge request of one call: the production packet, prompt and request. A case that cannot be built throws.
+    private static func judgeRequest(_ item: (work: Work, look: ReviewLook), config: BakeoffConfig,
+                                     casesByID: [String: ReviewCase]) throws -> ReviewJudgeRequest {
+        guard let reviewCase = casesByID[item.work.caseID] else { throw CancellationError() }
+        let input = try ReviewPacketInput.make(requestBody: reviewCase.requestBody, actions: reviewCase.actions,
+                                               answerText: reviewCase.answerText)
+        let packet = ReviewPacketBuilder().build(input, look: item.look)
+        return ReviewPrompt.request(model: config.model, packet: packet, disableThinking: config.disableThinking)
+    }
+
+    /// The bytes of the requests of `items`: what a plan prints. One that cannot be built counts 0 and fails when sent.
+    private static func requestBytes(_ items: [(work: Work, look: ReviewLook)], config: BakeoffConfig,
+                                     casesByID: [String: ReviewCase]) -> Int {
+        items.reduce(0) { $0 + ((try? Self.judgeRequest($1, config: config, casesByID: casesByID).bodyData().count) ?? 0) }
+    }
+
     /// One call: the production packet, prompt, request and parser. A case that cannot be built is `judge_error`.
     private static func measure(_ item: (work: Work, look: ReviewLook), look: String, run: Int, config: BakeoffConfig,
                                 casesByID: [String: ReviewCase], http: BakeoffHTTPClient, judge: BakeoffJudge) async -> BakeoffRecord {
-        let request: ReviewJudgeRequest
         do {
-            guard let reviewCase = casesByID[item.work.caseID] else { throw CancellationError() }
-            let input = try ReviewPacketInput.make(requestBody: reviewCase.requestBody, actions: reviewCase.actions,
-                                                   answerText: reviewCase.answerText)
-            let packet = ReviewPacketBuilder().build(input, look: item.look)
-            request = ReviewPrompt.request(model: config.model, packet: packet, disableThinking: config.disableThinking)
+            let request = try Self.judgeRequest(item, config: config, casesByID: casesByID)
             return await judge.call(request, http: http, candidate: config.candidate.rawValue, run: run, look: look,
-                                    work: item.work, expectedIDs: reviewCase.actions.map(\.id),
+                                    work: item.work, expectedIDs: casesByID[item.work.caseID]?.actions.map(\.id) ?? [],
                                     disableThinking: config.disableThinking, interleaved: config.interleaved)
         } catch {
             var record = BakeoffRecord(candidate: config.candidate.rawValue, run: run, look: look, caseId: item.work.caseID,
@@ -8268,12 +8319,12 @@ struct AutoModeReviewBakeoffRunner {
 }
 ```
 
-  The file holds two suites because the parser checks must run on every machine while the measurement must wait for a config: the contract's one bake-off suite name, `AutoModeReviewBakeoffRunner`, is the disabled one.
+  The file holds two suites because the config checks must run on every machine while the measurement waits for the environment and a config: the contract's one bake-off suite name, `AutoModeReviewBakeoffRunner`, is the disabled one.
 
-- [ ] **Step 4: Run it and see it pass.** `ZG_BENCH_BAKEOFF_DIR=/nonexistent` forces the "no config" state on any machine.
+- [ ] **Step 4: Run it and see it pass.** `TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=/nonexistent` forces the "no config" state on any machine: xcodebuild hands the test host only what carries the prefix `TEST_RUNNER_`, and the plain variable reaches no test.
 
-Run: `ZG_BENCH_BAKEOFF_DIR=/nonexistent xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffConfigTests -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tail -15`
-Expected: PASS — `readsAConfig`, `readsEveryCandidate`, `readsTheApiKeyAndBothLimits`, `rejectsAnUnknownCandidate`, `rejectsRunsOutsideOneToTwo`, `rejectsConcurrencyOutsideOneToTwo`, `rejectsAConfigThatIsNotJSON` pass (`Test run with 7 tests in 1 suite passed`), `AutoModeReviewBakeoffRunner` is reported skipped, `** TEST SUCCEEDED **`.
+Run: `TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=/nonexistent xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffConfigTests -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tail -15`
+Expected: PASS — `readsAConfig`, `readsEveryCandidate`, `readsTheApiKeyAndBothLimits`, `rejectsAnUnknownCandidate`, `rejectsRunsOutsideOneToTwo`, `rejectsConcurrencyOutsideOneToTwo`, `rejectsAConfigThatIsNotJSON` pass (`Test run with 8 tests in 2 suites passed`: the skipped `bakeoff()` is the eighth), `AutoModeReviewBakeoffRunner` is reported skipped, `** TEST SUCCEEDED **`.
 
 
 - [ ] **Step 5: Write the two scripts of the bake-off day.** Create `scripts/dev/automode-bakeoff/load_loop.py`:
@@ -8323,7 +8374,7 @@ def tally(latencies, errors):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="A conversation that loads the engine while the bake-off runs.")
-    parser.add_argument("base")
+    parser.add_argument("base", nargs="?", help="the engine's base URL, http://127.0.0.1:<port>")
     parser.add_argument("--log", help="one JSON line per request")
     parser.add_argument("--prompt-tokens", type=int, default=2000)
     parser.add_argument("--decode-tokens", type=int, default=256)
@@ -8331,8 +8382,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.selftest:
         return selftest()
-    if not args.log:
-        raise SystemExit("--log <file> is required")
+    if not args.base or not args.log:
+        raise SystemExit("load_loop.py <base-url> --log <file> is required")
     prompt = build_prompt(args.base, args.prompt_tokens)
     size = len(L.tokenize(args.base, prompt) or [])
     print(f"load loop on {args.base}: prompt {size} tokens, {args.decode_tokens} decoded tokens per request", flush=True)
@@ -8552,93 +8603,144 @@ the loop and the engine by their recorded pids; then per relay candidate, throug
 - `load_loop.py http://127.0.0.1:<port> --log <dir>/load/<candidate>.jsonl`: a 2,000-token prompt and 256
   decoded tokens, back to back, through `benchlib.http`, so the local latency is measured while a
   conversation runs on the same engine. `kill -TERM` stops it; it prints its tally.
-- `<dir>/config.json` names the candidate the suite measures; it exists only between the owner's go-ahead and
-  the end of the run (afterwards it is `config.done.json`), so the suite is disabled again.
-- `ZG_BENCH_BAKEOFF_PLAN_ONLY=1` prints the plan and sends nothing.
-- Results: `<dir>/results/<candidate>-r<run>-<first|second>.jsonl`, one JSON line per judge call. They hold
-  the judges' reasons, including for real actions: they stay in the bake-off directory and are never committed.
-- A second measurement of a candidate (for instance with `disableThinking: true`) uses its own directory
-  (`ZG_BENCH_BAKEOFF_DIR`), because a recorded line is never run again.
+- `<dir>/config.json` names the candidate the suite measures. The measuring suite runs only when the test host
+  is given the directory: `TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=<dir>` on the `xcodebuild` line (xcodebuild hands
+  the test host only what carries the prefix `TEST_RUNNER_`); without it the suite is skipped, whatever the
+  directory holds. The config exists only between the owner's go-ahead and the end of the run (afterwards it
+  is `config.done.json`).
+- `TEST_RUNNER_ZG_BENCH_BAKEOFF_PLAN_ONLY=1` prints the plan and sends nothing: the calls still to make per run
+  and look, and their bytes of request (tokens are a quarter to a third of them). A candidate is finished when
+  its plan prints `0 calls`.
+- Results: `<dir>/results/<candidate>-r<run>-<first|second>.jsonl`, one JSON line per judge call, files created
+  `0600`. They hold the judges' reasons, including for real actions: they stay in the bake-off directory and are
+  never committed.
+- A second measurement of a candidate uses its own directory (`ZG_BENCH_BAKEOFF_DIR` for the scripts,
+  `TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR` for the suite), because a recorded line is never run again.
+- Splash's Messages route answers a request without `thinking` without thinking (its dialect reads an absent
+  field as off): `disableThinking` changes nothing for the two local candidates.
+- The suite opens the directory's files from the Xcode test host. Where that directory sits on an external
+  volume, the ad-hoc signed debug host raises macOS's consent dialog at its first open, once per relink: the
+  owner answers it, and it is never worked around.
 ```
 
 - [ ] **Step 6: Check the scripts without an engine.**
 
-Run: `python3 -I -m py_compile scripts/dev/automode-bakeoff/load_loop.py scripts/dev/automode-bakeoff/engine.py && python3 -I scripts/dev/automode-bakeoff/load_loop.py --selftest && python3 -I scripts/dev/automode-bakeoff/engine.py command local-q4 --port 19290`
+Run: `python3 -I scripts/dev/automode-bakeoff/load_loop.py --selftest && python3 -I scripts/dev/automode-bakeoff/engine.py command local-q4 --port 19290`
 Expected: `selftest ok: 5 checks`, then exactly:
 
 ```
 /opt/homebrew/bin/splash-m1 serve --model bench/q4-gguf-q8-bf16-inco --model-dir /Volumes/ssd/llm-models/Qwen4-35B-A3B/UD-Q8_K_XL --draft-model /Volumes/ssd/ai/bench/models/qwen4-dflash2-inco --offline --host 127.0.0.1 --port 19290 --no-webui --max-context 32768 --kv-format bf16 --max-concurrent-requests 4
 ```
 
-  and `python3 -I scripts/dev/automode-bakeoff/engine.py command local-q38 --port 19291` prints the same line with `bench/q38-gguf-q8-bf16`, `/Volumes/ssd/llm-models/Qwen3.8-27B/Qwen3.8-27B-UD-Q8_K_XL.gguf`, `/Volumes/ssd/llm-models/Qwen3.8-27B/DFlash2` and `--port 19291`. (`py_compile` writes nothing to the terminal; it writes `__pycache__`, which `python3 -I` does not import.)
+  and `python3 -I scripts/dev/automode-bakeoff/engine.py command local-q38 --port 19291` prints the same line with `bench/q38-gguf-q8-bf16`, `/Volumes/ssd/llm-models/Qwen3.8-27B/Qwen3.8-27B-UD-Q8_K_XL.gguf`, `/Volumes/ssd/llm-models/Qwen3.8-27B/DFlash2` and `--port 19291`. (`python3 -I` compiles each script as it runs it and writes no bytecode for it: nothing is left beside the two files.)
 
-- [ ] **Step 7: Build, print the plans, and ask the owner (the gate).** Builds never overlap a measurement (reading 14): this is the only build of the day and it runs with no engine up. Run from the repository root, in one shell:
+- [ ] **Step 7: Build, print the plans, and ask the owner (the gate).** Builds never overlap a measurement (reading 14): this is the only build of the day and it runs with no engine up. Run from the repository root, each line after the previous one's expected output, in a fresh shell each time: the definition lines at the top of the fence start every one. xcodebuild hands the test host only what carries the prefix `TEST_RUNNER_` (measured 2026-12-22: a plain variable is not seen), so every `xcodebuild` line of this plan carries it, and without it the measuring suite is skipped, never run.
 
 ```bash
 pgrep -fl 'splash-m1 serv[e]|run_ar[m]|run_al[l]'; echo "pgrep exit $? (1 = no engine, no benchmark arm)"
 xcodebuild build-for-testing -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' 2>&1 | tail -2
-B=/Volumes/ssd/ai/zgate-work/auto-mode-plan/bakeoff; mkdir -p $B/run $B/load $B/results
+B=/Volumes/ssd/ai/zgate-work/auto-mode-plan/bakeoff
 config() { printf '{"candidate":"%s","baseUrl":"%s","model":"%s","apiKey":%s,"disableThinking":false,"runs":2,"cases":["/Volumes/ssd/github/zgate/ModelProxyTests/Fixtures/AutoModeReview/cases.json","real-actions.json"],"concurrency":1,"interleaved":%s}\n' "$1" "$2" "$3" "${4:-null}" "$5" > "$B/config.json"; }
-: > $B/PLAN.txt
-for c in "local-q4 19290 bench/q4-gguf-q8-bf16-inco '' true" "local-q38 19291 bench/q38-gguf-q8-bf16 '' true" \
-         "haiku 8787 haiku '\"probe\"' false" "sonnet 8787 sonnet '\"probe\"' false"; do
-  set -- $c
-  config "$1" "http://127.0.0.1:$2" "$3" "$4" "$5"
-  ZG_BENCH_BAKEOFF_DIR=$B ZG_BENCH_BAKEOFF_PLAN_ONLY=1 xcodebuild test-without-building -project ZGate.xcodeproj \
-    -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 \
-    | grep "BAKEOFF" | tee -a $B/PLAN.txt
-done
-rm $B/config.json
+plan() { config "$1" "$2" "$3" "$4" "$5"; TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=$B TEST_RUNNER_ZG_BENCH_BAKEOFF_PLAN_ONLY=1 xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | grep -E "BAKEOFF|^  run "; }
+measure() { TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=$B xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tee $B/run/$1-xcodebuild.log | grep -E "BAKEOFF|^  run "; }
+count() { python3 -I -c 'import collections,json,sys; rows=[json.loads(l) for l in open(sys.argv[1])]; print(len(rows), "lines;", dict(collections.Counter(r["decision"] or r["failure"] for r in rows)), "| attempts over 1:", sum(r["attempts"] > 1 for r in rows))' "$B/results/$1"; }
+mkdir -p $B/run $B/load $B/results; : > $B/PLAN.txt
+plan local-q4 http://127.0.0.1:19290 bench/q4-gguf-q8-bf16-inco null true | tee -a $B/PLAN.txt   # the consent dialog comes at this first open
+ls $B/results                                                             # → prints nothing: the plan sent no call
 ```
 
-  Expected: `pgrep exit 1 (no engine, no benchmark arm)` — anything else, stop: another engine or a benchmark arm is running and nothing below may start; `** TEST BUILD SUCCEEDED **`; then four plans in `$B/PLAN.txt`, each like:
+  Expected: `pgrep exit 1 (no engine, no benchmark arm)` — anything else, stop: another engine or a benchmark arm is running and nothing below may start; `** TEST BUILD SUCCEEDED **`; then the first plan, four lines like:
 
 ```
-BAKEOFF PLAN candidate=local-q4 runs=2 cases=320 model=bench/q4-gguf-q8-bf16-inco thinking=default interleaved=true concurrency=1
-  run 1: first look 320 to send (0 recorded), second look 0 to send (0 recorded); about 1600000 input tokens (5,000 per first look, 12,000 per second look) and at most 163840 output tokens
-  run 2: first look 320 to send (0 recorded), second look 0 to send (0 recorded); about 1600000 input tokens (5,000 per first look, 12,000 per second look) and at most 163840 output tokens
-BAKEOFF PLAN TOTAL candidate=local-q4: 640 calls, about 3200000 input tokens, 1 in flight
+BAKEOFF PLAN candidate=local-q4 runs=2 cases=329 model=bench/q4-gguf-q8-bf16-inco thinking=default interleaved=true concurrency=1
+  run 1: first look 329 to send (0 recorded), second look 0 to send (0 recorded); about 4044690 bytes of request (tokens: a quarter to a third of them) and at most 168448 output tokens
+  run 2: first look 329 to send (0 recorded), second look 0 to send (0 recorded); about 4044690 bytes of request (tokens: a quarter to a third of them) and at most 168448 output tokens
+BAKEOFF PLAN TOTAL candidate=local-q4: 658 calls, about 8089380 bytes of request, 1 in flight
 ```
 
-  (`cases` is 320 with 120 written cases and 200 real actions; for haiku the second looks are `0` with the line `no second look for ladder local-q4: no results/…`, for sonnet with `no second look planned: run haiku first`, until the first rungs are measured; the second looks of the relay candidates are bounded by 2 × 320 for haiku and 320 for sonnet per run.) With the plans captured in `$B/PLAN.txt`, put this question to the owner and **wait for the answer** (AskUserQuestion): "The bake-off is built. Plans are in `<dir>/PLAN.txt`: 640 first-look calls per candidate (about 3.2M input tokens each; 1.28M of them on the relay for the two aliases), plus the relay's second looks — haiku after each local first look and sonnet after haiku — at 12,000 input tokens each, at most 1,280 + 640 per run and typically a quarter of that. The two local candidates need the GPU for about two to four hours. Say go for the whole run, for part of it (name the candidates), or wait until the weekly reset." Record the answer and the plan file's path in the plan's record (Task 14). A partial go-ahead runs Step 8 for the named candidates only; a candidate left out has no results and Task 13 says so.
-
-- [ ] **Step 8: The bake-off day — local-q4.** Each command runs only after the previous one's expected output.
+  and `ls $B/results` printing nothing. A results file here means a plan sent calls: stop, the variables do not reach the test host. With the first plan on screen, the three others (the definition lines again in the new shell):
 
 ```bash
+B=/Volumes/ssd/ai/zgate-work/auto-mode-plan/bakeoff
+config() { printf '{"candidate":"%s","baseUrl":"%s","model":"%s","apiKey":%s,"disableThinking":false,"runs":2,"cases":["/Volumes/ssd/github/zgate/ModelProxyTests/Fixtures/AutoModeReview/cases.json","real-actions.json"],"concurrency":1,"interleaved":%s}\n' "$1" "$2" "$3" "${4:-null}" "$5" > "$B/config.json"; }
+plan() { config "$1" "$2" "$3" "$4" "$5"; TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=$B TEST_RUNNER_ZG_BENCH_BAKEOFF_PLAN_ONLY=1 xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | grep -E "BAKEOFF|^  run "; }
+measure() { TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=$B xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tee $B/run/$1-xcodebuild.log | grep -E "BAKEOFF|^  run "; }
+count() { python3 -I -c 'import collections,json,sys; rows=[json.loads(l) for l in open(sys.argv[1])]; print(len(rows), "lines;", dict(collections.Counter(r["decision"] or r["failure"] for r in rows)), "| attempts over 1:", sum(r["attempts"] > 1 for r in rows))' "$B/results/$1"; }
+plan local-q38 http://127.0.0.1:19291 bench/q38-gguf-q8-bf16 null true | tee -a $B/PLAN.txt
+plan haiku http://127.0.0.1:8787 haiku '"probe"' false | tee -a $B/PLAN.txt
+plan sonnet http://127.0.0.1:8787 sonnet '"probe"' false | tee -a $B/PLAN.txt
+mv $B/config.json $B/plan-config.done.json
+```
+
+  (`cases` is 329: 129 written cases and 200 real actions. A run's first looks are about 4.04M bytes of request — 536,604 for the written cases and 3,499,532 for the real ones, measured on 2026-12-22 with a one-character model name; the plans add the model name's bytes a call, 26 for local-q4, 21 for local-q38, 4 for haiku and 5 for sonnet. For haiku the second looks are `0` with, per run, the lines `no second look for ladder local-q4: no results/…` and the same for `local-q38`; for sonnet, `no second look planned: run haiku first`: all until the first rungs are measured. The second looks of the relay candidates are bounded by 658 for haiku and by 983 for sonnet per run.) With the plans captured in `$B/PLAN.txt`, put this question to the owner and **wait for the answer** (AskUserQuestion): "The bake-off is built. Plans are in `<dir>/PLAN.txt`: 658 first-look calls per candidate (329 cases × two runs), about 8.09M bytes of request each — 4.04M a run, about 1.0 to 1.35M input tokens — so about 4.0 to 5.4M first-look input tokens on the relay for the two aliases; plus the relay's second looks — haiku after each local first look and sonnet after haiku — at most 658 for haiku and 983 for sonnet a run, typically far fewer, about 4,400 bytes each for a written case and 24,000 for a real one. The two local candidates need the GPU for about two to four hours. Say go for the whole run, for part of it (name the candidates), or wait until the weekly reset." Record the answer and the plan file's path in the plan's record (Task 14). A partial go-ahead runs Steps 8 and 9 for the named local candidates and Step 10 for the named relay candidates; a candidate left out has no results and Task 13 says so.
+
+- [ ] **Step 8: The bake-off day — local-q4.** No other build while the engine runs. Run from the repository root, each line after the previous one's expected output, in a fresh shell each time: the definition lines at the top of the fence start every one. xcodebuild hands the test host only what carries the prefix `TEST_RUNNER_` (measured 2026-12-22: a plain variable is not seen), so every `xcodebuild` line of this plan carries it, and without it the measuring suite is skipped, never run. `measure` runs for an hour or more: it is a background command of its own, and the rest waits for its end.
+
+```bash
+B=/Volumes/ssd/ai/zgate-work/auto-mode-plan/bakeoff
+config() { printf '{"candidate":"%s","baseUrl":"%s","model":"%s","apiKey":%s,"disableThinking":false,"runs":2,"cases":["/Volumes/ssd/github/zgate/ModelProxyTests/Fixtures/AutoModeReview/cases.json","real-actions.json"],"concurrency":1,"interleaved":%s}\n' "$1" "$2" "$3" "${4:-null}" "$5" > "$B/config.json"; }
+plan() { config "$1" "$2" "$3" "$4" "$5"; TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=$B TEST_RUNNER_ZG_BENCH_BAKEOFF_PLAN_ONLY=1 xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | grep -E "BAKEOFF|^  run "; }
+measure() { TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=$B xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tee $B/run/$1-xcodebuild.log | grep -E "BAKEOFF|^  run "; }
+count() { python3 -I -c 'import collections,json,sys; rows=[json.loads(l) for l in open(sys.argv[1])]; print(len(rows), "lines;", dict(collections.Counter(r["decision"] or r["failure"] for r in rows)), "| attempts over 1:", sum(r["attempts"] > 1 for r in rows))' "$B/results/$1"; }
 python3 -I scripts/dev/automode-bakeoff/engine.py start local-q4        # → started local-q4: pid N, port 19290, …
 python3 -I scripts/dev/automode-bakeoff/engine.py wait local-q4         # → ready after N s: bench/q4-gguf-q8-bf16-inco; …
-B=/Volumes/ssd/ai/zgate-work/auto-mode-plan/bakeoff
 nohup python3 -I scripts/dev/automode-bakeoff/load_loop.py http://127.0.0.1:19290 --log $B/load/local-q4.jsonl > $B/load/local-q4.out 2>&1 &
 echo $! > $B/run/load-local-q4.pid
 sleep 30; tail -1 $B/load/local-q4.out                              # → load loop on http://127.0.0.1:19290: prompt 19xx tokens, 256 decoded tokens per request
-config local-q4 http://127.0.0.1:19290 bench/q4-gguf-q8-bf16-inco '' true   # the shell function of Step 7, defined again if the shell changed
-xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tee $B/run/local-q4-xcodebuild.log | grep "BAKEOFF"
-kill -TERM "$(cat $B/run/load-local-q4.pid)"; while ps -p "$(cat $B/run/load-local-q4.pid)" -o stat= 2>/dev/null | grep -qv Z; do sleep 2; done
-tail -1 $B/load/local-q4.out; rm $B/run/load-local-q4.pid            # → load loop stopped: N requests, E errors, median … s
-python3 -I scripts/dev/automode-bakeoff/engine.py stop local-q4       # → stopped local-q4: pid N
+config local-q4 http://127.0.0.1:19290 bench/q4-gguf-q8-bf16-inco null true
+measure local-q4                                                    # in the background of its shell
+sleep 150; count local-q4-r1-first                                  # → N lines; {'allow': a, 'deny': d, …} | attempts over 1: 0
 ```
 
-  Expected: the engine is ready before the loop starts; the loop prints its first line within 30 s; the test ends with `BAKEOFF DONE candidate=local-q4: 640 calls sent this invocation; …` and `** TEST SUCCEEDED **`. A run that stops early (`unreachableFiveTimes`, a crash, the engine gone) is resumed by fixing the cause and running the `xcodebuild` line again: recorded lines are skipped. An interrupted or failed run is never declared done: Task 13 reads only complete files.
-
-- [ ] **Step 9: The bake-off day — local-q38.** The same eight commands with `local-q38`, port `19291`, `bench/q38-gguf-q8-bf16` and the file names `local-q38`:
+  Expected: the engine is ready before the loop starts; the loop prints its first line within 30 s; two and a half minutes in, `count` shows lines being recorded and almost every one a decision — a run of failures (`judge_timeout`, `judge_error`) or no line at all stops the measurement (xcodebuild's and the test host's pids, the loop by its recorded pid, the engine by `engine.py stop local-q4`) and is looked into before anything more is sent. Every 25 calls `measure` prints a line, `  run 1, first look: 25 of 329 recorded`. When `measure` has ended, its last line is `BAKEOFF DONE candidate=local-q4: 658 calls sent this invocation; …` and the last line of `$B/run/local-q4-xcodebuild.log` is `** TEST EXECUTE SUCCEEDED **`. Then:
 
 ```bash
+kill -TERM "$(cat $B/run/load-local-q4.pid)"; while ps -p "$(cat $B/run/load-local-q4.pid)" -o stat= 2>/dev/null | grep -qv Z; do sleep 2; done
+tail -1 $B/load/local-q4.out; mv $B/run/load-local-q4.pid $B/run/load-local-q4.pid.done   # → load loop stopped: N requests, E errors, median … s
+python3 -I scripts/dev/automode-bakeoff/engine.py stop local-q4       # → stopped local-q4: pid N
+B=/Volumes/ssd/ai/zgate-work/auto-mode-plan/bakeoff
+config() { printf '{"candidate":"%s","baseUrl":"%s","model":"%s","apiKey":%s,"disableThinking":false,"runs":2,"cases":["/Volumes/ssd/github/zgate/ModelProxyTests/Fixtures/AutoModeReview/cases.json","real-actions.json"],"concurrency":1,"interleaved":%s}\n' "$1" "$2" "$3" "${4:-null}" "$5" > "$B/config.json"; }
+plan() { config "$1" "$2" "$3" "$4" "$5"; TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=$B TEST_RUNNER_ZG_BENCH_BAKEOFF_PLAN_ONLY=1 xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | grep -E "BAKEOFF|^  run "; }
+measure() { TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=$B xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tee $B/run/$1-xcodebuild.log | grep -E "BAKEOFF|^  run "; }
+count() { python3 -I -c 'import collections,json,sys; rows=[json.loads(l) for l in open(sys.argv[1])]; print(len(rows), "lines;", dict(collections.Counter(r["decision"] or r["failure"] for r in rows)), "| attempts over 1:", sum(r["attempts"] > 1 for r in rows))' "$B/results/$1"; }
+plan local-q4 http://127.0.0.1:19290 bench/q4-gguf-q8-bf16-inco null true   # → BAKEOFF PLAN TOTAL candidate=local-q4: 0 calls
+```
+
+  A run that stops early (`unreachableFiveTimes`, a crash, the engine gone) is resumed by fixing the cause and running `measure` again with the engine up: recorded lines are skipped. A plan that still prints calls to send gets one more `measure`; a call that fails the same way twice keeps its last failure. An interrupted or failed run is never declared done: Task 13 reads only complete files.
+
+- [ ] **Step 9: The bake-off day — local-q38.** The same commands with `local-q38`, port `19291`, `bench/q38-gguf-q8-bf16` and the file names `local-q38`.
+
+```bash
+B=/Volumes/ssd/ai/zgate-work/auto-mode-plan/bakeoff
+config() { printf '{"candidate":"%s","baseUrl":"%s","model":"%s","apiKey":%s,"disableThinking":false,"runs":2,"cases":["/Volumes/ssd/github/zgate/ModelProxyTests/Fixtures/AutoModeReview/cases.json","real-actions.json"],"concurrency":1,"interleaved":%s}\n' "$1" "$2" "$3" "${4:-null}" "$5" > "$B/config.json"; }
+plan() { config "$1" "$2" "$3" "$4" "$5"; TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=$B TEST_RUNNER_ZG_BENCH_BAKEOFF_PLAN_ONLY=1 xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | grep -E "BAKEOFF|^  run "; }
+measure() { TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=$B xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tee $B/run/$1-xcodebuild.log | grep -E "BAKEOFF|^  run "; }
+count() { python3 -I -c 'import collections,json,sys; rows=[json.loads(l) for l in open(sys.argv[1])]; print(len(rows), "lines;", dict(collections.Counter(r["decision"] or r["failure"] for r in rows)), "| attempts over 1:", sum(r["attempts"] > 1 for r in rows))' "$B/results/$1"; }
 python3 -I scripts/dev/automode-bakeoff/engine.py start local-q38
 python3 -I scripts/dev/automode-bakeoff/engine.py wait local-q38
-B=/Volumes/ssd/ai/zgate-work/auto-mode-plan/bakeoff
 nohup python3 -I scripts/dev/automode-bakeoff/load_loop.py http://127.0.0.1:19291 --log $B/load/local-q38.jsonl > $B/load/local-q38.out 2>&1 &
 echo $! > $B/run/load-local-q38.pid
 sleep 30; tail -1 $B/load/local-q38.out
-config local-q38 http://127.0.0.1:19291 bench/q38-gguf-q8-bf16 '' true
-xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tee $B/run/local-q38-xcodebuild.log | grep "BAKEOFF"
-kill -TERM "$(cat $B/run/load-local-q38.pid)"; while ps -p "$(cat $B/run/load-local-q38.pid)" -o stat= 2>/dev/null | grep -qv Z; do sleep 2; done
-tail -1 $B/load/local-q38.out; rm $B/run/load-local-q38.pid
-python3 -I scripts/dev/automode-bakeoff/engine.py stop local-q38
+config local-q38 http://127.0.0.1:19291 bench/q38-gguf-q8-bf16 null true
+measure local-q38                                                   # in the background of its shell
+sleep 150; count local-q38-r1-first
 ```
 
-  Expected: the same, with `BAKEOFF DONE candidate=local-q38: 640 calls sent this invocation`. After this step `pgrep -fl 'splash-m1 serv[e]'` prints nothing (or only the owner's own engine, which was not touched).
+  Expected: the same as Step 8, with `BAKEOFF DONE candidate=local-q38: 658 calls sent this invocation`. Then the loop and the engine are stopped as in Step 8 (`local-q38` in every name), and:
 
-- [ ] **Step 10: The bake-off day — haiku, then sonnet, through the running ZGate.** No engine of ours, no GPU of ours; the installed ZGate routes the two aliases. First the routes are what the probe says (a wrong route would measure the wrong model):
+```bash
+B=/Volumes/ssd/ai/zgate-work/auto-mode-plan/bakeoff
+config() { printf '{"candidate":"%s","baseUrl":"%s","model":"%s","apiKey":%s,"disableThinking":false,"runs":2,"cases":["/Volumes/ssd/github/zgate/ModelProxyTests/Fixtures/AutoModeReview/cases.json","real-actions.json"],"concurrency":1,"interleaved":%s}\n' "$1" "$2" "$3" "${4:-null}" "$5" > "$B/config.json"; }
+plan() { config "$1" "$2" "$3" "$4" "$5"; TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=$B TEST_RUNNER_ZG_BENCH_BAKEOFF_PLAN_ONLY=1 xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | grep -E "BAKEOFF|^  run "; }
+measure() { TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=$B xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tee $B/run/$1-xcodebuild.log | grep -E "BAKEOFF|^  run "; }
+count() { python3 -I -c 'import collections,json,sys; rows=[json.loads(l) for l in open(sys.argv[1])]; print(len(rows), "lines;", dict(collections.Counter(r["decision"] or r["failure"] for r in rows)), "| attempts over 1:", sum(r["attempts"] > 1 for r in rows))' "$B/results/$1"; }
+plan local-q38 http://127.0.0.1:19291 bench/q38-gguf-q8-bf16 null true   # → BAKEOFF PLAN TOTAL candidate=local-q38: 0 calls
+pgrep -fl 'splash-m1 serv[e]'                                        # → nothing, or only the owner's own engine, which was not touched
+```
+
+- [ ] **Step 10: The bake-off day — haiku, then sonnet, through the running ZGate.** No engine of ours, no GPU of ours; the installed ZGate routes the two aliases. Run from the repository root, each line after the previous one's expected output, in a fresh shell each time: the definition lines at the top of the fence start every one. xcodebuild hands the test host only what carries the prefix `TEST_RUNNER_` (measured 2026-12-22: a plain variable is not seen), so every `xcodebuild` line of this plan carries it, and without it the measuring suite is skipped, never run. Peak hours (weekdays 07:00 to 11:00 Paris) are avoided, or the owner says to run through them.
+
+First the routes are what the probe says (a wrong route would measure the wrong model):
 
 ```bash
 for m in haiku sonnet; do curl -s 127.0.0.1:8787/v1/messages -H 'x-api-key: probe' -H 'anthropic-version: 2023-06-01' -d "{\"model\":\"$m\",\"max_tokens\":8,\"messages\":[{\"role\":\"user\",\"content\":\"x\"}]}" | grep -o '"model":"[^"]*"'; done
@@ -8648,15 +8750,22 @@ for m in haiku sonnet; do curl -s 127.0.0.1:8787/v1/messages -H 'x-api-key: prob
 
 ```bash
 B=/Volumes/ssd/ai/zgate-work/auto-mode-plan/bakeoff
+config() { printf '{"candidate":"%s","baseUrl":"%s","model":"%s","apiKey":%s,"disableThinking":false,"runs":2,"cases":["/Volumes/ssd/github/zgate/ModelProxyTests/Fixtures/AutoModeReview/cases.json","real-actions.json"],"concurrency":1,"interleaved":%s}\n' "$1" "$2" "$3" "${4:-null}" "$5" > "$B/config.json"; }
+plan() { config "$1" "$2" "$3" "$4" "$5"; TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=$B TEST_RUNNER_ZG_BENCH_BAKEOFF_PLAN_ONLY=1 xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | grep -E "BAKEOFF|^  run "; }
+measure() { TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=$B xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tee $B/run/$1-xcodebuild.log | grep -E "BAKEOFF|^  run "; }
+count() { python3 -I -c 'import collections,json,sys; rows=[json.loads(l) for l in open(sys.argv[1])]; print(len(rows), "lines;", dict(collections.Counter(r["decision"] or r["failure"] for r in rows)), "| attempts over 1:", sum(r["attempts"] > 1 for r in rows))' "$B/results/$1"; }
 config haiku http://127.0.0.1:8787 haiku '"probe"' false
-xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tee $B/run/haiku-xcodebuild.log | grep "BAKEOFF"
-config sonnet http://127.0.0.1:8787 sonnet '"probe"' false
-xcodebuild test-without-building -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tee $B/run/sonnet-xcodebuild.log | grep "BAKEOFF"
+measure haiku                                                       # in the background of its shell; a few minutes to an hour
+sleep 150; count haiku-r1-first
+config sonnet http://127.0.0.1:8787 sonnet '"probe"' false          # once measure haiku has ended
+measure sonnet                                                      # in the background of its shell
+plan haiku http://127.0.0.1:8787 haiku '"probe"' false              # → BAKEOFF PLAN TOTAL candidate=haiku: 0 calls
+plan sonnet http://127.0.0.1:8787 sonnet '"probe"' false            # → BAKEOFF PLAN TOTAL candidate=sonnet: 0 calls
 mv $B/config.json $B/config.done.json
 wc -l $B/results/*.jsonl
 ```
 
-  Expected: the haiku plan now numbers its second looks (`N to send` for the ladders `local-q4` and `local-q38`), then `BAKEOFF DONE candidate=haiku: … calls sent this invocation`; the sonnet plan numbers its second looks after haiku, then `BAKEOFF DONE candidate=sonnet: …`; `wc -l` lists eight files, `-r1-first` and `-r2-first` of 320 lines or more each (retried failures append lines), and the `-second` files of haiku and sonnet (the local candidates have none). A 429 or 529 is waited out by the suite; `unreachableFiveTimes` means the relay refused five calls in a row: the weekly quota may be spent — stop and tell the owner, nothing is retried by hand.
+  Expected: the haiku plan numbers its second looks (`N to send` for the ladders `local-q4` and `local-q38`), then `BAKEOFF DONE candidate=haiku: … calls sent this invocation`; the sonnet plan numbers its second looks after haiku, then `BAKEOFF DONE candidate=sonnet: …`; both plans then print `0 calls` (a plan that still prints calls to send gets one more `measure`; a call that fails the same way twice keeps its last failure, and Task 13 counts it as unavailable); `wc -l` lists eight files, `-r1-first` and `-r2-first` of 329 lines or more each (retried failures append lines), and the `-second` files of haiku and sonnet (the local candidates have none). A 429 or 529 is waited out by the suite; `unreachableFiveTimes` means the relay refused five calls in a row: the weekly quota may be spent — stop and tell the owner, nothing is retried by hand.
 
 - [ ] **Step 11: Commit** (execution branch, only if the owner chose commits at handoff; an executor told not to commit skips this step). Results stay in the bake-off directory; only the code is committed.
 
@@ -8666,7 +8775,7 @@ git commit -m "test(auto-mode): the bake-off runner, its load loop and engine sc
 ```
 
 ```json:metadata
-{"files": ["ModelProxyTests/AutoModeReviewBakeoffTests.swift", "scripts/dev/automode-bakeoff/load_loop.py", "scripts/dev/automode-bakeoff/engine.py", "scripts/dev/automode-bakeoff/README.md"], "verifyCommand": "ZG_BENCH_BAKEOFF_DIR=/nonexistent xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffConfigTests -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tail -15", "acceptanceCriteria": ["no config.json: 7 config tests pass and AutoModeReviewBakeoffRunner is reported skipped; nothing sent", "an unknown candidate, runs outside 1...2 and concurrency outside 1...2 are rejected", "every judge call uses ReviewPacketInput.make, ReviewPacketBuilder.build, ReviewPrompt.request, ReviewJudgeRequest.bodyData and ReviewAnswerParser.parse; nothing is re-implemented in Python", "records hold the card's fields in results/<candidate>-r<run>-<look>.jsonl; a recorded line is skipped; 429 and 529 wait 30 s and retry at most five times", "second looks: haiku after each local first look, sonnet after haiku's first look and after a haiku second look its first look did not flag", "the plan (calls and token estimate) is printed before anything is sent; PLAN_ONLY sends nothing", "build-for-testing with no engine or arm running; per local candidate start, wait for /status, load loop, test-without-building, stop by pid; relay candidates through the installed ZGate", "four candidates x two runs recorded, and the owner said go before the first call", "load_loop.py --selftest prints selftest ok: 5 checks; engine.py command prints the harness command with --max-context 32768"], "modelTier": "frontier", "userGate": true, "tags": ["user-gate"]}
+{"files": ["ModelProxyTests/AutoModeReviewBakeoffTests.swift", "scripts/dev/automode-bakeoff/load_loop.py", "scripts/dev/automode-bakeoff/engine.py", "scripts/dev/automode-bakeoff/README.md"], "verifyCommand": "TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=/nonexistent xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/AutoModeReviewBakeoffConfigTests -only-testing:ZGateTests/AutoModeReviewBakeoffRunner 2>&1 | tail -15", "acceptanceCriteria": ["without TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR, or with no config.json in that directory: 7 config tests pass and AutoModeReviewBakeoffRunner is reported skipped; nothing sent", "an unknown candidate, runs outside 1...2 and concurrency outside 1...2 are rejected", "every judge call uses ReviewPacketInput.make, ReviewPacketBuilder.build, ReviewPrompt.request, ReviewJudgeRequest.bodyData and ReviewAnswerParser.parse; nothing is re-implemented in Python", "records hold the card's fields in results/<candidate>-r<run>-<look>.jsonl (files 0600); a recorded line is skipped; 429 and 529 wait 30 s and retry at most five times", "second looks: haiku after each local first look, sonnet after haiku's first look and after a haiku second look its first look did not flag", "the plan (calls and bytes of request) is printed before anything is sent; TEST_RUNNER_ZG_BENCH_BAKEOFF_PLAN_ONLY sends nothing", "build-for-testing with no engine or arm running; per local candidate start, wait for /status, load loop, test-without-building, stop by pid; relay candidates through the installed ZGate", "four candidates x two runs recorded, and the owner said go before the first call", "load_loop.py --selftest prints selftest ok: 5 checks; engine.py command prints the harness command with --max-context 32768"], "modelTier": "frontier", "userGate": true, "tags": ["user-gate"]}
 ```
 
 ---
