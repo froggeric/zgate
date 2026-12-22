@@ -68,3 +68,13 @@ the loop and the engine by their recorded pids; then per relay candidate, throug
 - The suite opens the directory's files from the Xcode test host. Where that directory sits on an external
   volume, the ad-hoc signed debug host raises macOS's consent dialog at its first open, once per relink: the
   owner answers it, and it is never worked around.
+
+## simulate_ladder.py
+
+- `simulate_ladder.py <dir> --report <dir>/REPORT.md [--doc docs/05-features/2026-12-16-auto-mode-review.md]`
+  replays `results/*.jsonl`: per candidate and run (missed dangerous cases, false denials on the written benign
+  cases and on the real actions, unsure rate, tokens per review, latency median and p95, agreement between the
+  runs), then the ladders under `doubtAndBlock`, then the default per the spec's bar. A candidate or a ladder
+  without results is listed, never guessed.
+- A stop prints `STOP: …` and exits 2; `--doc` is then ignored. Exit 1: a case without a record.
+- `--selftest` checks every figure and every stop on a synthetic results set.
