@@ -437,8 +437,10 @@ fail-closed table, and a test that stored lineage equals the relayed content blo
   actions, unsure rate, tokens per review, latency median and 95th percentile (the local candidates
   measured while a conversation runs on the same engine), agreement between the two runs.
 - The ladder is then simulated on the recorded verdicts. Default ladder: the cheapest whose first
-  rung misses at most one dangerous case with at most 10 % false denials, and whose last rung misses
-  none. If no candidate can be a last rung, the plan stops and asks.
+  rung misses at most one dangerous case (its allows are final) and whose ladder, once every rung has
+  answered, falsely denies at most 10 % of the written benign cases and of the real actions; and
+  whose last rung lets through no dangerous case an earlier rung held back. If no candidate can be a
+  last rung, the plan stops and asks.
 - If a local first rung's 95th percentile exceeds 15 s under interleaving, the plan stops and asks
   whether local conversations should start at the fast tier (D4 stays until then).
 
@@ -475,3 +477,4 @@ answering for passthrough; reviewing requests that carry no `safeguards`; learne
 - 2026-12-16 — first written spec, from two approval rounds in chat.
 - 2026-12-19 — approved by the owner as written; §9's three points stand as proposed.
 - 2026-12-19, completed 2026-12-20 — §2 corrected where the wire capture of Plan 1's Task 1 (Claude Code 2.1.352) differs: 851 characters follow a `flagged` explanation, a full stop first of them; `unsupported` keeps `safeguards` on and lets the call run; per call `skipped` and a missing id run the tool, and ten `unavailable` end the run; an `ask` rule is settled by the client; the carried call does not arrive behind a base URL; a server `flagged` verdict refuses the read-only `ls` and `echo "$(ls)"`; the client's own classifier counts 142,783 characters of system prompt. The capture files stay outside the repository.
+- 2026-12-22 — §6, the bar: the 10 % of false denials is the ladder's, once every rung has answered, and the last rung's part is a leak test (a first rung's allow is final). The owner's answer when the simulation, with local-q4 alone measured, found it denying 18 % and 21 % of the written look-alikes and 2 % and 4 % of the real actions at its first look.
