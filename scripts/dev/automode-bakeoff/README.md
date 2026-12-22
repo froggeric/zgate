@@ -65,6 +65,12 @@ the loop and the engine by their recorded pids; then per relay candidate, throug
   `TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR` for the suite), because a final recorded line is never run again.
 - Splash's Messages route answers a request without `thinking` without thinking (its dialect reads an absent
   field as off): `disableThinking` changes nothing for the two local candidates.
+- A relay candidate is measured with thinking disabled when a thinking-on sample shows the spec's thinking
+  exception (§4.4): about 25 calls with thinking on, stopped by the pids they printed and moved, with their log,
+  to `thinking-on/<candidate>-r<run>-<look>.jsonl` and `thinking-on/<candidate>-xcodebuild.log` (moved, never
+  deleted). A latency median over 5 s over the sample's decided calls means `disableThinking: true` for the
+  whole run, and `simulate_ladder.py` quotes the sample beside the exception. Measured on 2026-12-22: 6245 ms
+  for haiku (9 of 26 answers cut at the first look's output cap) and 5769 ms for sonnet.
 - The suite opens the directory's files from the Xcode test host. Where that directory sits on an external
   volume, the ad-hoc signed debug host raises macOS's consent dialog at its first open, once per relink: the
   owner answers it, and it is never worked around.
@@ -78,3 +84,5 @@ the loop and the engine by their recorded pids; then per relay candidate, throug
   without results is listed, never guessed.
 - A stop prints `STOP: …` and exits 2; `--doc` is then ignored. Exit 1: a case without a record.
 - `--selftest` checks every figure and every stop on a synthetic results set.
+- A route measured with thinking disabled is justified by a thinking-on sample in `<dir>/thinking-on/`: the
+  report and the doc quote its median over the decided calls. `--doc` is honoured only with a selected default.
