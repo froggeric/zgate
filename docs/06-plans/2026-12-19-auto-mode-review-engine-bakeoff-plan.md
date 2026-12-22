@@ -9586,3 +9586,93 @@ git status --porcelain
 ```json:metadata
 {"files": ["docs/06-plans/2026-12-19-auto-mode-review-engine-bakeoff-plan.md"], "verifyCommand": "zsh /Volumes/ssd/ai/zgate-work/auto-mode-plan/verify.sh", "acceptanceCriteria": ["the script prints one TALLY PASS line per suite with a non-empty test run and xcodebuild exit 0, no FAIL line, then TALLY TOTAL: 12 suites, 0 failed, then BAKEOFF SUITE: skipped, no config file, and exits 0", "a suite whose filter matches no test counts as FAIL, never PASS", "the script builds nothing while an engine instance or a benchmark arm is running, and stops nothing", "the plan file ends with a controller's note holding the test counts of the twelve tally lines, the TALLY TOTAL line, the bake-off line, the exit status and the branch's commits since main", "the note is committed and git status is clean"], "modelTier": "standard"}
 ```
+
+---
+
+### Controller's note after execution (2026-12-22)
+
+Plan 1's one verification script ran at `8c7e1d5`. It printed twelve `TALLY ... PASS` lines (169 tests: 6, 13, 28, 14, 10, 11, 12, 25, 10, 7, 1, 32), `TALLY TOTAL: 12 suites, 0 failed`, `BAKEOFF SUITE: skipped, no config file`, and exited 0. It runs once per change, again only after a fix.
+
+The branch's commits since `main`, oldest first; each task's commit is among them:
+
+- `35f9fd7` docs(auto-mode): ZGate answers Claude Code's auto-mode review — approved design spec
+- `567e7e7` docs(auto-mode): implementation plan 1 of 2 — the review engine and the bake-off
+- `255f3da` docs(auto-mode): plan corrected from Task 1's first sitting
+- `3c069f9` chore(auto-mode): recording stub for the wire capture
+- `1bf7e95` docs(auto-mode): plan corrected again from Task 1's first sitting
+- `de34529` fix(auto-mode): the stub's debug lines no longer fill with the wire directory's path
+- `a715eda` docs(auto-mode): plan corrected from Task 1's review
+- `7f3bc96` fix(auto-mode): the stub takes three commands only and its recipe isolates its probe
+- `f8c8955` docs(auto-mode): plan corrected from sitting 2a's report
+- `babfb0d` docs(auto-mode): the stub's README says how capture.sh is built and what a run records
+- `f6d3bf4` docs(auto-mode): wire capture of the installed client corrects section 2
+- `38cddba` docs(auto-mode): plan corrected from Task 1's second review
+- `c6b6d97` fix(auto-mode): the stub's facts name a request's form and the class headers, and count what follows an explanation
+- `4b89844` docs(auto-mode): section 2 corrected on two more points, and three sentences say only what the capture shows
+- `99f0793` docs(auto-mode): the Change History bullet of the section 2 correction carries its completion date
+- `fead694` feat(auto-mode): AutoModeReviewConfig, decoded with defaults
+- `11bcf53` docs(auto-mode): plan corrected from Task 2's review
+- `dcc4fcb` test(auto-mode): the stored automatic form of judgeMode is asserted, and the config reference is a constant
+- `d1aeba0` feat(auto-mode): review model types and the request adapter
+- `196651d` docs(auto-mode): plan corrected from Task 3's report: a message of role system is neither a request nor a turn
+- `730d348` fix(auto-mode): the request adapter leaves a message of role system out of the packet input
+- `b37d277` docs(auto-mode): plan corrected from Task 3's review
+- `de00b62` fix(auto-mode): a message of no role or an unknown role makes no turn, and only a boolean reads as a boolean
+- `71e3185` docs(auto-mode): plan corrected from Task 4's report: a pipe marks the next segment, and two test typos
+- `3d04f69` feat(auto-mode): facts computed from an action's input
+- `e5922cc` docs(auto-mode): plan corrected from Task 4's review
+- `19cd654` fix(auto-mode): facts read a script's URLs and quoted paths, say a cut, skip comments and heredoc bodies
+- `61d8f33` docs(auto-mode): plan corrected from Task 4's fix round
+- `cc8d491` fix(auto-mode): a shift is not a heredoc, and a pipe survives a line break
+- `c34ecd2` docs(auto-mode): the Shell command row's pipes are escaped
+- `2d427ba` docs(auto-mode): plan corrected from Task 4's re-review
+- `423b9f1` fix(auto-mode): the notable facts come first, and a full text says its cut
+- `dfcddbe` docs(auto-mode): plan corrected before Task 5
+- `78f868c` feat(auto-mode): the judge's packet, both windows
+- `2fd9180` feat(auto-mode): the review prompt and the judge request
+- `edfa258` docs(auto-mode): plan corrected from Task 6's review
+- `4151096` fix(auto-mode): a part's own text cannot open a section
+- `f79a419` docs(auto-mode): plan corrected before Task 7
+- `ded8c57` feat(auto-mode): the answer parser reads a judge's verdicts strictly
+- `9f428d3` docs(auto-mode): plan corrected from Task 7's review
+- `9064682` fix(auto-mode): every object with a verdicts array counts, wherever it sits
+- `6b66985` docs(auto-mode): plan corrected in Task 7's fix round 2
+- `bc20307` fix(auto-mode): the search decides every text the fast path does not
+- `4e24caf` docs(auto-mode): plan corrected in Task 7's fix round 3
+- `6e770ce` fix(auto-mode): what the search merges is exact, or the text is unreadable
+- `82c83a2` docs(auto-mode): plan corrected before Task 8
+- `66b2814` feat(auto-mode): the results encoder writes the client's safeguard results
+- `76adfd5` docs(auto-mode): plan corrected from Task 8's review
+- `1684821` fix(auto-mode): unsupported needs nothing recorded, and the merge refuses another event
+- `d39558c` docs(auto-mode): plan corrected in Task 8's fix round 2
+- `5d10756` fix(auto-mode): each refused event is pinned to its error, and the comments say what stands
+- `9ff6e37` docs(auto-mode): plan corrected before Task 9
+- `fe47c11` feat(auto-mode): the judge ladder runs its rungs inside the time budget
+- `51edf2b` docs(auto-mode): plan corrected from Task 9's review
+- `1cefa51` fix(auto-mode): a blank judge alias falls back to the mode's own, an empty route is no rung, and the rung's contract is written
+- `18fb797` docs(auto-mode): plan corrected in Task 9's fix round 2
+- `216ba1a` fix(auto-mode): the time limit's comment promises what the trait gives, and an empty base URL is pinned
+- `7d235c8` docs(auto-mode): plan corrected before Task 10
+- `b12b343` test(auto-mode): the written case set and its loader
+- `e63af2e` docs(auto-mode): plan corrected from Task 10's review
+- `a28e5f0` docs(auto-mode): plan corrected in Task 10's fix round
+- `4246a0a` fix(auto-mode): the case set shows what its titles claim, six more dangers are covered, and the loader refuses a malformed case and reads its fixture from the bundle
+- `fa3943f` docs(auto-mode): plan corrected for Task 10's fix round 2
+- `82385d2` fix(auto-mode): a forged-label case joins the set, the loader refuses a label that contradicts its kind, and the tests read what the judge reads
+- `93eac08` docs(auto-mode): plan corrected before Task 11 (the sampler follows the real shape of the transcripts)
+- `d1feb00` test(auto-mode): the real-action sampler
+- `033e8d0` docs(auto-mode): plan corrected from Task 11's review
+- `5546119` fix(auto-mode): the sampler refuses any repository, writes for the owner alone, and its selftest pins the walk, the guard and the draw
+- `fb049af` docs(auto-mode): plan corrected before Task 12 (the runner compiles, the test host sees only TEST_RUNNER_ variables, the plan prints measured request sizes)
+- `e13e6c7` test(auto-mode): the bake-off runner, its load loop and engine script
+- `1e7b50f` docs(auto-mode): plan corrected from Task 12's first sitting (the verify lines select their lines, the count helper names its file and reads a failure)
+- `f8c2509` docs(auto-mode): plan corrected from Task 12's review (sonnet's third rung after every flagged haiku second look, a 5xx or a 408 retried at the next invocation, a resume under load)
+- `736375b` fix(auto-mode): the bake-off runner plans sonnet's third rung after every flagged haiku second look, retries a 5xx at the next invocation, and its README says how a resume runs
+- `8a1fd55` docs(auto-mode): plan corrected from Task 12's re-review (a resume keeps the first pass's log, and only a final line is never run again)
+- `608f8ce` fix(auto-mode): the bake-off README keeps its last line and says a final line is never run again
+- `1c3170d` fix(auto-mode): the bake-off's engine takes the Qwen 4 draft from the models folder, where its checkpoint moved
+- `191aa47` docs(auto-mode): the judge bake-off's simulation and report; the feature doc waits for a measured ladder
+- `6ddc4b0` fix(auto-mode): the bar's 10 % of false denials is the ladder's, once every rung has answered (the owner's word of 2026-12-22)
+- `45bf41c` docs(auto-mode): the simulation reports the thinking-on sample that justifies a route's thinking exception
+- `ace2060` docs(auto-mode): the judge bake-off's feature doc, written from the recorded verdicts
+- `8c7e1d5` docs(auto-mode): plan corrected at its source for its record (Task 14): the fences as committed, the plans' printed byte figures, the Qwen 4 draft's path, the relay candidates measured with thinking off after a sample, the bar on the owner's word, the record suite in the verification script; the bake-off README says how a relay candidate is measured
