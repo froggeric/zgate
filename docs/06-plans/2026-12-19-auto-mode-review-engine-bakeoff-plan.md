@@ -8648,7 +8648,7 @@ the loop and the engine by their recorded pids; then per relay candidate, throug
   `0600`. They hold the judges' reasons, including for real actions: they stay in the bake-off directory and are
   never committed.
 - A second measurement of a candidate uses its own directory (`ZG_BENCH_BAKEOFF_DIR` for the scripts,
-  `TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR` for the suite), because a recorded line is never run again.
+  `TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR` for the suite), because a final recorded line is never run again.
 - Splash's Messages route answers a request without `thinking` without thinking (its dialect reads an absent
   field as off): `disableThinking` changes nothing for the two local candidates.
 - The suite opens the directory's files from the Xcode test host. Where that directory sits on an external
@@ -8739,7 +8739,7 @@ count() { python3 -I -c 'import collections,json,sys; rows=[json.loads(l) for l 
 plan local-q4 http://127.0.0.1:19290 bench/q4-gguf-q8-bf16-inco null true   # → BAKEOFF PLAN TOTAL candidate=local-q4: 0 calls
 ```
 
-  A run that stops early (`unreachableFiveTimes`, a crash, the engine gone) is resumed by fixing the cause and running the candidate's whole sequence again, as the first pass: engine start → `wait` → `load_loop.py` (its log opened for append, `>>`) → `measure` → the loop and the engine stopped as above. Recorded lines are skipped, so what goes again is the slow tail — the timeouts, a 5xx, the calls never made — and it meets the same load as the first pass: with the engine up and no load loop it would pass idle, be recorded `interleaved: true`, and read the local 95th percentile low. A plan that still prints calls to send gets one more pass; a call that fails the same way twice keeps its last failure. An interrupted or failed run is never declared done: Task 13 reads only complete files.
+  A run that stops early (`unreachableFiveTimes`, a crash, the engine gone) is resumed by fixing the cause and running the candidate's whole sequence again, as the first pass: engine start → `wait` → `load_loop.py` (its log opened for append, `>>`) → `measure` → the loop and the engine stopped as above. Copy `$B/run/<candidate>-xcodebuild.log` aside first: the resume's `measure` overwrites it. Recorded lines are skipped, so what goes again is the slow tail — the timeouts, a 5xx, the calls never made — and it meets the same load as the first pass: with the engine up and no load loop it would pass idle, be recorded `interleaved: true`, and read the local 95th percentile low. A plan that still prints calls to send gets one more pass; a call that fails the same way twice keeps its last failure. An interrupted or failed run is never declared done: Task 13 reads only complete files.
 
 - [ ] **Step 9: The bake-off day — local-q38.** The same commands with `local-q38`, port `19291`, `bench/q38-gguf-q8-bf16` and the file names `local-q38`.
 
