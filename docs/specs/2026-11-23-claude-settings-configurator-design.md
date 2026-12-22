@@ -153,6 +153,7 @@ whose name contains "claude".
 | `env.ANTHROPIC_DEFAULT_SONNET_MODEL` | same for sonnet | same |
 | `env.ANTHROPIC_DEFAULT_HAIKU_MODEL` | same for haiku | same |
 | `env.CLAUDE_CODE_AUTO_MODE_MODEL` | the haiku id | The classifier follows the fast tier |
+| `env.CLAUDE_CODE_AUTO_MODE_SERVER` | `0` | Added 2026-12-22 in 2.14 (2): behind ZGate's relay and off-peak routes the server-side check gets no verdict, and Claude Code 2.1.352 runs its own classifier only at 0. The client says the switch stops working on 16 February 2027 |
 | `env.CLAUDE_CODE_GATEWAY_HINT_HEADERS` | `1` | The traffic list can label request classes |
 | `env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` | `"<compactPercent>"` | Requirement 3 |
 | `modelSettings.<id>.autoCompactWindow` (key without `[1m]`) | the id's window | Requirements 1, 2 and the check for `[1m]` ids |

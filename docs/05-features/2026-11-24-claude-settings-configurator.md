@@ -17,6 +17,7 @@ backup. Design and measurements:
 | Recommended ids | A tier's window is under 1M, and the `local` id | The id stays bare: `[1m]` would pin the window too high |
 | Window of an id | Always | A window set in ZGate for the role, else the context length splash reports for the routed model, else the default (1M). Never below 100000 |
 | Compaction | `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` (default 70) | Claude Code holds back 20,000 tokens of a window and compacts at that percentage of the rest: 686,000 on GLM, 169,500 on a 262,144-token local model |
+| Auto-mode check | Always, since 2.14 (2) | `CLAUDE_CODE_AUTO_MODE_SERVER=0` is written, shown as the row "Server-side auto-mode check": on the relay and off-peak routes the server-side check gets no verdict, and Claude Code 2.1.352 has no classifier of its own unless the switch is 0. At 0 its classifier runs on `CLAUDE_CODE_AUTO_MODE_MODEL`. Claude Code 2.1.352 says the switch stops working on 16 February 2027 |
 | Global cap | The `local` id is on | `CLAUDE_CODE_MAX_CONTEXT_TOKENS` is recommended at the local model's window. `[1m]` ids ignore it; it protects `local` and any id typed by hand. A lower cap is kept; a higher or missing one is set |
 | Global cap | No `local` id | Left alone, unless it cuts the window of a tier that carries no `[1m]`: then its removal is proposed |
 | Saved settings | A tier id changes and `modelSettings.<old id>` exists | Renamed to the key without `[1m]` — the wire id. Two tiers that shared one id get a copy each |

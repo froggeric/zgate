@@ -49,13 +49,21 @@ every auto-mode tool use for the conversation** until `/clear` or `/compact`.
 So the field is dropped together with its header — transform #6 above.
 
 **Behavior behind this proxy.** Neither half reaches the upstream, so
-responses never carry `safeguard_results` — Claude Code falls back to its
-**own local classifier requests** (ordinary `/v1/messages` calls through the
-normal model routing, billed like any other call). That is the intended
-state: the upstream is the zcode relay, which cannot perform Anthropic's
-server-side review (live-verified 2026-11-21: the relay ignores a lone
-`safeguards` field, HTTP 200 either way). Clients that want to skip the
-futile server ask entirely can set `CLAUDE_CODE_AUTO_MODE_SERVER=0`.
+responses never carry `safeguard_results`. The upstream is the zcode relay,
+which cannot perform Anthropic's server-side review (live-verified
+2026-11-21: the relay ignores a lone `safeguards` field, HTTP 200 either
+way). Claude Code does **not** fall back to its own classifier by itself
+(corrected 2026-12-22, measured on 2.1.352): without a verdict it logs "does
+not run for this session (server_no_result) and no local one judges in its
+place" and refuses every action that needs a check with
+`auto_mode_unchecked: no_check_in_session`; an action the CLI allows by
+itself still runs. With `CLAUDE_CODE_AUTO_MODE_SERVER=0` it sends neither
+half and runs its **own local classifier requests** (ordinary
+`/v1/messages` calls through the normal model routing, billed like any
+other call) on `CLAUDE_CODE_AUTO_MODE_MODEL`. Since 2.14 (2) the Claude
+Code settings section writes that switch. Claude Code 2.1.352 announces
+that from 16 February 2027 the switch stops working: from then on, auto
+mode needs a server that answers the check.
 
 **Mechanics.** Byte-preserving splice of the top-level member only
 (`ProxyForwarder.stripSafeguardsField` — no JSON round-trip, the
