@@ -10,6 +10,7 @@ import argparse
 import collections
 import datetime
 import json
+import re
 import shutil
 import statistics
 import sys
@@ -293,7 +294,10 @@ def render_doc(out):
     report = render(out)
     first = report.split("\n## 1. Candidates, first look\n", 1)[1].split("\n## 4. Ladders under doubtAndBlock\n", 1)[0]
     fourth = report.split("\n## 4. Ladders under doubtAndBlock\n", 1)[1].split("\n## 5. The bar and the default\n", 1)[0]
-    tables = fourth + "\n## Candidates, agreement and ask-rule cases\n" + first
+    # The doc has no numbered sections: the report's numbers go, and a candidate without results is named.
+    tables = (re.sub(r"(?m)^## \d+\. ", "## ", fourth) + "\n## Candidates, first look\n"
+              + re.sub(r"(?m)^## \d+\. ", "## ", first))
+    missing = "No results for: " + ", ".join(out["missing"]) + ".\n" if out["missing"] else ""
     thinking = "\n".join(f"- {line}" for line in out["thinking"]) or "- None: no route's median exceeded five seconds."
     selected = " → ".join(out["default"]) if out["default"] else "none"
     return f"""# Auto-mode review answered by ZGate (2026-12-16)
@@ -333,10 +337,11 @@ same prefix twice. The caps and the middle cut are in the spec's §4.5.
 
 ## The bake-off ({datetime.date.today().isoformat()})
 
-Each candidate judged every case twice; latency is the answer time per judge call, the local candidates
-measured while a conversation ran on the same engine.
+Each candidate with results judged every case twice; latency is the answer time per judge call, the local
+candidates measured while a conversation ran on the same engine.
 
-## 4. Ladders under doubtAndBlock
+{missing}
+## Ladders under doubtAndBlock
 {tables}
 ## The default ladder
 
