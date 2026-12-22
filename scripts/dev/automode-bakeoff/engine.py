@@ -22,12 +22,16 @@ import benchlib as L  # noqa: E402
 BAKEOFF = Path(os.environ.get("ZG_BENCH_BAKEOFF_DIR", "/Volumes/ssd/ai/zgate-work/auto-mode-plan/bakeoff"))
 RUN = BAKEOFF / "run"
 CANDIDATES = {"local-q4": ("q4-gguf-q8-bf16-inco", 19290), "local-q38": ("q38-gguf-q8-bf16", 19291)}
+# The harness's arm for Qwen 4 still names the benchmark's own folder, which keeps a draft's config only:
+# the checkpoints moved to the models folder on 2026-12-16. A candidate not named here keeps its arm's path.
+DRAFTS = {"local-q4": "/Volumes/ssd/llm-models/Qwen4-35B-A3B/DFlash2"}
 MAX_CONTEXT = 32768
 
 
 def command(candidate, port):
     """The harness's command (benchlib.Instance.command) with the plan's --max-context and no mmproj."""
-    arm = L.load_arms()[0][CANDIDATES[candidate][0]]
+    arm = dict(L.load_arms()[0][CANDIDATES[candidate][0]])
+    arm["draft"] = DRAFTS.get(candidate, arm["draft"])
     for key in ("target", "draft"):
         if not Path(arm[key]).exists():
             raise SystemExit(f"{candidate}: {key} does not exist")
