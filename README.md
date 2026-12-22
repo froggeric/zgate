@@ -42,6 +42,15 @@ without `flash` classifies as the main model's class. Existing installs
 whose three rows still match the untouched previous layout are moved once
 at launch; a row that was edited in any way is left alone.
 
+**v2.14 build 2 — auto mode works again behind ZGate (2026-12-22):**
+Claude Code 2.1.352 refuses every auto-mode action that needs a safety
+check when its server-side check gives no verdict, and behind ZGate's relay
+routes it never does. Settings → Clients → "Claude Code settings file" now
+writes `CLAUDE_CODE_AUTO_MODE_SERVER=0`, which has Claude Code judge auto
+mode with its own classifier: press "Apply recommended…" and start a new
+session. Claude Code says the switch stops working on **16 February 2027**;
+behind ZGate, use Manual or Accept edits mode after that date.
+
 **v2.14 KV cache fidelity, per-model context & the engine's own memory budget (2026-12-16):**
 Each preset serves its own KV cache format and context window: **BF16 at
 262K** for **Qwen 3.8 27B**, **NVFP4 at 1M** for **Qwen 4 35B-A3B** (the
@@ -102,7 +111,7 @@ off-peak requests record token stats under the vendor, the request log
 labels them "GLM-5.3 · off-peak" (every row now also carries tok/s and a
 context-size column), and Claude Code auto mode works through ZGate (the
 orphaned `safeguards` field is stripped together with its unsendable
-header; set `CLAUDE_CODE_AUTO_MODE_SERVER=0` client-side). The manual
+header; since 2.14 (2) the settings section writes `CLAUDE_CODE_AUTO_MODE_SERVER=0`, which Claude Code honours until 16 February 2027). The manual
 `/async/…` route family remains for batch harnesses, and every toggle in
 the app now shows a colored enabled-state (an app accent is defined;
 previously all switches rendered grey under the macOS Graphite accent) —
@@ -192,6 +201,11 @@ Other keys:
 - `CLAUDE_CODE_AUTO_MODE_MODEL=haiku` keeps Claude Code's auto-mode
   classifier on the fast tier. Unset, it follows the sonnet alias — the main
   model.
+- `CLAUDE_CODE_AUTO_MODE_SERVER=0` has Claude Code judge auto mode with its
+  own classifier, on that model. Unset, it asks its server for the check,
+  which gets no verdict behind ZGate, so Claude Code 2.1.352 refuses every
+  auto-mode action that needs one. Claude Code says the switch stops
+  working on 16 February 2027.
 - Rename any `modelSettings.<id>` entry together with the alias: Claude Code
   matches those keys to the requested id, so a saved effort level is lost
   when the id changes.

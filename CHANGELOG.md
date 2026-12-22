@@ -4,6 +4,29 @@ User-facing changes to ZGate. Dates below are authoring dates. Version
 numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 2.6, CFBundleVersion 4).
 
+## 2.14 (2)
+
+### 2026-12-22 — Auto mode works again behind ZGate, until Claude Code ends the switch on 16 February 2027
+
+- **Auto mode refused every action that needs a safety check.** Claude Code
+  2.1.352 asks its server to check each such action, and when no verdict
+  comes back it has no classifier of its own to judge in its place: it logs
+  "does not run for this session (server_no_result)" and refuses the action
+  with `auto_mode_unchecked: no_check_in_session`. Behind ZGate no verdict
+  can come back on the relay and off-peak routes, which strip the
+  `safeguards` field (2.11). The 2.11 note below was wrong to say Claude
+  Code falls back to its own classifier.
+- **"Claude Code settings file" now writes the switch.** Settings → Clients
+  → "Claude Code settings file" recommends `CLAUDE_CODE_AUTO_MODE_SERVER=0`
+  as a new row, "Server-side auto-mode check". Press "Apply recommended…",
+  then start a new session: Claude Code judges auto mode itself, with its
+  classifier on the auto-mode model. Nothing is written before that press.
+- **The switch ends on 16 February 2027.** Claude Code 2.1.352 announces
+  that from that date auto mode requires server-side safety checks and
+  `CLAUDE_CODE_AUTO_MODE_SERVER=0` stops working. Behind ZGate after that
+  date, use Manual or Accept edits mode: there, most actions run without
+  the check.
+
 ## 2.14 (1)
 
 ### 2026-12-16 — KV cache fidelity, per-model context, and the engine's own memory budget
@@ -168,12 +191,13 @@ numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
   that makes any upstream 400 while it rides get blamed on the safety
   check, denying every auto-mode tool use for the conversation. The field
   is now removed together with its header by a byte-preserving splice
-  (nothing else in the body touched); Claude Code then uses its own local
-  classifier requests, its documented fallback behind a gateway. Static
-  vendors with "strip Claude-only request fields" already stripped the
-  field; passthrough is untouched. Pair with the client-side
-  `CLAUDE_CODE_AUTO_MODE_SERVER=0` (and optionally
-  `CLAUDE_CODE_AUTO_MODE_MODEL=glm-5.3-flash[1m]`) for working auto mode.
+  (nothing else in the body touched). Static vendors with "strip
+  Claude-only request fields" already stripped the field; passthrough is
+  untouched. Corrected on 2026-12-22: Claude Code does not fall back to
+  its own classifier by itself. Without `CLAUDE_CODE_AUTO_MODE_SERVER=0`
+  it refuses every action that needs a check (measured on 2.1.352); with
+  it, its classifier runs on `CLAUDE_CODE_AUTO_MODE_MODEL`. Since 2.14 (2)
+  the settings file section writes both.
 - **Request-log rows now say what actually happened.** Off-peak serves
   read "GLM-5.3 · off-peak" instead of the legacy "pass" (which read as
   unmapped passthrough and hid queued requests); tok/s populates for
