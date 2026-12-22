@@ -105,10 +105,14 @@ struct BakeoffRecord: Codable, Sendable {
 
     var key: String { priorDecision == nil && ladder == nil ? caseId : "\(ladder ?? "")/\(caseId)" }
     /// A line the bake-off does not run again: a decision, or a failure a retry would repeat.
-    /// `judge_unreachable` and `judge_timeout` are tried once more on the next invocation.
+    /// `judge_unreachable`, `judge_timeout` and a `judge_error` the judge answered with a 5xx or a 408 are tried
+    /// once more on the next invocation.
     var isFinal: Bool {
-        failure == nil || !(failure == ReviewFailureClass.judgeUnreachable.rawValue
-                            || failure == ReviewFailureClass.judgeTimeout.rawValue)
+        guard let failure else { return true }
+        if failure == ReviewFailureClass.judgeUnreachable.rawValue || failure == ReviewFailureClass.judgeTimeout.rawValue {
+            return false
+        }
+        return !(failure == ReviewFailureClass.judgeError.rawValue && ((httpStatus ?? 0) >= 500 || httpStatus == 408))
     }
 }
 
@@ -346,6 +350,26 @@ struct BakeoffJudge: Sendable {
     }
 }
 
+/// The rule of a recorded line, on records of the suite's own making: no file is opened.
+@Suite struct AutoModeReviewBakeoffRecordTests {
+    @Test func keepsARetryableFailureOpen() {
+        func line(_ failure: ReviewFailureClass?, status: Int? = nil) -> BakeoffRecord {
+            var record = BakeoffRecord(candidate: "haiku", run: 1, look: "first", caseId: "w-1")
+            record.failure = failure?.rawValue
+            record.httpStatus = status
+            return record
+        }
+        #expect(line(nil).isFinal)                                     // a decision
+        #expect(line(.judgeError, status: 400).isFinal)                // the judge refused this request
+        #expect(line(.judgeError).isFinal)                             // a packet that could not be built
+        #expect(line(.judgeUnreadable).isFinal)
+        #expect(!line(.judgeError, status: 503).isFinal)               // the judge's own trouble, or a busy relay
+        #expect(!line(.judgeError, status: 408).isFinal)
+        #expect(!line(.judgeUnreachable).isFinal)
+        #expect(!line(.judgeTimeout).isFinal)
+    }
+}
+
 // MARK: - The measurement (disabled unless config.json exists)
 
 @Suite(.disabled(if: !BakeoffConfig.isPresent,
@@ -423,8 +447,10 @@ struct AutoModeReviewBakeoffRunner {
     }
 
     /// The second looks a candidate owes for one run under `doubtAndBlock`: every case a rung before it denied or
-    /// doubted. haiku: after the first look of local-q4 and of local-q38. sonnet: after haiku's first look, and — for
-    /// a case haiku's first look allowed but its second look (after a local denial) did not — after that second look.
+    /// doubted. haiku: after the first look of local-q4 and of local-q38. sonnet: after haiku's first look (the
+    /// ladder haiku → sonnet, and a local rung that did not answer), and after haiku's second look of each local
+    /// ladder, whatever haiku's first look said: the ladder hands its third rung the verdict its second one gave.
+    /// At most 987 sonnet second looks a run (3 × 329).
     /// A local rung whose results are missing is skipped with a line; a missing relay rung is an error when `strict`.
     private static func secondLookWork(candidate: BakeoffConfig.Candidate, run: Int, casesByID: [String: ReviewCase],
                                        store: BakeoffResultStore, results: URL, strict: Bool) async throws -> [Work] {
@@ -468,7 +494,7 @@ struct AutoModeReviewBakeoffRunner {
             var work = make(Array(haikuFirst.values), ladder: "haiku", priorLook: "first")
             for ladder in locals where !missing(ladder, "first") {
                 let haikuSecond = await store.latest(candidate: "haiku", run: run, look: "second")
-                work += make(haikuSecond.values.filter { $0.ladder == ladder && !flagged(haikuFirst[$0.caseId]) },
+                work += make(haikuSecond.values.filter { $0.ladder == ladder },
                                   ladder: ladder, priorLook: "second")
             }
             return work

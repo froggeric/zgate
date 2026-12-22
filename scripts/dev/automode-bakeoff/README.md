@@ -37,20 +37,27 @@ Order, every step a checkbox in the plan (Task 12): with no engine and no benchm
 the loop and the engine by their recorded pids; then per relay candidate, through the running ZGate,
 `test-without-building` for both runs.
 
-- `engine.py start|wait|status|stop local-q4|local-q38`: one isolated engine on a benchmark port above the
+- `engine.py start|wait|status|stop local-q4|local-q38`, and `engine.py command <candidate> --port <port>` (it prints
+  that command line and starts nothing): one isolated engine on a benchmark port above the
   harness's own (19290, 19291), the harness's command with `--max-context 32768` and no mmproj; its pid is
   recorded in `<dir>/run/<candidate>.pid` and `stop` kills exactly that process group.
 - `load_loop.py http://127.0.0.1:<port> --log <dir>/load/<candidate>.jsonl`: a 2,000-token prompt and 256
   decoded tokens, back to back, through `benchlib.http`, so the local latency is measured while a
-  conversation runs on the same engine. `kill -TERM` stops it; it prints its tally.
+  conversation runs on the same engine. `kill -TERM` stops it; it prints its tally. `--selftest` checks the prompt builder
+  without an engine and prints `selftest ok: 5 checks`.
 - `<dir>/config.json` names the candidate the suite measures. The measuring suite runs only when the test host
   is given the directory: `TEST_RUNNER_ZG_BENCH_BAKEOFF_DIR=<dir>` on the `xcodebuild` line (xcodebuild hands
   the test host only what carries the prefix `TEST_RUNNER_`); without it the suite is skipped, whatever the
-  directory holds. The config exists only between the owner's go-ahead and the end of the run (afterwards it
-  is `config.done.json`).
+  directory holds. The plan step writes the config before the go-ahead too, under
+  `TEST_RUNNER_ZG_BENCH_BAKEOFF_PLAN_ONLY=1`, and moves it away once the four plans are printed
+  (`plan-config.done.json`); after the run it is `config.done.json`.
 - `TEST_RUNNER_ZG_BENCH_BAKEOFF_PLAN_ONLY=1` prints the plan and sends nothing: the calls still to make per run
   and look, and their bytes of request (tokens are a quarter to a third of them). A candidate is finished when
-  its plan prints `0 calls`.
+  its plan prints `0 calls`. A timeout, an unreachable judge (six refusals of a 429 or a 529 included) and a
+  `judge_error` the judge answered with a 5xx or a 408 go again at the next invocation; every other recorded
+  line is final, and one that keeps failing the same way is left as its last failure.
+- A local candidate that stopped early is resumed with its whole sequence, engine and load loop first: what
+  goes again is its slow tail, which an idle engine would pass.
 - Results: `<dir>/results/<candidate>-r<run>-<first|second>.jsonl`, one JSON line per judge call, files created
   `0600`. They hold the judges' reasons, including for real actions: they stay in the bake-off directory and are
   never committed.
@@ -60,4 +67,3 @@ the loop and the engine by their recorded pids; then per relay candidate, throug
   field as off): `disableThinking` changes nothing for the two local candidates.
 - The suite opens the directory's files from the Xcode test host. Where that directory sits on an external
   volume, the ad-hoc signed debug host raises macOS's consent dialog at its first open, once per relink: the
-  owner answers it, and it is never worked around.
