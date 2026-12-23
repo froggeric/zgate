@@ -17,9 +17,10 @@ encoder and the judge ladder. Nothing under `ModelProxy/Proxy/` calls them yet. 
 - When Claude Code asks the server to review a turn's actions (`safeguards`), the engine reads the request's
   project instructions, the user's requests and the preceding turns, computes facts from each action's input,
   and builds a bounded packet for a judge model.
-- Judges are tried cheapest first: the conversation's own model whenever its route is local — whichever local
-  model that is; the bake-off measured one —, then the fast-tier alias (`haiku`), then the strong-tier alias
-  (`sonnet`). The first judge sees a small window; a doubt or a block
+- Judges are tried cheapest first: the conversation's own model whenever its route is local and that model
+  passed the bar (the bake-off measured one; a conversation on another local model starts at the next rung),
+  then the fast-tier alias (`haiku`), then the strong-tier alias (`sonnet`). The first judge sees a small
+  window; a doubt or a block
   goes to the next judge with a larger window and the first verdict as a claim to check.
 - It fails closed: an allow is final; a first judge's denial or doubt goes to the next judge, whose word is
   then final, and the denial stands when that second look does not finish in time; a call no judge decided

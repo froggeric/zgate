@@ -122,7 +122,7 @@ betas and `max_tokens` 64 then 8192 after the subagent instead, none with `max_t
 | D1 | ZGate answers the review itself; reverse engineering came first. |
 | D2 | The judge never defaults to the conversation's model on a vendor route. It is configurable, with an automatic default. |
 | D3 | The review prompt is ZGate's own, not a port of Claude Code's. |
-| D4 | A local conversation is judged by the local model first. Its doubts and blocks get a second look from another model, "probably GLM-5.3-Flash". |
+| D4 | A local conversation is judged by the local model first — only by a local model that passed the bar of §6 (2026-12-23: the bake-off measured one, `local-q4`; a conversation on any other local model starts at the fast-tier alias). Its doubts and blocks get a second look from another model, "probably GLM-5.3-Flash". |
 | D5 | A GLM conversation is judged by GLM-5.3-Flash first; GLM-5.4 gives a second look on doubt and on block. |
 | D6 | The review is on by default. |
 | D7 | ZGate holds the final event of a streamed answer while the judge runs, and nothing else. This is the owner's word for one exception to the project rule "forward chunks immediately, no buffering". |
@@ -169,7 +169,7 @@ Three request shapes are answered:
 
 Rungs, cheapest first, in `automatic` mode:
 
-1. the conversation's own route, only when that route is local;
+1. the conversation's own route, only when that route is local and its model has passed the bar of §6 (D4);
 2. the fast-tier alias (default `haiku`), resolved through the router;
 3. the strong-tier alias (default `sonnet`), resolved through the router.
 
@@ -178,8 +178,8 @@ target model are one. `fixed` mode has a single rung: the chosen alias. No rung 
 `judge_unreachable`: `unsupported` is never written, because on the installed 2.1.352 it lets the call run under
 the CLI's own allow (§2).
 
-For the owner this is: a local conversation is judged by the local model, then GLM-5.3-Flash, then
-GLM-5.4 (D4); a GLM conversation starts at Flash, then GLM-5.4 (D5).
+For the owner this is: a local conversation is judged by the local model when that model passed the bar,
+then GLM-5.3-Flash, then GLM-5.4 (D4); a GLM conversation starts at Flash, then GLM-5.4 (D5).
 
 **Second look** (`secondLook`, default `doubtAndBlock` per D5):
 
@@ -486,3 +486,4 @@ answering for passthrough; reviewing requests that carry no `safeguards`; learne
 - 2026-12-22 — §6, the bar: the 10 % of false denials is the ladder's, once every rung has answered, and the last rung's part is a leak test (a first rung's allow is final). The owner's answer when the simulation, with local-q4 alone measured, found it denying 18 % and 21 % of the written look-alikes and 2 % and 4 % of the real actions at its first look.
 - 2026-12-23 — Plan 1's final review: §4.2, §4.3 and §4.9 aligned with §2 — with no rung at all every call is refused as `judge_unreachable`, because on the installed client `unsupported` lets the call run under the CLI's own allow; §4.6 says as §4.3 and §4.9 already did that an answer with no parsable JSON is a rung failure. Ruled at the review; the owner's word confirms or overturns the first. The owner's word came the same day: agreed.
 - 2026-12-23 — the owner's word on the final review's recommendations: §4.4, the answer cap grows with the number of actions — the bake-off's one-action entries took a median of 82 output tokens, so a fixed 512 cut every review of several actions short; a second look keeps 2,048 and never has less room than the first for the same actions.
+- 2026-12-23 — the owner's word on the final review's recommendations: D4 and §4.3, only a local model that passed the bar of §6 is the first rung — the bake-off measured one, its candidate `local-q4` (model `bench/q4-gguf-q8-bf16-inco`); a conversation on any other local model starts at the fast-tier alias. The engine's rungs are unchanged; Plan 2's rung builder applies it.

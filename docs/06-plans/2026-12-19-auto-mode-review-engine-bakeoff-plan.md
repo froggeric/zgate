@@ -9701,3 +9701,9 @@ The final review ran after the merge and the release 2.14.2, on `fix/auto-mode-r
 - Open point 1 decides how a long turn is asked.
 - Logs may carry the rung index, the decision class, the duration, the failure class and the token usage (§4.11), nothing else. `merging` can throw and rewrites the held event's bytes.
 - The hold needs `CLAUDE.md`'s exception line (D7) by the owner's word before it ships.
+
+**Decisions (the owner's word, 2026-12-23, verbatim "agreed. you will start after context compaction").**
+- The judge's answer cap grows with the number of actions: 512 for one action and 160 per extra one; a second look keeps 2,048 and never has less room than the first for the same actions (spec §4.4).
+- Only a local model that passed the bar of §6 is the first rung: D4 and §4.3 narrowed; the engine's `rungs` is unchanged, and Plan 2's rung builder applies it.
+- About ten forged-label cases join the written set and are measured once on the three candidates; the judge's instructions change only if a judge is fooled.
+- The ruling of `208609d` stands. The branch ships as 2.14.3 before Plan 2, on the owner's word to merge, push and release.
