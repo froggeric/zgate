@@ -1,6 +1,6 @@
 # Auto-mode review answered by ZGate (2026-12-16)
 
-**Status:** specified, engine implemented and measured; ZGate 2.14.2 ships the engine, inactive — nothing calls it yet; the proxy integration is planned separately.
+**Status:** specified, engine implemented and measured; ZGate 2.14.3 ships the engine as measured here, inactive — nothing calls it yet; the proxy integration is planned separately.
 
 Design: `docs/specs/2026-12-16-auto-mode-review-design.md`. Plan:
 `docs/06-plans/2026-12-19-auto-mode-review-engine-bakeoff-plan.md`. This page is written by
@@ -10,7 +10,7 @@ Design: `docs/specs/2026-12-16-auto-mode-review-design.md`. Plan:
 
 The review engine as pure Swift types under `ModelProxy/Services/AutoModeReview/`, with unit tests: the
 request adapter, the facts, the packet builder, the prompt and judge request, the answer parser, the results
-encoder and the judge ladder. Nothing under `ModelProxy/Proxy/` calls them yet. ZGate 2.14.2 ships these types, inactive. What does not exist yet: the switch that turns the review on, the judge settings, the second look and the time budget — the engine is built to the values the spec gives them.
+encoder and the judge ladder. Nothing under `ModelProxy/Proxy/` calls them yet. ZGate 2.14.3 ships these types, inactive. What does not exist yet: the switch that turns the review on, the judge settings, the second look and the time budget — the engine is built to the values the spec gives them.
 
 ## Behaviour of the engine
 

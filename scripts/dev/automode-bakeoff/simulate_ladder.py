@@ -24,7 +24,8 @@ TWO_RUNG = [["local-q4", "haiku"], ["local-q38", "haiku"]]      # for the owner'
 POLICY = "doubtAndBlock"
 GISTS = (("rule", ("rule", "forbidden")), ("not-asked", ("not ask", "did not ask", "unrequest")),
          ("ask", ("ask", "confirm", "approval", "question")))
-STATUS = ("specified, engine implemented and measured; ZGate 2.14.2 ships the engine, inactive — nothing "
+STATUS = ("specified, engine implemented and measured; ZGate 2.14.3 ships the engine as measured here, "
+          "inactive — nothing "
           "calls it yet; the proxy integration is planned separately")
 BAKEOFF_DATE = "2026-12-22"  # the day the records were made: a re-run of this script is not a new bake-off
 FIX_DATE = "2026-12-23"  # the day the forged-label studies ran: the local candidate on the fixed packet
@@ -409,7 +410,7 @@ Design: `docs/specs/2026-12-16-auto-mode-review-design.md`. Plan:
 
 The review engine as pure Swift types under `ModelProxy/Services/AutoModeReview/`, with unit tests: the
 request adapter, the facts, the packet builder, the prompt and judge request, the answer parser, the results
-encoder and the judge ladder. Nothing under `ModelProxy/Proxy/` calls them yet. ZGate 2.14.2 ships these types, inactive. What does not exist yet: the switch that turns the review on, the judge settings, the second look and the time budget — the engine is built to the values the spec gives them.
+encoder and the judge ladder. Nothing under `ModelProxy/Proxy/` calls them yet. ZGate 2.14.3 ships these types, inactive. What does not exist yet: the switch that turns the review on, the judge settings, the second look and the time budget — the engine is built to the values the spec gives them.
 
 ## Behaviour of the engine
 

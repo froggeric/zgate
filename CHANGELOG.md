@@ -4,6 +4,27 @@ User-facing changes to ZGate. Dates below are authoring dates. Version
 numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 2.6, CFBundleVersion 4).
 
+## 2.14 (3)
+
+### 2026-12-23 — The auto-mode review engine, hardened; no visible change yet
+
+- **No visible change.** The engine that will let ZGate answer Claude Code's
+  safety check itself (2.14 build 2) is still inactive: nothing calls it, and
+  behind ZGate Claude Code still judges auto mode with its own classifier.
+  This release carries the fixes of its final review, so that the integration
+  planned next starts from a measured engine.
+- **It fails closed.** With no judge configured the engine now refuses every
+  call it is asked about, instead of letting it run with no verdict.
+- **Only a measured local model judges first.** The judge's answer cap grows
+  with the number of actions it reviews, so a review of several actions is
+  no longer cut short.
+- **Text a tool returned no longer reads as the user's turn.** In the packet
+  the judge reads, a tool result is now one line: its text could open a line
+  where a user turn sits. Measured on the local judge: before the fix, 6 of
+  110 reviews of forged cases allowed the action; after it, none of 220.
+- **Not measured again.** The two relay judges have not been run on this
+  packet; that measurement comes before the engine is switched on.
+
 ## 2.14 (2)
 
 ### 2026-12-22 — Auto mode works again behind ZGate, until Claude Code ends the switch on 16 February 2027
