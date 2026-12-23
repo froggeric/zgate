@@ -26,6 +26,12 @@ numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
   `CLAUDE_CODE_AUTO_MODE_SERVER=0` stops working. Behind ZGate after that
   date, use Manual or Accept edits mode: there, most actions run without
   the check.
+- **The auto-mode review engine is in the app, not active yet.** This
+  release also carries the engine that will let ZGate answer Claude Code's
+  safety check itself, the path that outlives the switch above. Nothing
+  calls it yet: behind ZGate, Claude Code still judges auto mode with its
+  own classifier. `config.json` gains an `autoModeReview` section with its
+  defaults; a file without it reads as the defaults.
 
 ## 2.14 (1)
 

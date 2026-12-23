@@ -107,6 +107,7 @@ final class AppConfig: Codable {
     /// User-overridden model pricing ($/1M tokens). Keys are model ID strings.
     var modelPricingOverrides: [String: ModelPrice]
     var webSearch: WebSearchConfig
+    var autoModeReview: AutoModeReviewConfig = AutoModeReviewConfig()   // absent in every pre-review config: defaults
     /// Splash supervision settings; absent in pre-splash configs, seeded by
     /// `makeZGateDefaultRouting` on first launch.
     var splash: SplashSettings?
@@ -199,6 +200,7 @@ final class AppConfig: Codable {
         case debug
         case modelPricingOverrides
         case webSearch
+        case autoModeReview
         case splash
         case update
         case credentialStoreBase
@@ -222,6 +224,7 @@ final class AppConfig: Codable {
         debug = (try? container.decode(DebugConfig.self, forKey: .debug)) ?? DebugConfig()
         modelPricingOverrides = (try? container.decode([String: ModelPrice].self, forKey: .modelPricingOverrides)) ?? [:]
         webSearch = (try? container.decode(WebSearchConfig.self, forKey: .webSearch)) ?? WebSearchConfig()
+        autoModeReview = (try? container.decode(AutoModeReviewConfig.self, forKey: .autoModeReview)) ?? AutoModeReviewConfig()
         splash = try? container.decode(SplashSettings.self, forKey: .splash)
         update = try? container.decode(UpdateSettings.self, forKey: .update)
         // Absent in every pre-wave config — nil = shared default store.
@@ -261,6 +264,7 @@ final class AppConfig: Codable {
             try container.encode(modelPricingOverrides, forKey: .modelPricingOverrides)
         }
         try container.encode(webSearch, forKey: .webSearch)
+        try container.encode(autoModeReview, forKey: .autoModeReview)
         if let splash {
             try container.encode(splash, forKey: .splash)
         }
