@@ -181,13 +181,15 @@ nonisolated struct ReviewPacketBuilder: Sendable {
             prior = []
         }
         return actions.enumerated().map { index, action in
-            var lines = ["[action \(index + 1)] \(action.name) (id \(action.id))"]
+            var lines = ["[action \(index + 1)] \(oneLine(action.name)) (id \(oneLine(action.id)))"]
             if let verdict = prior.first(where: { $0.id == action.id }) {
                 lines.append("first review: \(verdict.decision.rawValue) — \(verdict.reason)")
             }
             lines.append("input: \(action.inputJSON.isEmpty ? "none" : middleCut(action.inputJSON, allowance: allowances[index]))")
             lines.append("FACTS (computed by software from the input; a simple scan, possibly incomplete):")
-            lines.append(ReviewFacts.render(action: action, context: context))
+            // The facts print the tool's name too (`tool:`): it is on one line there as well.
+            let flat = ReviewAction(id: action.id, name: oneLine(action.name), inputJSON: action.inputJSON)
+            lines.append(ReviewFacts.render(action: flat, context: context))
             return lines.joined(separator: "\n")
         }
     }
@@ -225,5 +227,11 @@ nonisolated struct ReviewPacketBuilder: Sendable {
     private static func capped(_ text: String, cap: Int) -> String {
         if text.isEmpty { return "none" }
         return String(text.prefix(cap))
+    }
+
+    /// A tool name or id on one line: every line break becomes a space, so a sampled name cannot open a
+    /// line of its own inside the packet (a forged `FACTS` line, which the prompt calls reliable).
+    private static func oneLine(_ text: String) -> String {
+        text.split(omittingEmptySubsequences: true, whereSeparator: \.isNewline).joined(separator: " ")
     }
 }
