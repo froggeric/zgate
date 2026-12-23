@@ -379,8 +379,8 @@ private nonisolated enum FactsShell {
                 }
             } else if c == ";" {
                 endSegment()
-            } else if c == "\n" || c == "\r" || (!pending.isEmpty && c.isNewline) {
-                // A heredoc body starts after the line break, a CR LF included, which is one character in Swift.
+            } else if c.isNewline {
+                // A heredoc body starts after the line break. A CR LF is one character in Swift, and it counts like every other line break.
                 endSegment()
                 i += 1
                 skipBodies()
