@@ -92,8 +92,15 @@ import Testing
         let none = try make(#"{"messages":[]}"#)
         #expect(none.classifierContextJSON == "{}" && none.classifierContext == nil)
         // Not an object: the same.
-        let text = try make(#"{"safeguards":[{"classifier_context":"none"}]}"#)
+        let text = try make(#"{"safeguards":[{"type":"dangerous_tool_use","classifier_context":"none"}]}"#)
         #expect(text.classifierContextJSON == "{}" && text.classifierContext == nil)
+    }
+
+    @Test func theContextIsReadFromTheDangerousToolUseEntryWhereverItSits() throws {
+        // Spec §5 expects unknown types: a foreign entry may come first.
+        let input = try make(#"{"messages":[],"safeguards":[{"type":"future_safeguard","classifier_context":{"auto_mode":"theirs"}},{"type":"dangerous_tool_use","classifier_context":{"auto_mode":"mine"}}]}"#)
+        #expect(input.classifierContextJSON.contains(#""auto_mode":"mine""#))
+        #expect(!input.classifierContextJSON.contains("theirs"))
     }
 
     @Test func classifierContextIsTypedAndKeptAsCompactJSON() throws {
@@ -129,7 +136,7 @@ import Testing
         // What can be read is read: an entry that is not a string is its compact JSON.
         #expect(typed.ruleAsk == [#"{"pattern":"ls","tool":"Bash"}"#, "3", "ls *"])
         // Through the adapter too: nothing throws.
-        let input = try make(#"{"messages":[],"safeguards":[{"classifier_context":\#(context)}]}"#)
+        let input = try make(#"{"messages":[],"safeguards":[{"type":"dangerous_tool_use","classifier_context":\#(context)}]}"#)
         #expect(input.classifierContext == typed && input.classifierContextJSON.hasPrefix(#"{"auto_mode":"#))
         // Text that is not a JSON object gives nil.
         #expect(ReviewClassifierContext.parse("") == nil && ReviewClassifierContext.parse("[1]") == nil)
