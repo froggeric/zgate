@@ -48,18 +48,18 @@ import Testing
         return String(decoding: data, as: UTF8.self)
     }
 
-    @Test func noRungAtAllIsUnsupported() throws {
-        let unsupported = try status(outcome([], resolved: false))
-        #expect(unsupported.count == 1)
-        #expect(unsupported["type"] as? String == "unsupported")
-        // No rung, yet something recorded: not "unsupported", which would let every call run with no
-        // verdict. An id without a verdict is refused, with the class recorded for it and `judge_timeout`
-        // otherwise; an id with a verdict keeps it.
+    @Test func noRungAtAllRefusesEveryCallAsUnreachable() throws {
+        // No rung at all is never "unsupported": that answer lets every call run with no verdict. Each id
+        // is refused as unreachable instead.
+        let refused = try toolUses(outcome([], resolved: false))
+        #expect(refused["a"] == ["type": "unavailable", "reason": "judge_unreachable"])
+        #expect(refused["b"] == ["type": "unavailable", "reason": "judge_unreachable"])
+        // No rung, yet something recorded: the class recorded for an id stands; an id with a verdict keeps it.
         let failed = try toolUses(outcome([], failures: ["a": .judgeError], resolved: false))
         #expect(failed["a"] == ["type": "unavailable", "reason": "judge_error"])
-        #expect(failed["b"] == ["type": "unavailable", "reason": "judge_timeout"])
+        #expect(failed["b"] == ["type": "unavailable", "reason": "judge_unreachable"])
         let stray = try toolUses(outcome([verdict("b", .allow, "requested")], resolved: false))
-        #expect(stray["a"] == ["type": "unavailable", "reason": "judge_timeout"])
+        #expect(stray["a"] == ["type": "unavailable", "reason": "judge_unreachable"])
         #expect(stray["b"] == ["type": "evaluated", "outcome": "not_flagged"])
     }
 
@@ -186,7 +186,7 @@ import Testing
         #expect(!text.contains("cited_rule"))
         #expect(!text.contains(#""rule""#))
         #expect(text.contains(#""explanation":"deletes the user's notes""#))
-        // Nor in a merged event that carries the unsupported entry.
+        // Nor in a merged event for a review with no rung.
         let merged = try ReviewResultsEncoder.merging(
             intoMessageDeltaJSON: Data(#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#.utf8),
             outcome: outcome([], resolved: false))

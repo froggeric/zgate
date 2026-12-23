@@ -449,7 +449,7 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
         #expect(outcome.failures == ["a": failureClass, "b": failureClass])
         #expect(outcome.rungsUsed == 1)
         #expect(outcome.secondLooks == 0)
-        // A rung existed: the client reads `unavailable` per call, not `unsupported`.
+        // A rung existed: the calls end `unavailable` per call, with the rung's class.
         #expect(outcome.resolved)
     }
 

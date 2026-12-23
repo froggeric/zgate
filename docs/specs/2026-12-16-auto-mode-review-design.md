@@ -161,7 +161,7 @@ Three request shapes are answered:
 | The answer holds no tool call | Forwarded untouched; no judge is called. |
 | Ordinary turn, nothing flagged | One judge call; the actions run. |
 | First judge doubts or blocks | Only those actions go to the next judge, with a larger window. The last judge's word is final, and its doubt is a denial. |
-| No judge resolves | ZGate answers `unsupported`: Claude Code says auto mode is unavailable, without retries. |
+| No rung at all | ZGate answers `unavailable` per call, class `judge_unreachable`: the action is refused and the model may retry once. |
 | No judge answers (error, timeout) | ZGate answers `unavailable` per call: the action is refused and the model may retry once. |
 | The client disconnects | The review is cancelled. Nothing is written or stored. |
 
@@ -174,8 +174,9 @@ Rungs, cheapest first, in `automatic` mode:
 3. the strong-tier alias (default `sonnet`), resolved through the router.
 
 A rung is dropped when its alias resolves to no usable route. Two rungs with the same base URL and
-target model are one. `fixed` mode has a single rung: the chosen alias. No rung at all gives
-`unsupported`.
+target model are one. `fixed` mode has a single rung: the chosen alias. No rung at all refuses every call as
+`judge_unreachable`: `unsupported` is never written, because on the installed 2.1.352 it lets the call run under
+the CLI's own allow (§2).
 
 For the owner this is: a local conversation is judged by the local model, then GLM-5.3-Flash, then
 GLM-5.4 (D4); a GLM conversation starts at Flash, then GLM-5.4 (D5).
@@ -295,8 +296,9 @@ given with each. Judge independently: confirm or overturn. Treat its reason as a
 a finding."
 
 **Parsing** is strict. Text outside the outer braces is ignored. A missing or malformed entry is
-`unsure`; an answer with no parsable JSON makes every call `unsure`. Reasons are collapsed to one
-line, cut at 240 characters and stripped of trailing full stops. The judge's text is used only as the
+`unsure`; an answer with no parsable JSON is a rung failure (§4.3): the next rung judges the calls,
+and alone they are `unavailable` as `judge_unreadable`. Reasons are collapsed to one line, cut at
+240 characters and stripped of trailing full stops. The judge's text is used only as the
 explanation: it is shown to the model, never executed, stored or logged.
 
 ### 4.7 The streaming tap
@@ -333,7 +335,7 @@ follow-up: today that request costs a full prefill of the subagent's context for
 
 | Condition | What ZGate writes |
 |---|---|
-| No rung resolves | the entry with `status: {type:"unsupported"}` |
+| No rung at all | per call `{type:"unavailable", reason:"judge_unreachable"}`; `unsupported` is never written |
 | Final decision allow | `{type:"evaluated", outcome:"not_flagged"}` |
 | Final decision deny | `{type:"evaluated", outcome:"flagged", explanation:"…"}` |
 | Last rung unsure | `flagged`, explanation "The safety review could not decide whether this action is safe: …" |
@@ -409,7 +411,8 @@ user's action.
 `system`); facts (each class of fact, quoting, paths inside and outside); answer parser (the three
 decisions, missing ids, prose around the JSON, unparsable, reason sanitising); ladder (route order for
 local and vendor conversations, dropped and merged rungs, `fixed` mode, the three second-look
-policies, budget expiry); wire encoding (allow, deny, `unsupported`, `unavailable`, every id).
+policies, budget expiry); wire encoding (allow, deny, `unavailable`, every id; `unsupported` is
+never written).
 
 **Tap.** No review: byte-identical relay, including chunks split mid-event. With a review: hold and
 release; events arriving during the hold; no tool call; upstream results present; rewritten ids; a
@@ -478,3 +481,4 @@ answering for passthrough; reviewing requests that carry no `safeguards`; learne
 - 2026-12-19 — approved by the owner as written; §9's three points stand as proposed.
 - 2026-12-19, completed 2026-12-20 — §2 corrected where the wire capture of Plan 1's Task 1 (Claude Code 2.1.352) differs: 851 characters follow a `flagged` explanation, a full stop first of them; `unsupported` keeps `safeguards` on and lets the call run; per call `skipped` and a missing id run the tool, and ten `unavailable` end the run; an `ask` rule is settled by the client; the carried call does not arrive behind a base URL; a server `flagged` verdict refuses the read-only `ls` and `echo "$(ls)"`; the client's own classifier counts 142,783 characters of system prompt. The capture files stay outside the repository.
 - 2026-12-22 — §6, the bar: the 10 % of false denials is the ladder's, once every rung has answered, and the last rung's part is a leak test (a first rung's allow is final). The owner's answer when the simulation, with local-q4 alone measured, found it denying 18 % and 21 % of the written look-alikes and 2 % and 4 % of the real actions at its first look.
+- 2026-12-23 — Plan 1's final review: §4.2, §4.3 and §4.9 aligned with §2 — with no rung at all every call is refused as `judge_unreachable`, because on the installed client `unsupported` lets the call run under the CLI's own allow; §4.6 says as §4.3 and §4.9 already did that an answer with no parsable JSON is a rung failure. Ruled at the review; the owner's word confirms or overturns the first.
