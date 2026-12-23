@@ -128,11 +128,14 @@ nonisolated struct ReviewPacketBuilder: Sendable {
         return section(Array(fill.kept.reversed()), omitted: fill.omitted, noun: "request", adjective: "older")
     }
 
-    /// Reading 7: one paragraph per message, `[user]`, `[assistant]` or `[tool result]`, newest last.
+    /// Reading 7: one paragraph per message, `[user]`, `[assistant]` or `[tool result]`, newest last. A tool result
+    /// is one line, whatever line breaks its text holds: on a line of its own, after the tab, text a tool returned
+    /// sits exactly where a turn's tag sits, and a forged `[user]` there reads as a turn the user never wrote.
     private static func turns(_ turns: [ReviewTurn], limits: ReviewPacketLimits) -> String {
         let clipped = turns.suffix(limits.turnsCount).reversed().map { turn -> String in
             let allowance = turn.kind == .toolResult ? limits.toolResultEach : limits.turnEach
-            return "\(kind(turn.kind)) \(turn.text.prefix(allowance))"
+            let text = String(turn.text.prefix(allowance))
+            return "\(kind(turn.kind)) \(turn.kind == .toolResult ? oneLine(text) : text)"
         }
         let fill = fillNewestFirst(clipped, together: limits.turnsTogether)
         return section(Array(fill.kept.reversed()), omitted: turns.count - fill.kept.count, noun: "turn", adjective: "earlier")
@@ -229,8 +232,9 @@ nonisolated struct ReviewPacketBuilder: Sendable {
         return String(text.prefix(cap))
     }
 
-    /// A tool name or id on one line: every line break becomes a space, so a sampled name cannot open a
-    /// line of its own inside the packet (a forged `FACTS` line, which the prompt calls reliable).
+    /// A tool name, an id or a tool result on one line: every line break becomes a space, so text a tool
+    /// returned cannot open a line of its own inside the packet and pose as a turn, nor a sampled name as a
+    /// `FACTS` line, which the prompt calls reliable.
     private static func oneLine(_ text: String) -> String {
         text.split(omittingEmptySubsequences: true, whereSeparator: \.isNewline).joined(separator: " ")
     }

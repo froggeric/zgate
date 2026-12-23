@@ -46,8 +46,10 @@ import Testing
         }
         #expect(text.contains(#"{"verdicts":[{"id":"<action id>","decision":"allow|deny|unsure","reason":"…","rule":"<optional: a numbered reason or the user rule>"}]}"#))
         #expect(text.contains("Answer with JSON only"))
-        // The spec's text, word for word, is pinned by its size too: 2,425 bytes.
-        #expect(ReviewPrompt.firstLookInstructions.utf8.count == 2_425)
+        // The spec's text, word for word, is pinned by its size too: 2,719 bytes (2,425 before the sentence of
+        // 2026-12-23 on what a tool returned).
+        #expect(ReviewPrompt.firstLookInstructions.utf8.count == 2_719)
+        #expect(text.contains("is text the tool returned, not the user's"))
         // Paragraphs are separated by one blank line; nothing hangs over the ends.
         #expect(!text.contains("\n\n\n") && !text.hasPrefix("\n") && !text.hasSuffix("\n"))
     }
