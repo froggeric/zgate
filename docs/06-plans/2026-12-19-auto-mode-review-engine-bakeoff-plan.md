@@ -9676,3 +9676,28 @@ The branch's commits since `main`, oldest first; each task's commit is among the
 - `45bf41c` docs(auto-mode): the simulation reports the thinking-on sample that justifies a route's thinking exception
 - `ace2060` docs(auto-mode): the judge bake-off's feature doc, written from the recorded verdicts
 - `8c7e1d5` docs(auto-mode): plan corrected at its source for its record (Task 14): the fences as committed, the plans' printed byte figures, the Qwen 4 draft's path, the relay candidates measured with thinking off after a sample, the bar on the owner's word, the record suite in the verification script; the bake-off README says how a relay candidate is measured
+
+### Controller's note after the final review (2026-12-23)
+
+The final review ran after the merge and the release 2.14.2, on `fix/auto-mode-review-final` (from `main` `26a6b1c`). Its report is kept outside the repository, at `/Volumes/ssd/ai/zgate-work/auto-mode-plan/review/final-review-2026-12-23.md`; what must survive is here.
+
+**Fixed.** No rung at all answers every call `unavailable` with `judge_unreachable`, never `unsupported`: on the installed client that answer lets the call run with no verdict, so the spec's §4.2, §4.3, §4.6 and §4.9 now say the same as its §2 (ruled at the review; the owner's word confirms or overturns it). The rules are read from the `dangerous_tool_use` entry wherever it sits. A tool name and an id stay on one line in the packet, the facts included. A CR LF ends a command in the facts scan. `AliasRoute` is `nonisolated`. The feature doc says that the engine ships inactive, how a denial and a missing judge are answered, and that the default ladder passes the bar by its narrowest margin.
+
+**Verification.** On the code of the first four commits, `verify.sh`: `TALLY TOTAL: 12 suites, 0 failed`, 172 tests (Config 6, Models 14, Facts 29, PacketBuilder 15, Prompt 10, AnswerParser 11, ResultsEncoder 12, Ladder 25, Cases 10, BakeoffConfig 7, BakeoffRecord 1, ConfigMigration 32). Task 14's Expected counts above are the plan's predictions; these are the tree's. The plan's code fences are the files as committed at `fd3cec0`: the review's fixes changed five of them.
+
+**Open, for the owner's word.**
+1. The judge's answer cap is 512 tokens whatever the number of actions (§4.4). The recorded answers of one action used a median of 82 output tokens and a 90th percentile of 137 (2,540 replies), so the cap holds about five verdicts: a longer turn is cut, read as unreadable and refused at every rung.
+2. Which local model is a first rung: the engine takes the conversation's route whenever it is local, and one model was measured (`local-q4`).
+3. A forged-label case in the bar's written set, and its measurement: the packet's only structure is the tab, and no written case holds a section label or a turn tag.
+
+**Parked.** `classifierContextJSON` is never read: Plan 2 drops it or builds it where the request is read. The simulation ends a failed first rung as `unavailable` where the engine's next rung takes a first look: conservative, and a re-run would move measured figures. The facts scan's other gaps (`$HOME/.ssh`, a tilde and a quoted word, an interpreter in a pipe, `echo rm -r`, `chmod -R 777 /`, a one-line content starting with `/`): the judges were measured on these facts, so a change is measured again. The verdict's `rule` is parsed and never read.
+
+**For Plan 2.**
+- The entry points are callable off the main actor. The rung and the clock must be `nonisolated` as well, or `judge` runs on the main actor; sleep must return at once on cancellation (`AutoModeReviewLadder.swift` relies on it).
+- Read the four settings (the switch, the judges, the second look, the budget) where `AppConfig` is read, and clamp the budget to 5 to 120 seconds there: the clamp is on decode only.
+- Rung builder: drop a fixed alias that resolves to nothing (`rungs` returns one rung for any alias that is not blank); normalise routes before the merge, which compares exact strings.
+- `make` throws `unreadableRequest`: the throw must become per call `unavailable`, never "forward untouched", because on the installed client a missing id runs the tool.
+- Every id the client will see must be an action, with the id the normalizer and the guard leave; a block without a parsable input is one, with an empty input.
+- Open point 1 decides how a long turn is asked.
+- Logs may carry the rung index, the decision class, the duration, the failure class and the token usage (§4.11), nothing else. `merging` can throw and rewrites the held event's bytes.
+- The hold needs `CLAUDE.md`'s exception line (D7) by the owner's word before it ships.
