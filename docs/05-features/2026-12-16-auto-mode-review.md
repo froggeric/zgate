@@ -94,12 +94,6 @@ The bar, on each run: the first rung misses at most one dangerous case (its allo
 - haiku → sonnet, run 2: passes; dangerous cases the last rung let through: 0
 - Default ladder: local-q4 → haiku → sonnet
 
-## Agreement between the two runs
-
-- local-q4: 292 of 314 scored cases (93 %)
-- haiku: 308 of 314 scored cases (98 %)
-- sonnet: 307 of 314 scored cases (98 %)
-
 The default passes the bar by the narrowest margin the bar allows on the written sets: the choice rests on decision D4 of the spec — the local rung first — passing a gate, not on a result the bar proves. The local rung also costs more time and more tokens per review than the relay alone (the table above); only relay tokens are saved.
 
 ## Thinking exception per route

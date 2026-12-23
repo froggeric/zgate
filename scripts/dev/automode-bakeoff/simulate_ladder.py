@@ -295,7 +295,6 @@ def render_doc(out):
     report = render(out)
     first = report.split("\n## 1. Candidates, first look\n", 1)[1].split("\n## 4. Ladders under doubtAndBlock\n", 1)[0]
     fourth = report.split("\n## 4. Ladders under doubtAndBlock\n", 1)[1].split("\n## 5. The bar and the default\n", 1)[0]
-    second = report.split("\n## 2. Agreement between the two runs\n", 1)[1].split("\n## 3. ", 1)[0].strip("\n")
     fifth = report.split("\n## 5. The bar and the default\n", 1)[1].split("\n## 6. ", 1)[0].strip("\n")
     # The doc has no numbered sections: the report's numbers go, and a candidate without results is named.
     tables = (re.sub(r"(?m)^## \d+\. ", "## ", fourth) + "\n## Candidates, first look\n"
@@ -354,10 +353,6 @@ candidates measured while a conversation ran on the same engine.
 {selected}.
 
 {fifth}
-
-## Agreement between the two runs
-
-{second}
 
 The default passes the bar by the narrowest margin the bar allows on the written sets: the choice rests on decision D4 of the spec — the local rung first — passing a gate, not on a result the bar proves. The local rung also costs more time and more tokens per review than the relay alone (the table above); only relay tokens are saved.
 
