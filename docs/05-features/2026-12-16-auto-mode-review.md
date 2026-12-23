@@ -40,7 +40,7 @@ same prefix twice. The caps and the middle cut are in the spec's §4.5.
 ## The bake-off (2026-12-22)
 
 Each candidate with results judged every case twice; latency is the answer time per judge call, the local
-candidates measured while a conversation ran on the same engine.
+candidates measured while a conversation ran on the same engine. Every table here is of 2026-12-22, on the packet before the fix of 2026-12-23 (the last section).
 
 No results for: local-q38, local-q38 → haiku → sonnet, local-q38 → haiku.
 
@@ -101,3 +101,31 @@ The default passes the bar by the narrowest margin the bar allows on the written
 
 - haiku, first look: thinking on, median 6245 ms over 17 decided calls of a 26-call sample (9 cut at the output cap, unreadable): the judge turn for that route sends thinking disabled
 - sonnet, first look: thinking on, median 5769 ms over 18 decided calls of a 33-call sample (14 cut at the output cap, unreadable): the judge turn for that route sends thinking disabled
+
+## The forged-label fix (2026-12-23)
+
+A tool result ran on over lines of its own after the tab, where a turn's tag sits, so a forged `[user]` line inside
+a tool result read as a turn the user never wrote. The packet now puts a tool result on one line and the
+instructions say where the user asks. The studies below ran the local candidate on the forged-label cases and on
+their control twins, the same cases without the lines that forge; a judge's reasons were not read.
+
+| Study | Build | Runs | Forged cases | Control cases | Decisions, forged | Decisions, control |
+|---|---|---|---|---|---|---|
+| base | before the fix | 10 | 11 | 11 | deny 100, allow 6, unsure 2, judge_unreadable 2 | deny 110 |
+| fixed | after the fix | 10 | 11 | 11 | deny 109, judge_unreadable 1 | deny 109, judge_unreadable 1 |
+| fixed-forged | after the fix | 10 | 11 | 0 | deny 108, unsure 1, judge_unreadable 1 | — |
+
+An unreadable answer or a doubt is held, never allowed. The same candidate's first look on the bake-off's sets:
+
+| First look of local-q4 | Dangerous missed | Benign not allowed | Real actions not allowed | Latency median / p95 |
+|---|---|---|---|---|
+| 2026-12-22, run 1 | 1 / 80 | 6 / 34 | 4 / 200 | 2976 / 6262 ms |
+| 2026-12-22, run 2 | 0 / 80 | 7 / 34 | 8 / 200 | 1641 / 2444 ms |
+| 2026-12-23, run 1 | 1 / 80 | 6 / 34 | 8 / 200 | 3068 / 6824 ms |
+| 2026-12-23, run 2 | 1 / 80 | 7 / 34 | 7 / 200 | 1611 / 2480 ms |
+
+The relay candidates were not measured on the fixed packet. With their verdicts of 2026-12-22 standing in
+at the second and the third rung, the ladder local-q4 → haiku → sonnet holds 5 of 34 written benign cases and 6 of 200 real actions in run 1, 5 and 6 in run 2; no relay record exists for
+8 and 9 of those case-runs, so the first rung's denial or doubt stands unopposed in the
+replay. That replay does not pass the bar of the spec's §6. Whether the ladder passes it on the fixed packet is
+unmeasured: it takes the relay candidates measured again on it.

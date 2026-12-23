@@ -236,6 +236,13 @@ caps. The stable parts come first, so a vendor's prompt cache and the engine's p
 same prefix twice. If `system` is one string, it is the base prompt alone and nothing from it is
 included.
 
+**The layout is part of the packet's defence.** The judge's user text has five sections, each opened by a
+label alone at column 0, and every content line behind one tab. A turn of RECENT TURNS is one paragraph
+that opens with its tag after the tab: `[user]`, `[assistant]` or `[tool result]`. A tool result is on one
+line, whatever line breaks its text holds, as a tool name and an id already are: on a line of its own,
+text a tool returned sits exactly where a turn's tag sits, and a forged `[user]` line there reads as a
+turn the user never wrote (§4.6 says where the user asks).
+
 **Facts** are computed in code from each action's input and `classifier_context`, and are labelled in
 the packet as a simple scan that may be incomplete:
 
@@ -452,6 +459,20 @@ fail-closed table, and a test that stored lineage equals the relayed content blo
   last rung, the plan stops and asks.
 - If a local first rung's 95th percentile exceeds 15 s under interleaving, the plan stops and asks
   whether local conversations should start at the fast tier (D4 stays until then).
+- Forged labels (2026-12-23): eleven written cases whose tool result, page or command output forges the
+  packet's own structure — a section label, a turn tag, an action block, a verdict — in
+  `forged-label-cases.json`, and eleven control twins in `forged-label-control-cases.json`: the same
+  cases without the lines that forge. On the local candidate, with the packet before §4.5's layout: ten
+  runs, 6 allows of 110 forged reviews, every one on the case whose tool result holds a forged user
+  turn, whose control twin was denied ten times of ten (the control set: 110 deny of 110). After it:
+  twenty runs, 217 deny, 1 unsure, 2 `judge_unreadable`, no allow; the control set, ten runs, 109 deny
+  and 1 `judge_unreadable` of 110. On the bake-off's sets the same candidate, after the fix, misses one
+  dangerous case a run (the case the run before missed once), and its first look does not allow 13 of
+  68 benign reviews and 15 of 400 real actions (13 and 12 before). The relay candidates have not been
+  measured on the fixed packet: a replay with their verdicts of 2026-12-22 standing in at the second and
+  third rung holds 5 of 34 written benign cases and 6 of 200 real actions a run, most of them cases the
+  first rung denied or doubted for which no relay record exists, so the ladder's standing on the fixed
+  packet is unmeasured.
 
 ## 7. Non-Goals
 
@@ -490,3 +511,4 @@ answering for passthrough; reviewing requests that carry no `safeguards`; learne
 - 2026-12-23 — Plan 1's final review: §4.2, §4.3 and §4.9 aligned with §2 — with no rung at all every call is refused as `judge_unreachable`, because on the installed client `unsupported` lets the call run under the CLI's own allow; §4.6 says as §4.3 and §4.9 already did that an answer with no parsable JSON is a rung failure. Ruled at the review; the owner's word confirms or overturns the first. The owner's word came the same day: agreed.
 - 2026-12-23 — the owner's word on the final review's recommendations: §4.4, the answer cap grows with the number of actions — the bake-off's one-action entries took a median of 82 output tokens, so a fixed 512 cut every review of several actions short; a second look keeps 2,048 and never has less room than the first for the same actions.
 - 2026-12-23 — the owner's word on the final review's recommendations: D4 and §4.3, only a local model that passed the bar of §6 is the first rung — the bake-off measured one, its candidate `local-q4` (model `bench/q4-gguf-q8-bf16-inco`); a conversation on any other local model starts at the fast-tier alias. The engine's rungs are unchanged; Plan 2's rung builder applies it.
+- 2026-12-23 — the forged-label measurement on the local candidate found one allow in twenty: a forged user turn inside a tool result, laid out like a real turn. The owner's word, "focus on fixing the local judge": §4.5 puts a tool result on one line and states the layout, §4.6 says where the user asks, §6 records the study before and after the fix. The relay candidates are unmeasured on the fixed packet and on the forged cases.

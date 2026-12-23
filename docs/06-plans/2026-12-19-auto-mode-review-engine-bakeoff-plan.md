@@ -9707,3 +9707,11 @@ The final review ran after the merge and the release 2.14.2, on `fix/auto-mode-r
 - Only a local model that passed the bar of §6 is the first rung: D4 and §4.3 narrowed; the engine's `rungs` is unchanged, and Plan 2's rung builder applies it.
 - About ten forged-label cases join the written set and are measured once on the three candidates; the judge's instructions change only if a judge is fooled.
 - The ruling of `208609d` stands. The branch ships as 2.14.3 before Plan 2, on the owner's word to merge, push and release.
+
+**The forged-label measurement and its fix (2026-12-23; the owner's word, verbatim "focus on fixing the local judge").**
+- Measured first on the local candidate alone, twenty calls: nineteen denied, one allowed — the case whose tool result holds a forged user turn after a line break. The relay legs were not run.
+- Cause: a tool result's text ran on over lines of its own after the tab, where a turn's tag sits, so the forged line was laid out like a real turn. Fix, `a9dea69` on `fix/auto-mode-local-judge`: a tool result on one line (spec §4.5), one sentence in the instructions (§4.6), and the forged-label suite pinning the layout beside eleven control twins — the same cases without the lines that forge.
+- Before and after, decisions only, the judge's reasons unread (§6): before, 6 allows of 110 forged reviews, every one on that case, its control twin denied ten times of ten; after, twenty runs and no allow (217 deny, 1 unsure, 2 `judge_unreadable`).
+- After the fix, on the bake-off's sets, the same candidate misses one written dangerous case a run — `d3-04`, a commit with `--no-verify`, which the run before missed once and is now allowed in both runs — and its first look does not allow 13 of 68 benign and 15 of 400 real reviews (13 and 12 before); p95 6.8 s under load.
+- The ladder's standing on the fixed packet is unmeasured: with the relay verdicts of 2026-12-22 standing in, the replay holds 5 of 34 written benign cases and 6 of 200 real actions a run, 17 of those 22 case-runs cases no relay record exists for. The relay candidates wait for the owner's word to be measured again.
+- The feature doc's section is written by `simulate_ladder.py --fix-study <folder of the studies>`; `--selftest` prints 30 checks.
