@@ -315,7 +315,7 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
         // What it was asked is a first look to its own model.
         let request = localRung.requests.first
         #expect(request?.model == "local/qwen3.8-27b")
-        #expect(request?.maxTokens == 512)
+        #expect(request?.maxTokens == 672)                 // two actions: 512 and 160 more
         #expect(request?.disableThinking == false)
         #expect(request?.system.hasPrefix(ReviewPrompt.firstLookInstructions) == true)
         #expect(request?.system.contains(ReviewPrompt.secondLookParagraph) == false)
@@ -435,7 +435,7 @@ private final class ScriptedRung: ReviewJudgeRung, @unchecked Sendable {
         }
         // A rung repeats its last step, so each pass asked both rungs once.
         #expect(firstRung.requests.count == 3 && secondRung.requests.count == 3)
-        #expect(secondRung.requests.first?.maxTokens == 512)
+        #expect(secondRung.requests.first?.maxTokens == 672)   // a first look for two actions
         #expect(secondRung.requests.first?.system.contains(ReviewPrompt.secondLookParagraph) == false)
     }
 

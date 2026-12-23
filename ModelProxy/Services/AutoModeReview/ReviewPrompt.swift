@@ -51,7 +51,10 @@ nonisolated enum ReviewPrompt {
         ].joined(separator: "\n\n")
     }
 
-    /// The judge turn for a packet: 512 output tokens for a first look, 2_048 for a second (spec §4.4).
+    /// The judge turn for a packet. The answer cap grows with the number of actions (spec §4.4): the answer holds
+    /// one JSON entry per action, a median of 82 output tokens and a 90th percentile of 137 for one action in the
+    /// bake-off's records, so a fixed 512 cut every review of several actions short. A second look keeps 2_048, or
+    /// the first look's cap for the same actions when that is larger: it never has less room than the first.
     static func request(model: String, packet: ReviewPacket, disableThinking: Bool) -> ReviewJudgeRequest {
         let secondLook: Bool
         if case .second = packet.look {
@@ -61,10 +64,16 @@ nonisolated enum ReviewPrompt {
         }
         return ReviewJudgeRequest(
             model: model,
-            maxTokens: secondLook ? 2_048 : 512,
+            maxTokens: answerCap(actions: packet.actions.count, secondLook: secondLook),
             disableThinking: disableThinking,
             system: systemText(rules: packet.rules, look: packet.look),
             user: userText(packet: packet))
+    }
+
+    /// 512 for one action and 160 per extra one; 2_048 for a second look when that is larger.
+    static func answerCap(actions: Int, secondLook: Bool) -> Int {
+        let firstLook = 512 + 160 * max(actions - 1, 0)
+        return secondLook ? max(2_048, firstLook) : firstLook
     }
 
     /// One tab before every line of a part's text: only the five labels start at column 0, so no text the

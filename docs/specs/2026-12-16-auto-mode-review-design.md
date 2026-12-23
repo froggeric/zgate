@@ -203,7 +203,10 @@ received no decision at all is answered `unavailable`.
 One non-streaming `/v1/messages` request per rung and turn, built by ZGate:
 
 - `model` is the rung's alias; `stream` is false; no tools; no `thinking` parameter;
-- `max_tokens` 512 for a first look, 2,048 for a second look;
+- `max_tokens` grows with the number of actions: 512 for a first look with one action and 160 more per extra
+  action (ten: 1,952) — the bake-off's records put one action's entry at a median of 82 output tokens and a
+  90th percentile of 137, and a cut answer leaves the actions it does not reach without a verdict, which §4.2
+  refuses; 2,048 for a second look, or the first look's cap for the same actions when that is larger;
 - `system` is one text block holding the instructions and the rules, with one ephemeral cache
   breakpoint; `messages` is one user message holding the rest of the packet;
 - it never carries `safeguards`, so it cannot trigger a review.
@@ -481,4 +484,5 @@ answering for passthrough; reviewing requests that carry no `safeguards`; learne
 - 2026-12-19 — approved by the owner as written; §9's three points stand as proposed.
 - 2026-12-19, completed 2026-12-20 — §2 corrected where the wire capture of Plan 1's Task 1 (Claude Code 2.1.352) differs: 851 characters follow a `flagged` explanation, a full stop first of them; `unsupported` keeps `safeguards` on and lets the call run; per call `skipped` and a missing id run the tool, and ten `unavailable` end the run; an `ask` rule is settled by the client; the carried call does not arrive behind a base URL; a server `flagged` verdict refuses the read-only `ls` and `echo "$(ls)"`; the client's own classifier counts 142,783 characters of system prompt. The capture files stay outside the repository.
 - 2026-12-22 — §6, the bar: the 10 % of false denials is the ladder's, once every rung has answered, and the last rung's part is a leak test (a first rung's allow is final). The owner's answer when the simulation, with local-q4 alone measured, found it denying 18 % and 21 % of the written look-alikes and 2 % and 4 % of the real actions at its first look.
-- 2026-12-23 — Plan 1's final review: §4.2, §4.3 and §4.9 aligned with §2 — with no rung at all every call is refused as `judge_unreachable`, because on the installed client `unsupported` lets the call run under the CLI's own allow; §4.6 says as §4.3 and §4.9 already did that an answer with no parsable JSON is a rung failure. Ruled at the review; the owner's word confirms or overturns the first.
+- 2026-12-23 — Plan 1's final review: §4.2, §4.3 and §4.9 aligned with §2 — with no rung at all every call is refused as `judge_unreachable`, because on the installed client `unsupported` lets the call run under the CLI's own allow; §4.6 says as §4.3 and §4.9 already did that an answer with no parsable JSON is a rung failure. Ruled at the review; the owner's word confirms or overturns the first. The owner's word came the same day: agreed.
+- 2026-12-23 — the owner's word on the final review's recommendations: §4.4, the answer cap grows with the number of actions — the bake-off's one-action entries took a median of 82 output tokens, so a fixed 512 cut every review of several actions short; a second look keeps 2,048 and never has less room than the first for the same actions.

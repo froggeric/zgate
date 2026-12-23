@@ -4,7 +4,7 @@ import Foundation
 /// It holds the review packet, which stays in memory: never logged, never stored.
 nonisolated struct ReviewJudgeRequest: Equatable, Sendable {
     var model: String                        // the rung's alias, as a client names it
-    var maxTokens: Int                       // 512 for a first look, 2_048 for a second
+    var maxTokens: Int                       // a first look: 512 for one action, 160 more per extra one; a second: 2_048 at least
     var disableThinking: Bool
     var system: String                       // one text block
     var user: String                         // one user message
