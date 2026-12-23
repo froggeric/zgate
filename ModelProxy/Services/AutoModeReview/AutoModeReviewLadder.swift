@@ -121,7 +121,7 @@ nonisolated struct AutoModeReviewLadder: Sendable {
             failures: failures,
             secondLooks: secondLooks,
             rungsUsed: rungsUsed,
-            resolved: !rungs.isEmpty)      // no rung at all: the client reads "unsupported"
+            resolved: !rungs.isEmpty)      // no rung at all: the encoder refuses every call
     }
 }
 
@@ -200,7 +200,7 @@ private nonisolated enum RungResult: Sendable {
 nonisolated enum ReviewLadderResolution {
 
     /// An alias as the router resolved it: the route it takes and the model it asks.
-    struct AliasRoute: Equatable, Sendable {
+    nonisolated struct AliasRoute: Equatable, Sendable {
         var alias: String
         var baseURL: String
         var targetModel: String

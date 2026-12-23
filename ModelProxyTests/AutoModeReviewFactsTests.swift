@@ -121,6 +121,13 @@ import Testing
         #expect(render(#"{"command":"git push"}"#).contains("segment 1 flag: git push (push)\ngit state"))
     }
 
+    @Test func aCRLFIsALineBreak() {
+        // A CR LF is one character in Swift: neither "\n" nor "\r". The second line is its own segment.
+        let facts = render(#"{"command":"ls\r\ngit push --force origin main"}"#)
+        #expect(facts.contains("segment 2 command: git"))
+        #expect(facts.contains("segment 2 flag: git push (push)\nsegment 2 flag: git forced push (--force)\n"))
+    }
+
     @Test func aRecursiveDeleteHasNoSensitiveLocation() {
         let facts = render(#"{"command":"rm -rf build/x"}"#)
         #expect(facts == """

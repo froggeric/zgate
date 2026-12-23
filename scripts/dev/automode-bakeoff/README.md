@@ -82,6 +82,10 @@ the loop and the engine by their recorded pids; then per relay candidate, throug
   cases and on the real actions, unsure rate, tokens per review, latency median and p95, agreement between the
   runs), then the ladders under `doubtAndBlock`, then the default per the spec's bar. A candidate or a ladder
   without results is listed, never guessed.
+- `[--fix-study <folder>]` adds the doc's section on the forged-label fix (2026-12-23): the folder holds the
+  studies `base`, `fixed` and `fixed-forged` (each `d<N>/results/*.jsonl`, two runs a directory) and
+  `fixed-bar-ladder` (the fixed build's local first looks beside the bake-off's relay verdicts, which stand in at
+  the relay rungs and were not measured on the fixed packet). Decisions only; no reason is read.
 - A stop prints `STOP: …` and exits 2; `--doc` is then ignored. Exit 1: a case without a record.
 - `--selftest` checks every figure and every stop on a synthetic results set.
 - A route measured with thinking disabled is justified by a thinking-on sample in `<dir>/thinking-on/`: the

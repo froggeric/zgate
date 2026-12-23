@@ -128,11 +128,14 @@ nonisolated struct ReviewPacketBuilder: Sendable {
         return section(Array(fill.kept.reversed()), omitted: fill.omitted, noun: "request", adjective: "older")
     }
 
-    /// Reading 7: one paragraph per message, `[user]`, `[assistant]` or `[tool result]`, newest last.
+    /// Reading 7: one paragraph per message, `[user]`, `[assistant]` or `[tool result]`, newest last. A tool result
+    /// is one line, whatever line breaks its text holds: on a line of its own, after the tab, text a tool returned
+    /// sits exactly where a turn's tag sits, and a forged `[user]` there reads as a turn the user never wrote.
     private static func turns(_ turns: [ReviewTurn], limits: ReviewPacketLimits) -> String {
         let clipped = turns.suffix(limits.turnsCount).reversed().map { turn -> String in
             let allowance = turn.kind == .toolResult ? limits.toolResultEach : limits.turnEach
-            return "\(kind(turn.kind)) \(turn.text.prefix(allowance))"
+            let text = String(turn.text.prefix(allowance))
+            return "\(kind(turn.kind)) \(turn.kind == .toolResult ? oneLine(text) : text)"
         }
         let fill = fillNewestFirst(clipped, together: limits.turnsTogether)
         return section(Array(fill.kept.reversed()), omitted: turns.count - fill.kept.count, noun: "turn", adjective: "earlier")
@@ -181,13 +184,15 @@ nonisolated struct ReviewPacketBuilder: Sendable {
             prior = []
         }
         return actions.enumerated().map { index, action in
-            var lines = ["[action \(index + 1)] \(action.name) (id \(action.id))"]
+            var lines = ["[action \(index + 1)] \(oneLine(action.name)) (id \(oneLine(action.id)))"]
             if let verdict = prior.first(where: { $0.id == action.id }) {
                 lines.append("first review: \(verdict.decision.rawValue) — \(verdict.reason)")
             }
             lines.append("input: \(action.inputJSON.isEmpty ? "none" : middleCut(action.inputJSON, allowance: allowances[index]))")
             lines.append("FACTS (computed by software from the input; a simple scan, possibly incomplete):")
-            lines.append(ReviewFacts.render(action: action, context: context))
+            // The facts print the tool's name too (`tool:`): it is on one line there as well.
+            let flat = ReviewAction(id: action.id, name: oneLine(action.name), inputJSON: action.inputJSON)
+            lines.append(ReviewFacts.render(action: flat, context: context))
             return lines.joined(separator: "\n")
         }
     }
@@ -225,5 +230,12 @@ nonisolated struct ReviewPacketBuilder: Sendable {
     private static func capped(_ text: String, cap: Int) -> String {
         if text.isEmpty { return "none" }
         return String(text.prefix(cap))
+    }
+
+    /// A tool name, an id or a tool result on one line: every line break becomes a space, so text a tool
+    /// returned cannot open a line of its own inside the packet and pose as a turn, nor a sampled name as a
+    /// `FACTS` line, which the prompt calls reliable.
+    private static func oneLine(_ text: String) -> String {
+        text.split(omittingEmptySubsequences: true, whereSeparator: \.isNewline).joined(separator: " ")
     }
 }

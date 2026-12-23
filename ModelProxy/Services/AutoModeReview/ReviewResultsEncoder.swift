@@ -44,21 +44,22 @@ nonisolated enum ReviewResultsEncoder {
     }
 
     private static func entries(_ outcome: ReviewOutcome) -> [[String: Any]] {
-        var status: [String: Any]
-        // "unsupported" is the one answer that lets a call run with no verdict (the client's own allow),
-        // so it takes more than the flag: nothing recorded either. An outcome that says "no rung" while
-        // a rung's verdict or failure stands is answered id by id: a verdict stands, an allow included;
-        // every other id is refused.
-        if outcome.resolved || !outcome.verdicts.isEmpty || !outcome.failures.isEmpty {
-            var toolUses: [String: Any] = [:]
-            for id in outcome.actionIDs where toolUses[id] == nil {     // a duplicate id is written once
-                toolUses[id] = entry(for: id, in: outcome)
+        var outcome = outcome
+        if !outcome.resolved {
+            // No rung at all. `unsupported` is never written: it is the one answer that lets a call run
+            // with no verdict — on the installed client (spec §2) the user is told nothing and the next
+            // tool call runs under the CLI's own allow. A call without a verdict is refused as unreachable
+            // instead, the class recorded for it kept; a verdict stands, an allow included.
+            for id in outcome.actionIDs
+            where outcome.failures[id] == nil && !outcome.verdicts.contains(where: { $0.id == id }) {
+                outcome.failures[id] = .judgeUnreachable
             }
-            status = ["type": "available", "tool_uses": toolUses]
-        } else {
-            // No rung at all: the client says auto mode is unavailable, without retries (§4.9).
-            status = ["type": "unsupported"]
         }
+        var toolUses: [String: Any] = [:]
+        for id in outcome.actionIDs where toolUses[id] == nil {         // a duplicate id is written once
+            toolUses[id] = entry(for: id, in: outcome)
+        }
+        let status: [String: Any] = ["type": "available", "tool_uses": toolUses]
         return [["type": entryType, "status": status]]
     }
 

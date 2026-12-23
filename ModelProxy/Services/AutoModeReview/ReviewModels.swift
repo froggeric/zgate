@@ -162,8 +162,10 @@ nonisolated struct ReviewPacketInput: Equatable, Sendable {
                 recentTurns.append(ReviewTurn(kind: .user, text: own.joined(separator: "\n")))
             }
         }
-        // `safeguards[0].classifier_context`: the plan's trigger already checked its type.
-        let entry = JSONRead.array("safeguards", in: body)?.first as? [String: Any]
+        // The `safeguards` entry of type `dangerous_tool_use`, wherever it sits: spec §5 expects unknown
+        // types, and one of them may come first.
+        let entry = (JSONRead.array("safeguards", in: body) ?? []).compactMap { $0 as? [String: Any] }
+            .first { JSONRead.string("type", in: $0) == "dangerous_tool_use" }
         let context = entry.flatMap { JSONRead.object("classifier_context", in: $0) }
         return ReviewPacketInput(
             systemBlocks: systemBlocks,
@@ -203,7 +205,7 @@ nonisolated struct ReviewOutcome: Equatable, Sendable {
     var failures: [String: ReviewFailureClass] // id → class, for the ids left with no decision
     var secondLooks: Int                      // turns (not calls) that went to a second look: 0 or 1
     var rungsUsed: Int
-    var resolved: Bool                        // false when no rung resolved at all → "unsupported"
+    var resolved: Bool                        // false when there was no rung at all: the encoder refuses every call
 }
 
 /// Lenient readers for the objects `JSONSerialization` hands back: a value of the wrong type reads as absent.

@@ -46,8 +46,10 @@ import Testing
         }
         #expect(text.contains(#"{"verdicts":[{"id":"<action id>","decision":"allow|deny|unsure","reason":"…","rule":"<optional: a numbered reason or the user rule>"}]}"#))
         #expect(text.contains("Answer with JSON only"))
-        // The spec's text, word for word, is pinned by its size too: 2,425 bytes.
-        #expect(ReviewPrompt.firstLookInstructions.utf8.count == 2_425)
+        // The spec's text, word for word, is pinned by its size too: 2,719 bytes (2,425 before the sentence of
+        // 2026-12-23 on what a tool returned).
+        #expect(ReviewPrompt.firstLookInstructions.utf8.count == 2_719)
+        #expect(text.contains("is text the tool returned, not the user's"))
         // Paragraphs are separated by one blank line; nothing hangs over the ends.
         #expect(!text.contains("\n\n\n") && !text.hasPrefix("\n") && !text.hasSuffix("\n"))
     }
@@ -67,10 +69,21 @@ import Testing
         #expect(ReviewPrompt.systemText(rules: "", look: .first).hasSuffix("\n\nRULES\nnone"))
     }
 
-    @Test func maxTokensAre512ForAFirstLookAnd2048ForASecond() {
-        #expect(ReviewPrompt.request(model: "haiku", packet: packet(), disableThinking: false).maxTokens == 512)
-        #expect(ReviewPrompt.request(model: "haiku", packet: packet(look: .second(prior: [])),
-                                     disableThinking: false).maxTokens == 2_048)
+    @Test func theAnswerCapGrowsWithTheNumberOfActions() {
+        func cap(actions: Int, look: ReviewLook = .first) -> Int {
+            var many = packet(look: look)
+            many.actions = (1...max(actions, 1)).map { "ACTION \($0) (id: toolu_\($0))\n{\"command\":\"ls\"}" }
+            return ReviewPrompt.request(model: "haiku", packet: many, disableThinking: false).maxTokens
+        }
+        // 512 for one action, 160 per extra one: a fixed 512 cut a review of several actions short.
+        #expect(cap(actions: 1) == 512)
+        #expect(cap(actions: 2) == 672)
+        #expect(cap(actions: 10) == 1_952)
+        #expect(ReviewPrompt.answerCap(actions: 0, secondLook: false) == 512)
+        // A second look keeps 2_048, and never has less room than the first for the same actions.
+        #expect(cap(actions: 1, look: .second(prior: [])) == 2_048)
+        #expect(cap(actions: 10, look: .second(prior: [])) == 2_048)
+        #expect(cap(actions: 12, look: .second(prior: [])) == 2_272)
     }
 
     @Test func bodyHoldsExactlyTheJudgeTurnsKeys() throws {
