@@ -706,7 +706,7 @@ nonisolated extension SplashPreset {
         // format wins at long context while sliding-window layers stay BF16,
         // so short chats can use more memory than INT8 (upstream 1.9.1).
         kvFormats: [.bf16, .int8, .q4_gs32_zpf16],
-        kvBytesPerToken: [.bf16: 13_312, .int8: 6_656, .q4_gs32_zpf16: 3_744],
+        kvBytesPerToken: [.bf16: 13_312, .int8: 6_864, .q4_gs32_zpf16: 4_160],
         supportsEngram: false,
         minimumSplashVersion: [1, 9, 1],   // Meta's INT4 draft needs 1.9.1
         quants: [

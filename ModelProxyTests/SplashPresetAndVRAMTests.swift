@@ -98,12 +98,12 @@ import Testing
         #expect(muse.contextLength == 1_000_000)
         #expect(muse.contextLabel == "1M ctx")
         #expect(muse.kvFormats == [.bf16, .int8, .q4_gs32_zpf16])
-        #expect(muse.kvBytesPerToken[.bf16] == 13_312)          // 13 × 2 × 2 × 128 × 2 B
-        #expect(muse.kvBytesPerToken[.int8] == 6_656)
-        #expect(muse.kvBytesPerToken[.q4_gs32_zpf16] == 3_744)  // gs32 + fp16 zero point; pending /status calibration
+        #expect(muse.kvBytesPerToken[.bf16] == 13_312)          // 13 × 2 × 2 × 128 × 2 B; engine-exact per /status 2026-12-25
+        #expect(muse.kvBytesPerToken[.int8] == 6_864)           // derived 6,656 + 16 B per full-attention layer; /status 2026-12-25
+        #expect(muse.kvBytesPerToken[.q4_gs32_zpf16] == 4_160)  // derived 3,744 + 32 B per full-attention layer; /status 2026-12-25
         #expect(muse.kvBytes(for: .bf16) == 13_312_000_000)
-        #expect(muse.kvBytes(for: .int8) == 6_656_000_000)
-        #expect(muse.kvBytes(for: .q4_gs32_zpf16) == 3_744_000_000)
+        #expect(muse.kvBytes(for: .int8) == 6_864_000_000)
+        #expect(muse.kvBytes(for: .q4_gs32_zpf16) == 4_160_000_000)
         #expect(muse.smallestKVFormat == .q4_gs32_zpf16)
         #expect(!muse.supportsEngram)
         #expect(muse.minimumSplashVersion == [1, 9, 1])
@@ -183,14 +183,18 @@ import Testing
             preset: muse, binding: q4XL, physicalRAMBytes: 96 * gib, wiredLimitMB: 0, chip: nil).isEmpty)
         // Estimate at the full window, vision + draft on, 4-bit KV.
         let est = SplashVRAMAdvisor.estimate(preset: muse, binding: q4XL, kvFormat: .q4_gs32_zpf16)
-        #expect(est?.kvBytes == 3_744_000_000)
-        #expect(est?.totalBytes == 26_946_465_888)
-        // 32 GiB: KV drops to 4-bit before the weight tier (decision D2); the
-        // pick is UD-Q3_K_XL with vision on, the 4-bit-vs-best notice rides
-        // along without blocking Start.
+        #expect(est?.kvBytes == 4_160_000_000)
+        #expect(est?.totalBytes == 27_362_465_888)
+        // 32 GiB: the measured 4-bit KV term (4,160 B/token, /status
+        // 2026-12-25) pushes UD-Q3_K_XL's plan 21.5 MB past the 8 GiB-reserve
+        // ceiling (25,791,344,928 vs 25,769,803,776), where the derived term
+        // (3,744) fit. KV already sits at the smallest format, so the weight
+        // tier gives way: UD-Q2_K_XL, Vision still on; the 4-bit-vs-best
+        // notice rides along without blocking Start.
         let rec32 = SplashVRAMAdvisor.recommend(
             preset: muse, physicalRAMBytes: 32 * gib, wiredLimitMB: 0, chip: .forkM1M2)
-        #expect(rec32.binding.quant == "UD-Q3_K_XL")
+        #expect(rec32.binding.quant == "UD-Q2_K_XL")
+        #expect(rec32.reserveGB == 8)
         #expect(rec32.kvFormat == .q4_gs32_zpf16)
         let issues32 = SplashVRAMAdvisor.compatibilityIssues(
             preset: muse, binding: rec32.binding, physicalRAMBytes: 32 * gib, wiredLimitMB: 0, chip: nil)
