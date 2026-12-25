@@ -127,6 +127,45 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
         #expect(m.child == nil)
     }
 
+    /// Seam box feeding the readiness loop a deterministic "engine output"
+    /// line count keyed to poll calls (one poll = 0.5 virtual seconds).
+    private final class ActivityBox: @unchecked Sendable {
+        let lock = NSLock()
+        var calls = 0
+        var lines = 0
+    }
+
+    /// The readiness deadline is one of SILENCE, not of total wait: a first
+    /// start that keeps printing (Muse Glimmer's ~6-minute Neural Engine setup)
+    /// slides the deadline forward; a hung engine still dies readinessTimeout
+    /// after its last output.
+    @Test func readinessSurvivesCalibrationOutputAndDiesOnSilence() async throws {
+        let clock = ManualClock()
+        let box = ActivityBox()
+        let t0 = clock.now()
+        let m = SplashManager(
+            binaryPathProvider: { try! writeSplashStub() },
+            clock: clock,
+            probe: { _ in false },
+            logLineCount: {
+                box.lock.withLock {
+                    // "Calibration" output every 10 virtual seconds (20 polls)
+                    // for 400 virtual seconds, then silence while still not
+                    // serving.
+                    box.calls += 1
+                    box.lines = box.calls < 800 ? 1 + box.calls / 20 : 41
+                    return box.lines
+                }
+            })
+        try await m.start(profile: SplashProfile(name: "p", model: "m"))
+        if case .crashed = m.state {} else { Issue.record("expected crashed, got \(m.state)") }
+        #expect(m.child == nil)
+        let waited = clock.now().timeIntervalSince(t0)
+        #expect(waited >= 400)   // outlived the whole calibration burst
+        #expect(waited >= 510)   // then served the full silence deadline
+        #expect(waited <= 560)   // and did not become an infinite wait
+    }
+
     @Test func stopReapsTermObeyingChild() async throws {
         let m = makeManager { _ in true }
         try await m.start(profile: SplashProfile(name: "p", model: "m"))

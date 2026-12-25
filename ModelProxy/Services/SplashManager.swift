@@ -83,6 +83,10 @@ final class SplashManager {
     /// accumulation pinning test (and future UI).
     private(set) var crashAttempts = 0
 
+    /// Kill a starting engine after this much SILENCE: every new stdout/stderr
+    /// line slides the deadline forward (a first start can print calibration
+    /// for minutes — Muse Glimmer's Neural Engine setup needs ~6), while a
+    /// hung engine still fails this fast.
     static let readinessTimeout: TimeInterval = 120
     static let readinessPollInterval: TimeInterval = 0.5
     static let stopGrace: TimeInterval = 10
@@ -118,6 +122,9 @@ final class SplashManager {
     private let binaryPathProvider: @Sendable () throws -> URL
     private let clock: any SplashClock
     private let probe: @Sendable (Int) async -> Bool
+    /// Test seam for the readiness silence check: overrides where "engine
+    /// output" is counted from; nil reads the log ring.
+    private let logLineCountOverride: (@Sendable () -> Int)?
     /// GPU memory ceiling a spawn resolves a preset's KV format against
     /// (spec 2026-12-15 §4.2): the level that judges the binding being launched
     /// (owner 2026-12-16). Injectable; the default reads the Mac.
@@ -139,6 +146,7 @@ final class SplashManager {
         },
         clock: any SplashClock = SystemSplashClock(),
         probe: @escaping @Sendable (Int) async -> Bool = { await SplashPortProbe.answers(on: $0) },
+        logLineCount: (@Sendable () -> Int)? = nil,
         launchCeilingBytes: @escaping @Sendable (SplashPreset, SplashPresetBinding) -> Int64 = {
             SplashVRAMAdvisor.judgingCeiling(
                 preset: $0, binding: $1,
@@ -149,6 +157,7 @@ final class SplashManager {
         self.binaryPathProvider = binaryPathProvider
         self.clock = clock
         self.probe = probe
+        self.logLineCountOverride = logLineCount
         self.launchCeilingBytes = launchCeilingBytes
         let box = WeakSplashManager(self)
         NotificationCenter.default.addObserver(
@@ -388,7 +397,13 @@ final class SplashManager {
         readinessTask?.cancel()
         readinessTask = Task { [weak self] in
             guard let self else { return }
-            let deadline = self.clock.now().addingTimeInterval(Self.readinessTimeout)
+            // The deadline is one of SILENCE, not of total wait: every new
+            // engine output line slides it forward (a first start can print
+            // Neural Engine calibration for minutes — Muse Glimmer needs ~6),
+            // while a hung engine still dies readinessTimeout after its last
+            // word.
+            var deadline = self.clock.now().addingTimeInterval(Self.readinessTimeout)
+            var lastLineCount = self.activityLineCount()
             while self.clock.now() < deadline {
                 if Task.isCancelled { return }
                 if await self.probe(self.settings?.port ?? 8123) {
@@ -398,6 +413,11 @@ final class SplashManager {
                     return
                 }
                 if Task.isCancelled { return }
+                let lines = self.activityLineCount()
+                if lines > lastLineCount {
+                    lastLineCount = lines
+                    deadline = self.clock.now().addingTimeInterval(Self.readinessTimeout)
+                }
                 try? await self.clock.sleep(seconds: Self.readinessPollInterval)
                 try? await Task.sleep(nanoseconds: Self.realPollFloorNanos)
             }
@@ -406,6 +426,13 @@ final class SplashManager {
             self.killChild()
             self.state = .crashed(profile: profile.name, lastExit: -1, nextRetry: nil)
         }
+    }
+
+    /// Where "engine output" is counted from: the injected test seam, else the
+    /// log ring every stdout/stderr line lands in.
+    private func activityLineCount() -> Int {
+        if let seam = logLineCountOverride { return seam() }
+        return log.lines.count
     }
 
     private func becameRunning(profile: SplashProfile, adopted: Bool) {

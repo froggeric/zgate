@@ -72,6 +72,9 @@ nonisolated enum SplashKVFormat: String, Codable, CaseIterable, Equatable, Senda
     case bf16
     case int8
     case nvfp4
+    /// Muse Glimmer's 4-bit KV (group size 32, fp16 zero point) — 13 full-
+    /// attention layers only; sliding-window layers stay BF16.
+    case q4_gs32_zpf16
 
     var id: String { rawValue }
 
@@ -87,6 +90,7 @@ nonisolated enum SplashKVChoice: String, Codable, CaseIterable, Equatable, Senda
     case bf16
     case int8
     case nvfp4
+    case q4_gs32_zpf16
 
     var id: String { rawValue }
 
@@ -255,7 +259,7 @@ nonisolated struct SplashPreset: Equatable, Sendable, Identifiable {
     let dflash2RuntimeBytes: Int64
     let mtpSummary: String
 
-    static let catalog: [SplashPreset] = [.qwen38_27B, .qwen4_35B_A3B]
+    static let catalog: [SplashPreset] = [.qwen38_27B, .qwen4_35B_A3B, .museGlimmer_15_30B]
 
     static func find(id: String) -> SplashPreset? {
         catalog.first { $0.id == id }
@@ -681,5 +685,168 @@ nonisolated extension SplashPreset {
         dflash2RelativeDir: "DFlash2",
         dflash2RuntimeBytes: 1_073_741_824, // ~1.0 GiB (395M BF16 Inco drafter + buffers)
         mtpSummary: "Inco's 395M DFlash 2 drafter — fine-tuned from RadixArk's on long contexts and Splash's default for Qwen 4 since 1.8.0 — verifies 8 tokens per step in parallel inside Splash, superseding Qwen 4's sequential 2B MTP head."
+    )
+
+    private static let museRepo = "unsloth/Muse-Glimmer-1.5-30B-GGUF"
+    private static let museDraftRepo = "meta-models/Muse-Glimmer-1.5-30B-INT4-assistant"
+
+    /// Muse Glimmer 1.5 30B — Splash 1.9.1-m1 (2026-12-22), NE setup fixed in
+    /// 1.9.1-m1.1. Manifest from the Hub's LFS metadata, 2026-12-25; not
+    /// re-hashed locally. KV from the GGUF geometry (52 layers = 13 full
+    /// attention + 39 sliding-window at 2,048; 2 KV heads × 128 head_dim),
+    /// pending /status calibration like the other presets (spec §4.7).
+    static let museGlimmer_15_30B = SplashPreset(
+        id: "muse-glimmer-1.5-30b",
+        name: "Muse Glimmer 1.5 30B",
+        servedModelID: "local/muse-glimmer-1.5-30b",
+        folderName: "Muse-Glimmer-1.5-30B",
+        architectureSummary: "Dense 30B multimodal (images + video) · 13 full-attention + 39 sliding-window layers · 1M native context",
+        contextLength: 1_000_000,
+        // BF16 is the best format; INT8 is the engine's default; the 4-bit
+        // format wins at long context while sliding-window layers stay BF16,
+        // so short chats can use more memory than INT8 (upstream 1.9.1).
+        kvFormats: [.bf16, .int8, .q4_gs32_zpf16],
+        kvBytesPerToken: [.bf16: 13_312, .int8: 6_656, .q4_gs32_zpf16: 3_744],
+        supportsEngram: false,
+        minimumSplashVersion: [1, 9, 1],   // Meta's INT4 draft needs 1.9.1
+        quants: [
+            SplashQuantOption(
+                id: "UD-Q2_K_XL",
+                label: "UD-Q2_K_XL · Dynamic 2-bit XL",
+                summary: "Smallest dynamic 2-bit — 16 GB Macs (vision off advised)",
+                backboneBytes: 12_439_331_104,
+                engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: museRepo,
+                        remotePath: "Muse-Glimmer-1.5-30B-UD-Q2_K_XL.gguf",
+                        localRelativePath: "Muse-Glimmer-1.5-30B-UD-Q2_K_XL.gguf",
+                        sizeBytes: 12_439_331_104,
+                        sha256: "757a054e63a25605232c29a333909737d67536b99e1ba04416fdcd706ce95b26")
+                ]),
+            SplashQuantOption(
+                id: "UD-Q3_K_XL",
+                label: "UD-Q3_K_XL · Dynamic 3-bit XL",
+                summary: "Compact dynamic 3-bit — 24 GB Macs",
+                backboneBytes: 14_115_152_160,
+                engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: museRepo,
+                        remotePath: "Muse-Glimmer-1.5-30B-UD-Q3_K_XL.gguf",
+                        localRelativePath: "Muse-Glimmer-1.5-30B-UD-Q3_K_XL.gguf",
+                        sizeBytes: 14_115_152_160,
+                        sha256: "8a52c27e22b8b87391d601a379ba122d27dc7e23b97ac7a477e85ea34cf8e5e0")
+                ]),
+            SplashQuantOption(
+                id: "UD-Q4_K_XL",
+                label: "UD-Q4_K_XL · Dynamic 4-bit XL",
+                summary: "Meta's own INT4-Q4_K layout — the release-notes benchmark quant",
+                backboneBytes: 15_686_273_120,
+                engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: museRepo,
+                        remotePath: "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf",
+                        localRelativePath: "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf",
+                        sizeBytes: 15_686_273_120,
+                        sha256: "638bff03d01a73b9a6efb869f8044e629f42664e947d1fc41956cdc192d584fa")
+                ]),
+            SplashQuantOption(
+                id: "UD-Q5_K_M",
+                label: "UD-Q5_K_M · Dynamic 5-bit M",
+                summary: "Balanced 5-bit — 48 GB Macs",
+                backboneBytes: 19_194_299_168,
+                engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: museRepo,
+                        remotePath: "Muse-Glimmer-1.5-30B-UD-Q5_K_M.gguf",
+                        localRelativePath: "Muse-Glimmer-1.5-30B-UD-Q5_K_M.gguf",
+                        sizeBytes: 19_194_299_168,
+                        sha256: "522167651d54599f1531eff28071d08617be6128256eb2079afae07f0662f349")
+                ]),
+            SplashQuantOption(
+                id: "UD-Q5_K_XL",
+                label: "UD-Q5_K_XL · Dynamic 5-bit XL",
+                summary: "High-accuracy 5-bit XL",
+                backboneBytes: 21_777_060_128,
+                engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: museRepo,
+                        remotePath: "Muse-Glimmer-1.5-30B-UD-Q5_K_XL.gguf",
+                        localRelativePath: "Muse-Glimmer-1.5-30B-UD-Q5_K_XL.gguf",
+                        sizeBytes: 21_777_060_128,
+                        sha256: "875403b2b9fa8764ad62953b323f196814361ef3067f50e645f329f31869cb54")
+                ]),
+            SplashQuantOption(
+                id: "UD-Q6_K_XL",
+                label: "UD-Q6_K_XL · Dynamic 6-bit XL",
+                summary: "Near-lossless — 64 GB Macs",
+                backboneBytes: 26_245_435_936,
+                engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: museRepo,
+                        remotePath: "Muse-Glimmer-1.5-30B-UD-Q6_K_XL.gguf",
+                        localRelativePath: "Muse-Glimmer-1.5-30B-UD-Q6_K_XL.gguf",
+                        sizeBytes: 26_245_435_936,
+                        sha256: "0ebdc4f468f57a18a26afb9bb1d62cef9afb8d98d88c2dc669a6632412606bfc")
+                ]),
+            SplashQuantOption(
+                id: "Q8_0",
+                label: "Q8_0 · Standard 8-bit",
+                summary: "Uniform 8-bit, all tensors",
+                backboneBytes: 29_612_982_336,
+                engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: museRepo,
+                        remotePath: "Muse-Glimmer-1.5-30B-Q8_0.gguf",
+                        localRelativePath: "Muse-Glimmer-1.5-30B-Q8_0.gguf",
+                        sizeBytes: 29_612_982_336,
+                        sha256: "3ecb6a111c87cd1ebf51898b2f5472d2d4faeb639ca9dfa058d34fac19a3e77f")
+                ]),
+            SplashQuantOption(
+                id: "BF16",
+                label: "BF16 · Reference fidelity",
+                summary: "Unquantized weights — 128 GB-class Macs",
+                backboneBytes: 55_725_521_120,
+                engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: museRepo,
+                        remotePath: "Muse-Glimmer-1.5-30B-BF16.gguf",
+                        localRelativePath: "Muse-Glimmer-1.5-30B-BF16.gguf",
+                        sizeBytes: 55_725_521_120,
+                        sha256: "f370c4c7b51cf69b9e53070555a724067efb1e11ac64b324cc17e802dd953e87")
+                ]),
+        ],
+        visionFile: SplashPresetFile(
+            repo: museRepo,
+            remotePath: "mmproj-Muse-Glimmer-1.5-30B-BF16.gguf",
+            localRelativePath: "mmproj-Muse-Glimmer-1.5-30B-BF16.gguf",
+            sizeBytes: 3_852_786_720,
+            sha256: "96ae317bb6741636efe642451abe709c223b6d435977b0ba3134e0483ad2f057"),
+        alternateVisionRelativePaths: [],
+        visionRuntimeBytes: 5_368_709_120, // ~5.0 GiB (3.59 GiB mmproj weights + encoder buffers)
+        dflash2Files: [
+            SplashPresetFile(
+                repo: museDraftRepo,
+                remotePath: "config.json",
+                localRelativePath: "DFlash2/config.json",
+                sizeBytes: 1_356,
+                sha256: nil),
+            SplashPresetFile(
+                repo: museDraftRepo,
+                remotePath: "model.safetensors",
+                localRelativePath: "DFlash2/model.safetensors",
+                sizeBytes: 1_750_416_504,
+                sha256: "65247c973f2469b9766c89d3792a57f58977aef0231b0509dab86810ba5d962e"),
+        ],
+        dflash2RelativeDir: "DFlash2",
+        dflash2RuntimeBytes: 2_147_483_648, // ~2.0 GiB (INT4 drafter + buffers)
+        mtpSummary: "Meta's INT4 assistant drafter (1.75 GB, supported since Splash 1.9.1) verifies 8 tokens per step in parallel through Splash's DFlash 2 pipeline; upstream's default BF16 draft costs 5.6 GB more RAM."
     )
 }

@@ -8,7 +8,7 @@ import Testing
     // MARK: - Catalog integrity
 
     @Test func catalogIncludesQwen38AndQwen4WithVerifiedDigests() {
-        #expect(SplashPreset.catalog.map(\.id) == ["qwen3.8-27b", "qwen4-35b-a3b"])
+        #expect(SplashPreset.catalog.map(\.id) == ["qwen3.8-27b", "qwen4-35b-a3b", "muse-glimmer-1.5-30b"])
 
         let q38 = SplashPreset.qwen38_27B
         #expect(q38.contextLength == 262_144)
@@ -83,6 +83,137 @@ import Testing
             }
         }
         #expect(SplashPreset.contextLabel(131_072) == "131K ctx")
+    }
+
+    // MARK: - Muse Glimmer 1.5 30B (Splash 1.9.1-m1)
+
+    /// Manifest from the Hub's LFS metadata, 2026-12-25 (unsloth/Muse-Glimmer-1.5-30B-GGUF
+    /// and meta-models/Muse-Glimmer-1.5-30B-INT4-assistant). KV from the config geometry:
+    /// 52 layers = 13 full-attention + 39 sliding-window (2,048), 2 KV heads × 128 head_dim.
+    @Test func museGlimmerPresetWithVerifiedManifestAndHybridKV() {
+        let muse = SplashPreset.museGlimmer_15_30B
+        #expect(muse.name == "Muse Glimmer 1.5 30B")
+        #expect(muse.servedModelID == "local/muse-glimmer-1.5-30b")
+        #expect(muse.folderName == "Muse-Glimmer-1.5-30B")
+        #expect(muse.contextLength == 1_000_000)
+        #expect(muse.contextLabel == "1M ctx")
+        #expect(muse.kvFormats == [.bf16, .int8, .q4_gs32_zpf16])
+        #expect(muse.kvBytesPerToken[.bf16] == 13_312)          // 13 × 2 × 2 × 128 × 2 B
+        #expect(muse.kvBytesPerToken[.int8] == 6_656)
+        #expect(muse.kvBytesPerToken[.q4_gs32_zpf16] == 3_744)  // gs32 + fp16 zero point; pending /status calibration
+        #expect(muse.kvBytes(for: .bf16) == 13_312_000_000)
+        #expect(muse.kvBytes(for: .int8) == 6_656_000_000)
+        #expect(muse.kvBytes(for: .q4_gs32_zpf16) == 3_744_000_000)
+        #expect(muse.smallestKVFormat == .q4_gs32_zpf16)
+        #expect(!muse.supportsEngram)
+        #expect(muse.minimumSplashVersion == [1, 9, 1])
+
+        // Eight-tier single-file ladder from Unsloth; UD-Q4_K_XL is Meta's own
+        // INT4-Q4_K republished (312 B of GGUF header apart).
+        #expect(muse.quants.map(\.id) == [
+            "UD-Q2_K_XL", "UD-Q3_K_XL", "UD-Q4_K_XL", "UD-Q5_K_M",
+            "UD-Q5_K_XL", "UD-Q6_K_XL", "Q8_0", "BF16",
+        ])
+        let manifest: [String: (Int64, String)] = [
+            "UD-Q2_K_XL": (12_439_331_104, "757a054e63a25605232c29a333909737d67536b99e1ba04416fdcd706ce95b26"),
+            "UD-Q3_K_XL": (14_115_152_160, "8a52c27e22b8b87391d601a379ba122d27dc7e23b97ac7a477e85ea34cf8e5e0"),
+            "UD-Q4_K_XL": (15_686_273_120, "638bff03d01a73b9a6efb869f8044e629f42664e947d1fc41956cdc192d584fa"),
+            "UD-Q5_K_M": (19_194_299_168, "522167651d54599f1531eff28071d08617be6128256eb2079afae07f0662f349"),
+            "UD-Q5_K_XL": (21_777_060_128, "875403b2b9fa8764ad62953b323f196814361ef3067f50e645f329f31869cb54"),
+            "UD-Q6_K_XL": (26_245_435_936, "0ebdc4f468f57a18a26afb9bb1d62cef9afb8d98d88c2dc669a6632412606bfc"),
+            "Q8_0": (29_612_982_336, "3ecb6a111c87cd1ebf51898b2f5472d2d4faeb639ca9dfa058d34fac19a3e77f"),
+            "BF16": (55_725_521_120, "f370c4c7b51cf69b9e53070555a724067efb1e11ac64b324cc17e802dd953e87"),
+        ]
+        for (id, want) in manifest {
+            let q = muse.quantOption(id: id)
+            #expect(q?.files.count == 1, "\(id)")
+            #expect(q?.files.first?.remotePath == "Muse-Glimmer-1.5-30B-\(id).gguf", "\(id)")
+            #expect(q?.files.first?.sizeBytes == want.0, "\(id)")
+            #expect(q?.files.first?.sha256 == want.1, "\(id)")
+            #expect(q?.engramBytes == 0, "\(id)")
+        }
+        #expect(abs(muse.quantOption(id: "UD-Q4_K_XL")!.totalDiskBytes - 15_686_273_440) < 1_000)
+
+        // Vision: BF16 mmproj, same convention as the Qwen presets.
+        #expect(muse.visionFile.remotePath == "mmproj-Muse-Glimmer-1.5-30B-BF16.gguf")
+        #expect(muse.visionFile.sizeBytes == 3_852_786_720)
+        #expect(muse.visionFile.sha256 == "96ae317bb6741636efe642451abe709c223b6d435977b0ba3134e0483ad2f057")
+
+        // Draft: Meta's INT4 assistant — the two-file safetensors layout the
+        // incoai DFlash2 repos use, so the DFlash2/ dir plumbing is unchanged.
+        #expect(muse.dflash2RelativeDir == "DFlash2")
+        #expect(muse.dflash2Files.map(\.repo) == [
+            "meta-models/Muse-Glimmer-1.5-30B-INT4-assistant",
+            "meta-models/Muse-Glimmer-1.5-30B-INT4-assistant",
+        ])
+        let draft = muse.dflash2Files.first { $0.remotePath.hasSuffix(".safetensors") }
+        #expect(draft?.sizeBytes == 1_750_416_504)
+        #expect(draft?.sha256 == "65247c973f2469b9766c89d3792a57f58977aef0231b0509dab86810ba5d962e")
+        #expect(muse.mtpSummary.hasPrefix("Meta's INT4"))
+
+        // A binding's file set: quant + vision + two draft files, all local to the preset folder.
+        let binding = SplashPresetBinding(presetID: "muse-glimmer-1.5-30b", quant: "UD-Q4_K_XL")
+        #expect(muse.requiredFiles(for: binding).count == 4)
+        let paths = muse.resolvedPaths(
+            for: binding, modelsDirectory: "/models",
+            fileExists: { _ in true })
+        #expect(paths?.modelDir == "/models/Muse-Glimmer-1.5-30B/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf")
+        #expect(paths?.draftModel == "/models/Muse-Glimmer-1.5-30B/DFlash2")
+    }
+
+    @Test func museKVChoiceParsesOverrideAndRoundTrips() throws {
+        #expect(SplashKVFormat(rawValue: "q4_gs32_zpf16") == .q4_gs32_zpf16)
+        #expect(SplashKVChoice(overrideIn: ["--kv-format=q4_gs32_zpf16"]) == .q4_gs32_zpf16)
+        #expect(SplashKVChoice(overrideIn: ["--kv-format", "Q4_GS32_ZPF16"]) == .q4_gs32_zpf16)
+        let binding = SplashPresetBinding(
+            presetID: "muse-glimmer-1.5-30b", quant: "UD-Q4_K_XL", kvCache: .q4_gs32_zpf16)
+        let back = try JSONDecoder().decode(SplashPresetBinding.self, from: JSONEncoder().encode(binding))
+        #expect(back.kvCache == .q4_gs32_zpf16)
+        #expect(binding.applyingKVOverride(from: ["--kv-format=q4_gs32_zpf16"]).kvCache == .q4_gs32_zpf16)
+    }
+
+    @Test func museGlimmerAdvisorAndVersionGate() throws {
+        let muse = SplashPreset.museGlimmer_15_30B
+        let q4XL = SplashPresetBinding(presetID: "muse-glimmer-1.5-30b", quant: "UD-Q4_K_XL")
+        // 96 GiB: the BEST format fits — Muse's KV is compact (13 full layers ×
+        // 2 KV heads × 128 dim), ~13 GB at BF16 across the whole 1M window.
+        #expect(SplashVRAMAdvisor.resolveKVFormat(
+            preset: muse, binding: q4XL, physicalRAMBytes: 96 * gib, wiredLimitMB: 0) == .bf16)
+        #expect(SplashVRAMAdvisor.compatibilityIssues(
+            preset: muse, binding: q4XL, physicalRAMBytes: 96 * gib, wiredLimitMB: 0, chip: nil).isEmpty)
+        // Estimate at the full window, vision + draft on, 4-bit KV.
+        let est = SplashVRAMAdvisor.estimate(preset: muse, binding: q4XL, kvFormat: .q4_gs32_zpf16)
+        #expect(est?.kvBytes == 3_744_000_000)
+        #expect(est?.totalBytes == 26_946_465_888)
+        // 32 GiB: KV drops to 4-bit before the weight tier (decision D2); the
+        // pick is UD-Q3_K_XL with vision on, the 4-bit-vs-best notice rides
+        // along without blocking Start.
+        let rec32 = SplashVRAMAdvisor.recommend(
+            preset: muse, physicalRAMBytes: 32 * gib, wiredLimitMB: 0, chip: .forkM1M2)
+        #expect(rec32.binding.quant == "UD-Q3_K_XL")
+        #expect(rec32.kvFormat == .q4_gs32_zpf16)
+        let issues32 = SplashVRAMAdvisor.compatibilityIssues(
+            preset: muse, binding: rec32.binding, physicalRAMBytes: 32 * gib, wiredLimitMB: 0, chip: nil)
+        #expect(issues32.contains { $0 == .kvCacheBelowBest(format: .q4_gs32_zpf16, best: .bf16) })
+        #expect(!issues32.contains { $0.blocksStart })
+        // 48 GiB: UD-Q6_K_XL fits whole by dropping KV to INT8 first.
+        let rec48 = SplashVRAMAdvisor.recommend(
+            preset: muse, physicalRAMBytes: 48 * gib, wiredLimitMB: 0, chip: .forkM1M2)
+        #expect(rec48.binding.quant == "UD-Q6_K_XL")
+        #expect(rec48.kvFormat == .int8)
+        // Version gate: needs 1.9.1 (Meta INT4 draft); fork tags parse.
+        let old = SplashVRAMAdvisor.compatibilityIssues(
+            preset: muse,
+            binding: SplashPresetBinding(presetID: "muse-glimmer-1.5-30b", quant: "UD-Q2_K_XL"),
+            physicalRAMBytes: 96 * gib, wiredLimitMB: 0,
+            chip: .forkM1M2, installedSplashVersion: "1.8.2-m1.1")
+        #expect(old.contains {
+            if case .splashVersionTooOld(let req, let inst, let isFork) = $0 {
+                return req == "1.9.1" && inst == "1.8.2-m1.1" && isFork
+            }
+            return false
+        })
+        #expect(old.contains { $0.blocksStart })
     }
 
     // MARK: - CLI flag composition & custom SSD paths
