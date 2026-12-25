@@ -162,9 +162,16 @@ nonisolated enum SplashVRAMAdvisor {
         return gb
     }
 
+    /// Slack on the reserve ceiling (owner 2026-12-25): a plan within 64 MiB
+    /// of "memory − reserve" counts as fitting, so a whole weight tier is not
+    /// dropped over a rounding-sized overshoot — macOS's 8 GB reserve absorbs
+    /// it. The engine-budget path (wired limit set) carries none: the engine
+    /// refuses plans past its own budget, so none is advised.
+    static let fitToleranceBytes: Int64 = 64 * 1_048_576
+
     /// Effective Metal wired allocation ceiling: an explicit `iogpu.wired_limit_mb`
     /// when `> 0`, less the engine's margin (owner 2026-12-16), else physical
-    /// memory minus `reserveGB` for macOS.
+    /// memory minus `reserveGB` for macOS, plus the 64 MiB fit tolerance.
     static func ceilingBytes(
         physicalRAMBytes: UInt64, wiredLimitMB: Int, reserveGB: Int
     ) -> Int64 {
@@ -172,7 +179,7 @@ nonisolated enum SplashVRAMAdvisor {
         if wiredLimitMB > 0 {
             return engineBudgetBytes(workingSetBytes: min(physical, Int64(wiredLimitMB) * mib))
         }
-        return max(0, physical - Int64(reserveGB) * gib)
+        return max(0, physical - Int64(reserveGB) * gib + fitToleranceBytes)
     }
 
     /// Level 0 of the ladder: a wired limit when set, else memory − 8 GB.
