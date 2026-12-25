@@ -51,6 +51,18 @@ mode with its own classifier: press "Apply recommended…" and start a new
 session. Claude Code says the switch stops working on **16 February 2027**;
 behind ZGate, use Manual or Accept edits mode after that date.
 
+**v2.14.4 Muse Glimmer 1.5 30B, a third KV format & silence-based readiness (2026-12-25):**
+Settings → Splash ships a third preset family: **Muse Glimmer 1.5 30B**
+(Meta's dense 30B multimodal model — images and video, 1M ctx, requires
+Splash `>= 1.9.1`) with an eight-tier Unsloth Dynamic ladder (`UD-Q2_K_XL`
+12.4 GB → BF16 55.7 GB), shared `mmproj-BF16.gguf` Vision, and Meta's own
+INT4 assistant as the draft. It adds Muse's 4-bit KV cache
+(`q4_gs32_zpf16`; sliding-window layers stay BF16 — figures derived from
+geometry, calibration pending). A first start that keeps printing — Muse's
+~6-minute Neural Engine calibration — is no longer killed at 120 s: the
+readiness deadline now measures silence, not total time. Mistral Nano has
+no Splash architecture and ships no preset.
+
 **v2.14 KV cache fidelity, per-model context & the engine's own memory budget (2026-12-16):**
 Each preset serves its own KV cache format and context window: **BF16 at
 262K** for **Qwen 3.8 27B**, **NVFP4 at 1M** for **Qwen 4 35B-A3B** (the
@@ -346,8 +358,10 @@ server isn't running — owned servers update on their next stop/start,
 adopted external instances are never touched.
 
 **Model presets & downloads** (same tab) include ready-made presets for
-**Qwen 3.8 27B** (262K ctx) and **Qwen 4 35B-A3B** (1M ctx, 20.5B Engram/PLE,
-requires Splash `>= 1.7.6`), using Unsloth Dynamic GGUF (`UD-Q3_K_XL` →
+**Qwen 3.8 27B** (262K ctx), **Qwen 4 35B-A3B** (1M ctx, 20.5B Engram/PLE,
+requires Splash `>= 1.7.6`) and **Muse Glimmer 1.5 30B** (1M ctx, images and
+video, requires Splash `>= 1.9.1`; eight-tier ladder `UD-Q2_K_XL` → BF16,
+Meta's INT4 assistant draft), using Unsloth Dynamic GGUF (`UD-Q3_K_XL` →
 `UD-Q8_K_XL`) paired with `mmproj-BF16.gguf` Vision and `DFlash2` parallel
 speculative decoding (`incoai/Qwen3.8-27B-DFlash2` and
 `incoai/Qwen4-35B-A3B-DFlash2`, Splash's default for Qwen 4, in place of
@@ -357,7 +371,8 @@ chunked SHA-256 verification so `~/.cache/huggingface/hub` on the system drive
 is never filled; Vision and DFlash2 files are shared across quant tiers. ZGate
 recommends the optimal quant + Engram SSD offload (`--ple-memory`) for your
 Mac's Unified Memory, 8-bit tiers included. Each preset serves its own KV cache
-format (BF16 for Qwen 3.8 27B, NVFP4 for Qwen 4 35B-A3B) and context window
+format (BF16 for Qwen 3.8 27B, NVFP4 for Qwen 4 35B-A3B, BF16 for Muse
+Glimmer 1.5 30B) and context window
 (262,144 / 1,000,000 tokens); a lower KV format is used only when memory is
 short, with a visible notice (2026-12-15).
 

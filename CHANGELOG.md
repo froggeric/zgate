@@ -4,6 +4,29 @@ User-facing changes to ZGate. Dates below are authoring dates. Version
 numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 2.6, CFBundleVersion 4).
 
+## 2.14 (4)
+
+### 2026-12-25 — Muse Glimmer 1.5 30B joins the Splash catalog; a talkative first start is no longer killed
+
+- **A third preset family.** Muse Glimmer 1.5 30B — Meta's dense 30B
+  multimodal model (images and video, 1M-token context) — ships as a full
+  eight-tier Unsloth Dynamic ladder (UD-Q2_K_XL 12.4 GB → BF16 55.7 GB), with
+  Meta's own INT4 assistant as the draft (1.75 GB, the same two-file layout
+  the DFlash2 drafts use) and the BF16 mmproj for vision. It needs Splash
+  1.9.1 or newer (the M1/M2 fork: 1.9.1-m1 or later, Neural Engine setup
+  fixed in 1.9.1-m1.1).
+- **A new KV cache format.** The preset serves `q4_gs32_zpf16`, Muse's 4-bit
+  KV cache (13 full-attention layers; sliding-window layers stay BF16). Its
+  size-per-token figures are derived from the model's geometry and are not
+  yet calibrated against the engine's `/status` like the other presets'.
+- **The readiness deadline now measures silence, not total time.** A start
+  that keeps printing — Muse Glimmer's first start runs about six minutes of
+  Neural Engine calibration — waits as long as the engine keeps talking; a
+  hung engine still dies 120 seconds after its last output.
+- **Not added: Mistral Nano.** Splash has no architecture for it (neither
+  upstream 1.9.1 nor the M1/M2 fork names one), so no preset can run it; it
+  comes when upstream adds support.
+
 ## 2.14 (3)
 
 ### 2026-12-23 — The auto-mode review engine, hardened; no visible change yet
