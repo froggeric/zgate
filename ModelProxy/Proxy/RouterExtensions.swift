@@ -80,7 +80,7 @@ protocol QuotaSnapshotProviding: Sendable {
 
 /// Inputs for per-request condition evaluation. `now` is injected so tests
 /// can pin fixed dates; the seams are optional because Tasks 7/8 land later.
-struct ConditionContext: Sendable {
+nonisolated struct ConditionContext: Sendable {
     var now: Date
     var health: (any TargetHealthProviding)?
     var quota: (any QuotaSnapshotProviding)?

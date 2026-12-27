@@ -9,6 +9,13 @@
   - `docs/specs/2026-12-15-splash-kv-cache-context-design.md` (per-model context window)
   - `docs/specs/2026-12-16-auto-mode-review-design.md` (D4: which local model may judge)
 
+
+> **Superseded in part (2026-12-27).** Three controller rulings — rulings 1 to 3 of `.superpowers/sdd/2026-12-27-local-model-binding-plan/final-review-brief.md` — supersede the text below. The feature page `docs/05-features/2026-12-26-local-model-binding.md` states what ships.
+>
+> 1. With "keep running" off, only a save that follows a selection restarts an engine ZGate started; any other save restarts nothing (§4.4's first sentence, read literally, says otherwise).
+> 2. The swap window covers a restart that keeps the model (§4.7: a deliberate restart).
+> 3. A choice never moves the record onto a profile that cannot start while an engine ZGate started is running or loading; a profile added from the catalog is then added without becoming active.
+
 ---
 
 ## 1. Context & Problem
@@ -67,7 +74,7 @@ Any other text on such a row is sent as written, as today.
 
 `RoutingSnapshot.init` (`ModelProxy/Proxy/RoutingSnapshot.swift:143-208`) reads `config.modelMappings` twice: for the exact-match table and for `ClassRuleTable`. It reads a resolved copy instead. A new pure function beside `isSplashVendor` (`ModelProxy/Models/AppConfig.swift:456-462`), `AppConfig.resolvingLoadedModel(in:vendors:loadedModel:)`, returns the mappings with `targetModel` replaced on every row whose target vendor is the splash vendor and whose `targetModel` is `local`.
 
-The loaded model is `config.splash?.activeProfile?.model`: the profile the engine runs or will be started with (§2). Backup targets are not touched. With no active profile the marker stays, and an engine that is up answers `404`.
+The loaded model is `config.splash?.activeProfile?.model`: the profile the engine runs or will be started with (§2). Backup targets are not touched. With no profile saved the marker stays, and an engine that is up answers `404`.
 
 Every caller gets the resolved routes with no change of signature: the proxy at start and on reload (`ModelProxy/Proxy/ProxyServer.swift:397, 617`) and the Clients section (`ModelProxy/Services/ClaudeSetupModel.swift:35`).
 
@@ -144,7 +151,7 @@ This release makes a swap one click, so the first point is decided here: **while
 
 | Case | Behaviour |
 |---|---|
-| No active profile, engine up | the marker is sent as written; the engine answers `404`. The menu lists models, and choosing one while the engine is off starts it |
+| No profile saved, an external engine up | The marker is sent as written; the engine answers `404`. With profiles saved and none selected, the first profile's model is sent. The menu lists no model until one is added in Settings → Splash |
 | A row that points at another id on the engine vendor | sent as written; `404` when that model is not loaded. For the `local` rule the Clients section says it is stale and offers to fix it |
 | A row on another loopback vendor (not named splash) | untouched by the migration and by the substitution |
 | A marker row with a backup vendor and no backup model | the backup would receive `local`; the Clients section's sync writes the backup model, as today |

@@ -249,7 +249,7 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
         let m = SplashManager(
             binaryPathProvider: { try! writeSplashStub(ignoreTerm: ignoreTerm.load()) },
             clock: clock, probe: { _ in true })
-        try await m.start(profile: SplashProfile(name: "a", model: "m"))
+        await m.start(profile: SplashProfile(name: "a", model: "m"))
         try await waitForStubStdout(m)   // A executing; TERM trap armed
         #expect(!m.isSwapping)
 
@@ -267,7 +267,7 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
         await swap.value
         #expect(m.state == .running(profile: "b", since: m.stateRunningSince!, adopted: false))
         #expect(!m.isSwapping)           // dropped: the state left `.starting`
-        try await m.stop()
+        await m.stop()
     }
 
     /// Spec 2026-12-26 §4.7: the flag also drops when the readiness watch
@@ -632,7 +632,7 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
     /// the gate.
     @Test func aSecondStartSupersedesOneParkedInTheGate() async throws {
         let m = makeManager { _ in true }
-        try await m.start(profile: SplashProfile(name: "a", model: "m"))
+        await m.start(profile: SplashProfile(name: "a", model: "m"))
         try await waitForStubStdout(m)
         let runningA = SplashState.running(profile: "a", since: m.stateRunningSince!, adopted: false)
         #expect(!m.startInFlight)
@@ -680,7 +680,7 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
         #expect(m.launchCount == 2)
         #expect(m.child?.isRunning == true)
         #expect(!m.startInFlight)
-        try await m.stop()
+        await m.stop()
     }
 
     /// The crash-relaunch flag's meaning, pinned directly: a start that

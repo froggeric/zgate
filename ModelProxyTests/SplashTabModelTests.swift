@@ -162,14 +162,14 @@ import Testing
             manager: manager,
             settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
             persist: { persisted.append($0) })
-        try await manager.start(profile: a)
+        await manager.start(profile: a)
         try #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
 
         await select(model,b.id, startIfOff: false)
         #expect(persisted.last?.activeProfileID == b.id)
         #expect(persisted.last?.keepRunning == false)
         #expect(manager.state == .running(profile: "b", since: manager.stateRunningSince!, adopted: false))
-        try await manager.stop()
+        await manager.stop()
     }
 
     /// A start in flight is parked in the pending-update gate, where no state
@@ -186,9 +186,9 @@ import Testing
             manager: manager,
             settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b, c]),
             persist: { persisted.append($0) })
-        try await manager.start(profile: a)
+        await manager.start(profile: a)
         let runningA = SplashState.running(profile: "a", since: manager.stateRunningSince!, adopted: false)
-        try #expect(manager.state == runningA)
+        #expect(manager.state == runningA)
 
         // The gate parks the first choice's start only: a second one that
         // entered it would have to be released for this test to end.
@@ -206,14 +206,14 @@ import Testing
         }
         #expect(gate.parked)
         #expect(manager.startInFlight)   // visible before the gate, while no state says so
-        try #expect(manager.state == runningA)
+        #expect(manager.state == runningA)
 
         await select(model, c.id, startIfOff: false)
         #expect(persisted.count == 2)   // saved like any other choice
         #expect(persisted.last?.activeProfileID == c.id)
         #expect(model.activeProfileID == c.id)
         #expect(manager.launchCount == 1)
-        try #expect(manager.state == runningA)   // the parked start still holds the launch
+        #expect(manager.state == runningA)   // the parked start still holds the launch
 
         gate.open()
         await first.value
@@ -221,7 +221,7 @@ import Testing
         try #expect(manager.state == .running(profile: "c", since: manager.stateRunningSince!, adopted: false))
         #expect(manager.launchCount == 2)
         #expect(!manager.startInFlight)
-        try await manager.stop()
+        await manager.stop()
     }
 
     /// A moving save meets a parked start: it persists the record and its
@@ -234,7 +234,7 @@ import Testing
             manager: manager,
             settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
             persist: { persisted.append($0) })
-        try await manager.start(profile: a)
+        await manager.start(profile: a)
         let runningA = SplashState.running(profile: "a", since: manager.stateRunningSince!, adopted: false)
 
         // The tab's Restart button parks in the gate. The gate parks the
@@ -260,7 +260,7 @@ import Testing
         #expect(persisted.count == 1)
         #expect(persisted.last?.activeProfileID == added.id)
         #expect(manager.launchCount == 1)
-        try #expect(manager.state == runningA)   // the parked start still holds the launch
+        #expect(manager.state == runningA)   // the parked start still holds the launch
 
         gate.open()
         await parked.value
@@ -268,7 +268,7 @@ import Testing
         try #expect(manager.state == .running(profile: "c", since: manager.stateRunningSince!, adopted: false))
         #expect(manager.launchCount == 2)
         #expect(!manager.startInFlight)
-        try await manager.stop()
+        await manager.stop()
     }
 
     @Test func anExternalInstanceIsNeverSignalled() async throws {
@@ -306,7 +306,7 @@ import Testing
         await select(model,a.id, startIfOff: true)
         #expect(persisted.last?.activeProfileID == a.id)
         #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
-        try await manager.stop()
+        await manager.stop()
     }
 
     @Test func choosingTheModelAnOwnChildRunsRestartsNothing() async throws {
@@ -317,12 +317,12 @@ import Testing
             manager: manager,
             settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a]),
             persist: { persisted.append($0) })
-        try await manager.start(profile: a)
+        await manager.start(profile: a)
 
         await select(model,a.id, startIfOff: true)
         #expect(manager.launchCount == 1)
         #expect(persisted.isEmpty)
-        try await manager.stop()
+        await manager.stop()
     }
 
     @Test func aSaveThatIsNotASelectionNeverReloadsAnOwnChild() async throws {
@@ -332,12 +332,12 @@ import Testing
             manager: manager,
             settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
             persist: { _ in })
-        try await manager.start(profile: a)
+        await manager.start(profile: a)
 
         await model.saveAndApply()   // the toggle, a port edit, a deleted profile
         #expect(manager.launchCount == 1)
         try #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
-        try await manager.stop()
+        await manager.stop()
     }
 
     @Test func anUnknownProfileAndAMidEditPortChangeNothing() async {

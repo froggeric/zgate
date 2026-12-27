@@ -285,7 +285,7 @@ registers/unregisters the login item).
 
 ### The local model behind `local`
 
-In a routing rule, a target model of `local` on the local engine means **the model loaded in the engine**, whichever row carries it (2026-12-27). Switch models from the menu-bar popover: the Splash chip is a menu of the models on disk. The loaded model follows the selection at the next request; the rule keeps saying `local`, and Claude Code's settings file is not rewritten. During a switch or a restart, a local request fails and is retried; it is never answered on the relay. Details: [`docs/05-features/2026-12-26-local-model-binding.md`](docs/05-features/2026-12-26-local-model-binding.md).
+In a routing rule, a target model of `local` on the local engine means **the model loaded in the engine**, whichever row carries it (2026-12-27). Switch models from the menu-bar popover: the Splash chip is a menu of the models on disk. The loaded model follows the selection at the next request; the rule keeps saying `local`, and Claude Code's settings file is not rewritten. During a switch or a restart of an engine ZGate started, a local request fails (`502`) and is never answered on the relay; after a crash or a stop, the rule's backups serve again, as before. Details: [`docs/05-features/2026-12-26-local-model-binding.md`](docs/05-features/2026-12-26-local-model-binding.md).
 
 ### 4. Point Claude Code at ZGate
 
