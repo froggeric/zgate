@@ -165,7 +165,7 @@ import Testing
         try await manager.start(profile: a)
         try #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
 
-        await model.select(profileID: b.id, startIfOff: false)
+        await select(model,b.id, startIfOff: false)
         #expect(persisted.last?.activeProfileID == b.id)
         #expect(persisted.last?.keepRunning == false)
         #expect(manager.state == .running(profile: "b", since: manager.stateRunningSince!, adopted: false))
@@ -181,7 +181,7 @@ import Testing
         var persisted: [SplashSettings] = []
         let model = SplashTabModel(manager: manager, settings: settings, persist: { persisted.append($0) })
 
-        await model.select(profileID: b.id, startIfOff: true)
+        await select(model,b.id, startIfOff: true)
         #expect(persisted.last?.activeProfileID == b.id)
         #expect(manager.child == nil && manager.launchCount == 0)
         guard case .running(_, _, true) = manager.state else {
@@ -200,11 +200,11 @@ import Testing
             settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
             persist: { persisted.append($0) })
 
-        await model.select(profileID: b.id, startIfOff: false)
+        await select(model,b.id, startIfOff: false)
         #expect(persisted.last?.activeProfileID == b.id)
         #expect(manager.state == .stopped && manager.launchCount == 0)
 
-        await model.select(profileID: a.id, startIfOff: true)
+        await select(model,a.id, startIfOff: true)
         #expect(persisted.last?.activeProfileID == a.id)
         #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
         try await manager.stop()
@@ -220,7 +220,7 @@ import Testing
             persist: { persisted.append($0) })
         try await manager.start(profile: a)
 
-        await model.select(profileID: a.id, startIfOff: true)
+        await select(model,a.id, startIfOff: true)
         #expect(manager.launchCount == 1)
         #expect(persisted.isEmpty)
         try await manager.stop()
@@ -249,11 +249,11 @@ import Testing
             manager: manager,
             settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
             persist: { persisted.append($0) })
-        await model.select(profileID: UUID(), startIfOff: true)
+        await select(model,UUID(), startIfOff: true)
         #expect(model.activeProfileID == a.id && manager.launchCount == 0)
 
         model.port = 81   // mid-typing: parseable, invalid
-        await model.select(profileID: b.id, startIfOff: true)
+        await select(model,b.id, startIfOff: true)
         #expect(persisted.isEmpty && manager.launchCount == 0 && model.activeProfileID == a.id)
     }
 
@@ -498,7 +498,7 @@ import Testing
             settings: SplashSettings(keepRunning: true, activeProfileID: a.id, profiles: [a, b]),
             persist: { persisted.append($0) })
 
-        await model.select(profileID: b.id, startIfOff: true)
+        await select(model,b.id, startIfOff: true)
         #expect(persisted.last?.activeProfileID == b.id)
         #expect(manager.launchCount == 1)
         #expect(manager.state == .running(profile: "b", since: manager.stateRunningSince!, adopted: false))
@@ -528,12 +528,46 @@ import Testing
 
         let loading = Task { await manager.start(profile: a) }
         while manager.state == .stopped { await Task.yield() }   // launched, not answering yet
-        await model.select(profileID: a.id, startIfOff: true)
+        await select(model,a.id, startIfOff: true)
         #expect(persisted.isEmpty && manager.launchCount == 1)   // no save, no reload
 
         await probe.startAnswering()
         await loading.value
         await manager.stop()
+    }
+
+    // MARK: A selection never stops an own child for a start that cannot happen (fix round 3 on Task 4)
+
+    /// `select` as the tab calls it with no binary and no chip known, and
+    /// with no preset file on disk: a custom profile can start, a preset
+    /// profile cannot.
+    private func select(_ tab: SplashTabModel, _ profileID: UUID, startIfOff: Bool) async {
+        await tab.select(
+            profileID: profileID, startIfOff: startIfOff, installedVersion: nil,
+            chip: nil, wiredLimitMB: 0, fileSizeAt: { _ in nil })
+    }
+
+    /// The popover's menu asks for a start as well as the choice. An own
+    /// child serving the previous model is still not signalled, whatever the
+    /// toggle, and the record moves.
+    @Test func selectingOntoAPresetThatCannotStartSparesARunningOwnChild() async {
+        let preset = SplashProfile.fromPreset(SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL"))!
+        for keepRunning in [false, true] {
+            let manager = stubManager()
+            let a = SplashProfile(name: "a", model: "local/a")
+            var persisted: [SplashSettings] = []
+            let model = SplashTabModel(
+                manager: manager,
+                settings: SplashSettings(keepRunning: keepRunning, activeProfileID: a.id, profiles: [a, preset]),
+                persist: { persisted.append($0) })
+            await manager.start(profile: a)
+
+            await select(model, preset.id, startIfOff: true)
+            #expect(persisted.last?.activeProfileID == preset.id)   // the record moves
+            #expect(manager.launchCount == 1)
+            #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
+            await manager.stop()
+        }
     }
 
     // MARK: Profile delete (spec §5.2)

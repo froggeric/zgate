@@ -109,18 +109,49 @@ final class SplashTabModel {
     /// picker does not, and with "keep running" on the save itself already
     /// restarts such an engine, so the menu adds no second start. Choosing
     /// the profile an own child already runs, or is still loading, does
+    /// nothing — no save, no reload. An own child that is running or loading
+    /// is never stopped for a start onto a profile that cannot start: the
+    /// choice is still recorded, and with the engine off or crashed the start
+    /// is attempted as for any selection, and the engine says why it cannot.
     /// nothing — no save, no reload.
-    func select(profileID: UUID, startIfOff: Bool) async {
-        guard portIsValid, profiles.contains(where: { $0.id == profileID }) else { return }
+    func select(
+        profileID: UUID,
+        startIfOff: Bool,
+        installedVersion: String?,
+        chip: SplashChip?,
+        wiredLimitMB: Int,
+        fileSizeAt: (String) -> Int64? = SplashPreset.defaultFileSizeAt
+    ) async {
+        guard portIsValid, let chosen = profiles.first(where: { $0.id == profileID }) else { return }
         if activeProfileID == profileID, manager.child != nil,
            Self.ownChildServes(manager.state) { return }
+        let spareTheChild = Self.ownChildServes(manager.state)
+            && !canStart(
+                chosen, installedVersion: installedVersion, chip: chip,
+                wiredLimitMB: wiredLimitMB, fileSizeAt: fileSizeAt)
         activeProfileID = profileID
-        await saveAndApply(followingSelection: true)
+        persistAndApply()   // the record moves: persisted, the routing rebuilt
+        if !spareTheChild { await relaunch(followingSelection: true) }
         guard startIfOff, !keepRunning, let p = settings().activeProfile else { return }
         switch manager.state {
         case .stopped, .crashed: await manager.start(profile: p)
         case .starting, .stopping, .running: break
         }
+    }
+
+    /// Whether `profile` can be started from the tab — the guard a profile
+    /// save and a selection share: neither stops an own child that is
+    /// running or loading for a start onto a profile that cannot start.
+    private func canStart(
+        _ profile: SplashProfile,
+        installedVersion: String?,
+        chip: SplashChip?,
+        wiredLimitMB: Int,
+        fileSizeAt: (String) -> Int64?
+    ) -> Bool {
+        startBlocker(
+            for: profile, installedVersion: installedVersion, chip: chip,
+            wiredLimitMB: wiredLimitMB, fileSizeAt: fileSizeAt) == nil
     }
 
     /// Whether an own child already serves the active profile — it runs it,
@@ -171,9 +202,9 @@ final class SplashTabModel {
         let selectionMoved = before?.id != after?.id || before?.model != after?.model
         persistAndApply()
         guard selectionMoved, let movedTo = after,
-              startBlocker(
-                for: movedTo, installedVersion: installedVersion, chip: chip,
-                wiredLimitMB: wiredLimitMB, fileSizeAt: fileSizeAt) == nil else { return }
+              canStart(
+                movedTo, installedVersion: installedVersion, chip: chip,
+                wiredLimitMB: wiredLimitMB, fileSizeAt: fileSizeAt) else { return }
         await relaunch(followingSelection: true)
     }
 
@@ -638,7 +669,13 @@ struct SplashTabView: View {
                 if !m.profiles.isEmpty {
                     Picker("Active", selection: Binding(
                         get: { m.activeProfileID ?? UUID() },
-                        set: { id in Task { await m.select(profileID: id, startIfOff: false) } })) {
+                        set: { id in
+                            Task {
+                                await m.select(
+                                    profileID: id, startIfOff: false,
+                                    installedVersion: installedToken, chip: chipKind, wiredLimitMB: wiredLimitMB)
+                            }
+                        })) {
                         ForEach(m.profiles) { p in Text(p.name).tag(p.id) }
                     }
                 }
