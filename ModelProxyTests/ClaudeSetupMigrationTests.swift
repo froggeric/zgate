@@ -121,6 +121,31 @@ import Testing
         #expect(!ClaudeSetupLocalRule.isStale(in: config))
     }
 
+    /// The section names the cause of a stale rule by this alone: a written
+    /// id leaves the rule on the engine's vendor; another vendor takes it off.
+    @Test func aRuleIsOnTheEngineVendorByItsVendorNotItsID() throws {
+        let config = ConfigStore.applyMigrations(AppConfig.makeDefault())
+        let index = try #require(config.modelMappings.firstIndex { $0.sourceModel == ClaudeSetupSettings.localID })
+        #expect(ClaudeSetupLocalRule.isOnEngineVendor(config.modelMappings[index], in: config))
+
+        // A written id: stale, and still on the engine's vendor.
+        config.modelMappings[index].targetModel = "local/qwen3.8-27b-q8"
+        #expect(ClaudeSetupLocalRule.isOnEngineVendor(config.modelMappings[index], in: config))
+        #expect(ClaudeSetupLocalRule.isStale(in: config))
+
+        // The relay: not the engine, whatever id the rule carries.
+        let relay = try #require(config.vendors.first { $0.vendorKind == .relay })
+        config.modelMappings[index].targetVendorID = relay.id
+        #expect(!ClaudeSetupLocalRule.isOnEngineVendor(config.modelMappings[index], in: config))
+        config.modelMappings[index].targetModel = AppConfig.loadedModelMarker
+        #expect(!ClaudeSetupLocalRule.isOnEngineVendor(config.modelMappings[index], in: config))
+        #expect(ClaudeSetupLocalRule.isStale(in: config))
+
+        // A vendor that is gone: on none.
+        config.modelMappings[index].targetVendorID = UUID()
+        #expect(!ClaudeSetupLocalRule.isOnEngineVendor(config.modelMappings[index], in: config))
+    }
+
     /// No selection: the first profile is the active one, the profile the
     /// engine starts on (SplashSettings.activeProfile).
     @Test func activeModelWithoutASelectionIsTheFirstProfile() throws {

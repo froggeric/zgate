@@ -255,27 +255,34 @@ struct ClaudeSetupSection: View {
         Group {
             if let rule = ClaudeSetupLocalRule.rule(in: configStore.config) {
                 let vendor = configStore.config.vendors.first { $0.id == rule.targetVendorID }?.name ?? "?"
+                // The marker follows the loaded model; any other target is
+                // stated as the rule has it.
+                let route = rule.targetModel == AppConfig.loadedModelMarker
+                    ? "the loaded model (\(ClaudeSetupLocalRule.activeModel(in: configStore.config) ?? "none"))"
+                    : rule.targetModel
                 LabeledContent("Routing rule") {
-                    Text(verbatim: "local → the loaded model (\(ClaudeSetupLocalRule.activeModel(in: configStore.config) ?? "none")) @ \(vendor)")
+                    Text(verbatim: "local → \(route) @ \(vendor)")
                         .font(.callout.monospaced())
                 }
                 if ClaudeSetupLocalRule.isStale(in: configStore.config) {
-                    if rule.targetModel == AppConfig.loadedModelMarker {
-                        // The marker is right; the vendor is not the engine's.
-                        Text("The rule points at \(vendor), not at the local engine: local requests go there, "
-                             + "whatever model is loaded.")
-                            .font(.callout)
-                            .foregroundStyle(.orange)
-                    } else {
+                    if ClaudeSetupLocalRule.isOnEngineVendor(rule, in: configStore.config) {
+                        // On the engine's vendor a stale rule is one with a written id.
                         Text("The rule points at \(rule.targetModel), not at the loaded model: "
                              + "a written id is served only while that one model is loaded.")
                             .font(.callout)
                             .foregroundStyle(.orange)
+                    } else {
+                        Text("The rule points at \(vendor), not at the local engine: local requests go there, "
+                             + "whatever model is loaded.")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
                     }
+                    // With no model loaded, sync has nothing to point the rule at.
                     Button("Point the rule at the loaded model") { syncLocalRule() }
+                        .disabled(ClaudeSetupLocalRule.activeModel(in: configStore.config) == nil)
                 }
             } else {
-                Text("No routing rule sends local to the local model: a local request would be answered "
+                Text("No routing rule sends local to the loaded model: a local request would be answered "
                      + "by the catch-all rule.")
                     .font(.callout)
                     .foregroundStyle(.orange)

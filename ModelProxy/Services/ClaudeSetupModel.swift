@@ -165,15 +165,18 @@ enum ClaudeSetupLocalRule {
         return settings.activeProfile?.model
     }
 
+    /// True when the rule's vendor is the local engine's. A rule off it is
+    /// stale whatever id it carries, so the section names the vendor first.
+    static func isOnEngineVendor(_ rule: ModelMapping, in config: AppConfig) -> Bool {
+        config.vendors.contains { $0.id == rule.targetVendorID && AppConfig.isSplashVendor($0) }
+    }
+
     /// True when the rule does not say `local` on the engine's vendor: a
     /// model id written by hand, or another vendor. Such a rule breaks at the
     /// next switch, because the engine serves one model.
     static func isStale(in config: AppConfig) -> Bool {
         guard let rule = rule(in: config) else { return false }
-        let onEngine = config.vendors.contains {
-            $0.id == rule.targetVendorID && AppConfig.isSplashVendor($0)
-        }
-        return rule.targetModel != AppConfig.loadedModelMarker || !onEngine
+        return rule.targetModel != AppConfig.loadedModelMarker || !isOnEngineVendor(rule, in: config)
     }
 
     /// Points the rule at the loaded model (the marker), creating it with the
