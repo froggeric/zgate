@@ -461,6 +461,31 @@ extension AppConfig {
         name.lowercased().contains("splash") && baseURL.contains("127.0.0.1")
     }
 
+    /// The model `local`, written in a rule's target model on a row that
+    /// points at the local engine, means the model loaded in it
+    /// (spec 2026-12-26 §4.1).
+    static let loadedModelMarker = "local"
+
+    /// The mappings with the marker resolved: on every row whose target
+    /// vendor is the splash vendor, a target model of `local` becomes
+    /// `loadedModel`. The router reads this copy when it builds its tables,
+    /// so a row stops carrying an id that goes stale at the next switch.
+    /// Backup targets are not touched; nil or empty `loadedModel` leaves
+    /// the marker in place.
+    static func resolvingLoadedModel(
+        in mappings: [ModelMapping], vendors: [Vendor], loadedModel: String?
+    ) -> [ModelMapping] {
+        guard let loadedModel, !loadedModel.isEmpty else { return mappings }
+        let engineIDs = Set(vendors.filter { isSplashVendor($0) }.map(\.id))
+        return mappings.map { mapping in
+            var out = mapping
+            if engineIDs.contains(out.targetVendorID), out.targetModel == loadedModelMarker {
+                out.targetModel = loadedModel
+            }
+            return out
+        }
+    }
+
     static func syncingSplashVendor(_ vendors: [Vendor], splashPort: Int?) -> [Vendor] {
         let port = splashPort ?? 8123
         return vendors.map { v in

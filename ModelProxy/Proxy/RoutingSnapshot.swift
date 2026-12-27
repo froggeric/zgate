@@ -142,8 +142,14 @@ struct RoutingSnapshot: Sendable {
     ///     stored row's seeded 8123 default never leaks into routing.
     init(from config: AppConfig, for clientConfig: ClientConfig, vendors syncedVendors: [Vendor]? = nil) {
         let vendors = syncedVendors ?? config.vendors
+        // The loaded local model is substituted here, once, for every reader
+        // (spec 2026-12-26 §4.2): the proxy at start and on reload, and the
+        // Clients section.
+        let resolvedMappings = AppConfig.resolvingLoadedModel(
+            in: config.modelMappings, vendors: vendors,
+            loadedModel: config.splash?.activeProfile?.model)
         var mappings: [String: [RouteTarget]] = [:]
-        for mapping in config.modelMappings {
+        for mapping in resolvedMappings {
             guard mapping.isEnabled else {
                 continue
             }
@@ -205,7 +211,7 @@ struct RoutingSnapshot: Sendable {
         self.passthroughBaseURL = clientConfig.defaultUpstream
         self.unmappedPolicy = clientConfig.unmappedPolicy
         self.ruleTable = ClassRuleTable(
-            from: config.modelMappings, vendors: vendors, clientID: clientConfig.id)
+            from: resolvedMappings, vendors: vendors, clientID: clientConfig.id)
 
         // Resolve fallback vendor for .routeAll at build time.
         if clientConfig.unmappedPolicy == .routeAll,
