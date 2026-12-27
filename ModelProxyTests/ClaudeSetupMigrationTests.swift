@@ -18,7 +18,7 @@ import Testing
         let rule = try #require(localRules(config).first)
         #expect(localRules(config).count == 1)
         #expect(rule.isEnabled && rule.matchClass == nil && !rule.catchAll)
-        #expect(rule.targetModel == "local/qwen3.8-27b")
+        #expect(rule.targetModel == AppConfig.loadedModelMarker)
         #expect(rule.targetVendorID == config.vendors.first(where: { AppConfig.isSplashVendor($0) })?.id)
         #expect(rule.backupTargetModel == "GLM-5.3-Flash")
         #expect(rule.backupTargetVendorID == config.vendors.first { $0.vendorKind == .relay }?.id)
@@ -53,7 +53,11 @@ import Testing
         fresh.splash?.profiles.append(other)
         fresh.splash?.activeProfileID = other.id
         let config = ConfigStore.applyMigrations(fresh)
-        #expect(localRules(config).first?.targetModel == "local/another-model")
+        // The row keeps the marker; the route carries the id.
+        #expect(localRules(config).first?.targetModel == AppConfig.loadedModelMarker)
+        let client = try #require(config.clients.first { $0.clientName.lowercased().contains("claude") })
+        let snapshot = RoutingSnapshot(from: config, for: client)
+        #expect(snapshot.targets(for: ClaudeSetupSettings.localID)?.first?.targetModel == "local/another-model")
     }
 
     @Test func localRoutesToSplashWithTheRelayAsBackup() throws {
@@ -76,7 +80,9 @@ import Testing
         #expect(!ClaudeSetupLocalRule.isStale(in: config))
     }
 
-    @Test func syncFollowsAChangedProfile() throws {
+    /// The row never names the model (spec 2026-12-26 §4.3): a changed
+    /// profile moves the route, not the rule, and sync has nothing to do.
+    @Test func aChangedProfileMovesTheRouteAndLeavesTheRuleAlone() throws {
         let config = ConfigStore.applyMigrations(AppConfig.makeDefault())
         let settings = try #require(config.splash)
         var other = try #require(settings.profiles.first)
@@ -84,10 +90,48 @@ import Testing
         other.model = "local/another-model"
         config.splash?.profiles.append(other)
         config.splash?.activeProfileID = other.id
+        #expect(!ClaudeSetupLocalRule.isStale(in: config))
+        #expect(!ClaudeSetupLocalRule.sync(into: config))
+        #expect(localRules(config).first?.targetModel == AppConfig.loadedModelMarker)
+        let client = try #require(config.clients.first { $0.clientName.lowercased().contains("claude") })
+        let snapshot = RoutingSnapshot(from: config, for: client)
+        #expect(snapshot.targets(for: ClaudeSetupSettings.localID)?.first?.targetModel == "local/another-model")
+    }
+
+    /// A model id written by hand goes stale at the next switch: the section
+    /// says so, and sync points the rule at the loaded model again.
+    @Test func aPinnedRuleIsStaleUntilSynced() throws {
+        let config = ConfigStore.applyMigrations(AppConfig.makeDefault())
+        let index = try #require(config.modelMappings.firstIndex { $0.sourceModel == ClaudeSetupSettings.localID })
+        config.modelMappings[index].targetModel = "local/qwen3.8-27b-q8"
         #expect(ClaudeSetupLocalRule.isStale(in: config))
         #expect(ClaudeSetupLocalRule.sync(into: config))
-        #expect(localRules(config).first?.targetModel == "local/another-model")
-        #expect(localRules(config).count == 1)
+        #expect(localRules(config).first?.targetModel == AppConfig.loadedModelMarker)
+        #expect(!ClaudeSetupLocalRule.isStale(in: config))
+    }
+
+    @Test func aRuleOnAnotherVendorIsStale() throws {
+        let config = ConfigStore.applyMigrations(AppConfig.makeDefault())
+        let relay = try #require(config.vendors.first { $0.vendorKind == .relay })
+        let index = try #require(config.modelMappings.firstIndex { $0.sourceModel == ClaudeSetupSettings.localID })
+        config.modelMappings[index].targetVendorID = relay.id
+        #expect(ClaudeSetupLocalRule.isStale(in: config))
+        #expect(ClaudeSetupLocalRule.sync(into: config))
+        #expect(localRules(config).first?.targetVendorID != relay.id)
+        #expect(!ClaudeSetupLocalRule.isStale(in: config))
+    }
+
+    /// No selection: the first profile is the active one, the profile the
+    /// engine starts on (SplashSettings.activeProfile).
+    @Test func activeModelWithoutASelectionIsTheFirstProfile() throws {
+        let config = AppConfig.makeDefault()
+        var first = try #require(config.splash?.profiles.first)
+        var second = first
+        second.id = UUID()
+        first.model = "local/first-model"
+        second.model = "local/second-model"
+        config.splash = SplashSettings(activeProfileID: nil, profiles: [first, second])
+        #expect(ClaudeSetupLocalRule.activeModel(in: config) == "local/first-model")
     }
 
     @Test func syncWithoutSplashChangesNothing() {
@@ -104,7 +148,7 @@ import Testing
     @Test func aRequestNamedLikeAPlainRowTakesThatRow() throws {
         let config = ConfigStore.applyMigrations(AppConfig.makeDefault())
         let lever = try #require(config.modelMappings.firstIndex {
-            $0.matchClass == .haiku && $0.targetModel == "local/qwen3.8-27b"
+            $0.matchClass == .haiku && $0.targetModel == AppConfig.loadedModelMarker
         })
         config.modelMappings[lever].isEnabled = true
         let client = try #require(config.clients.first { $0.clientName.lowercased().contains("claude") })
@@ -118,6 +162,9 @@ import Testing
         let before = AppConfig.makeDefault().modelMappings.map(\.targetModel)
         let config = ConfigStore.applyMigrations(AppConfig.makeDefault())
         let others = config.modelMappings.filter { $0.sourceModel != ClaudeSetupSettings.localID }
-        #expect(others.map(\.targetModel) == before)
+        // Migration 14 names the engine rows `local` (ConfigMigrationTests
+        // covers them); every other target is the default's.
+        let renamed = before.map { $0.hasPrefix("local/") ? AppConfig.loadedModelMarker : $0 }
+        #expect(others.map(\.targetModel) == renamed)
     }
 }

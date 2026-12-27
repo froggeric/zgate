@@ -344,6 +344,20 @@ final class ConfigStore {
                 config.localRuleSeeded = true
             }
         }
+        // Migration 14 (spec 2026-12-26 §4.3, 2026-12-27): a rule that points
+        // at the local engine used to name its model by id. The engine serves
+        // one model and answers 404 to any other name, so a written id breaks
+        // at the next switch. At EACH load, value-gated, enabled rows and
+        // disabled ones alike: the row now says `local`, and the router
+        // substitutes the loaded model (AppConfig.resolvingLoadedModel). A
+        // row written by hand reverts at the next launch; a row that points
+        // at another loopback vendor keeps its text.
+        let engineIDs = Set(config.vendors.filter { AppConfig.isSplashVendor($0) }.map(\.id))
+        for i in config.modelMappings.indices
+        where engineIDs.contains(config.modelMappings[i].targetVendorID)
+            && config.modelMappings[i].targetModel.hasPrefix("local/") {
+            config.modelMappings[i].targetModel = AppConfig.loadedModelMarker
+        }
         return config
     }
 

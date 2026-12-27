@@ -147,7 +147,9 @@ final class ClaudeSetupModel {
 }
 
 /// The `local` routing rule behind the configurator's local model id:
-/// `local` → the active splash profile's model, relay Flash as the backup.
+/// `local` → the model loaded in the local engine, relay Flash as the backup.
+/// The row carries the marker, never an id (spec 2026-12-26 §4.3): the router
+/// substitutes the active profile's model when it builds its tables.
 enum ClaudeSetupLocalRule {
 
     static let backupModel = "GLM-5.3-Flash"
@@ -160,16 +162,21 @@ enum ClaudeSetupLocalRule {
     /// The model of the active splash profile.
     static func activeModel(in config: AppConfig) -> String? {
         guard let settings = config.splash else { return nil }
-        return settings.profiles.first { $0.id == settings.activeProfileID }?.model
+        return settings.activeProfile?.model
     }
 
-    /// True when the rule sends `local` to a model other than the active one.
+    /// True when the rule does not say `local` on the engine's vendor: a
+    /// model id written by hand, or another vendor. Such a rule breaks at the
+    /// next switch, because the engine serves one model.
     static func isStale(in config: AppConfig) -> Bool {
         guard let rule = rule(in: config) else { return false }
-        return rule.targetModel != activeModel(in: config)
+        let onEngine = config.vendors.contains {
+            $0.id == rule.targetVendorID && AppConfig.isSplashVendor($0)
+        }
+        return rule.targetModel != AppConfig.loadedModelMarker || !onEngine
     }
 
-    /// Points the rule at the active profile's model, creating it with the
+    /// Points the rule at the loaded model (the marker), creating it with the
     /// other routes (not behind the catch-all) when absent. Returns true when
     /// the config changed; the caller saves it.
     @discardableResult
@@ -185,18 +192,18 @@ enum ClaudeSetupLocalRule {
             $0.sourceModel == localID && $0.matchClass == nil && !$0.catchAll
         }) {
             let rule = config.modelMappings[index]
-            guard rule.targetModel != model || rule.targetVendorID != splashVendor.id
+            guard rule.targetModel != AppConfig.loadedModelMarker || rule.targetVendorID != splashVendor.id
                 || rule.backupTargetModel != backup || rule.backupTargetVendorID != relay?.id else {
                 return false
             }
-            config.modelMappings[index].targetModel = model
+            config.modelMappings[index].targetModel = AppConfig.loadedModelMarker
             config.modelMappings[index].targetVendorID = splashVendor.id
             config.modelMappings[index].backupTargetModel = backup
             config.modelMappings[index].backupTargetVendorID = relay?.id
             return true
         }
         let rule = ModelMapping(
-            sourceModel: localID, targetModel: model, targetVendorID: splashVendor.id,
+            sourceModel: localID, targetModel: AppConfig.loadedModelMarker, targetVendorID: splashVendor.id,
             backupTargetModel: backup, backupTargetVendorID: relay?.id)
         if let catchAll = config.modelMappings.firstIndex(where: { $0.catchAll }) {
             config.modelMappings.insert(rule, at: catchAll)

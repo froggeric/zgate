@@ -412,8 +412,9 @@ extension AppConfig {
 
         // The class levers only: migration 13's exact-match `local` rule
         // targets the same model.
+        // Migration 14 then names each lever `local` (spec 2026-12-26 §4.3).
         func qwenRows(_ c: AppConfig) -> [ModelMapping] {
-            c.modelMappings.filter { $0.targetModel == "local/qwen3.8-27b-q8" && $0.matchClass != nil }
+            c.modelMappings.filter { $0.targetModel == AppConfig.loadedModelMarker && $0.matchClass != nil }
         }
         let rows = qwenRows(migrated)
         #expect(rows.count == 2)
@@ -423,7 +424,7 @@ extension AppConfig {
 
         // Idempotent + enabling survives: flip one on, re-run, still 2 rows.
         var enabled = migrated
-        if let i = enabled.modelMappings.firstIndex(where: { $0.targetModel == "local/qwen3.8-27b-q8" && $0.matchClass == .sonnet }) {
+        if let i = enabled.modelMappings.firstIndex(where: { $0.targetModel == AppConfig.loadedModelMarker && $0.matchClass == .sonnet }) {
             enabled.modelMappings[i].isEnabled = true
         }
         let again = ConfigStore.applyMigrations(enabled)
@@ -449,10 +450,66 @@ extension AppConfig {
                 sourceModel: "haiku (local qwen)", targetModel: "local/qwen3.8-27b-q8",
                 targetVendorID: splashID, isEnabled: false, matchClass: .haiku),
             at: 0)
+        // The default matrix ships its own disabled `haiku (local qwen)` row,
+        // so the inserted one is found by its id.
+        let insertedID = config.modelMappings[0].id
         let migrated = ConfigStore.applyMigrations(config)
-        let disabledQwen = migrated.modelMappings.filter { $0.targetModel == "local/qwen3.8-27b-q8" }
-        #expect(disabledQwen.allSatisfy { $0.targetModel == "local/qwen3.8-27b-q8" })
-        #expect(!disabledQwen.isEmpty)
+        // Migration 5 left the row alone (still disabled, still on the
+        // engine, no backup); migration 14 then names it `local`
+        // (spec 2026-12-26 §4.3).
+        let disabledQwen = migrated.modelMappings.filter { $0.id == insertedID }
+        #expect(disabledQwen.count == 1)
+        #expect(disabledQwen.first?.isEnabled == false)
+        #expect(disabledQwen.first?.targetModel == AppConfig.loadedModelMarker)
+        #expect(disabledQwen.first?.targetVendorID == splashID)
+        #expect(disabledQwen.first?.backupTargetVendorID == nil)
+    }
+
+    // MARK: - Migration 14 (the loaded local model, 2026-12-27)
+
+    /// Spec 2026-12-26 §4.3: a rule that points at the local engine says
+    /// `local`, enabled or disabled; the router substitutes the loaded model.
+    @Test func migration14NamesEveryEngineRowLocal() throws {
+        var config = configWithSplashVendor(baseURL: "http://127.0.0.1:8123")
+        let splashID = try #require(config.vendors.first { AppConfig.isSplashVendor($0) }?.id)
+        let relayID = try #require(config.vendors.first { $0.vendorKind == .relay }?.id)
+        config.modelMappings.insert(ModelMapping(
+            sourceModel: "auto", targetModel: "local/muse-glimmer-1.5-30b", targetVendorID: splashID,
+            backupTargetModel: "GLM-5.3-Flash", backupTargetVendorID: relayID, matchClass: .auto), at: 0)
+        let migrated = ConfigStore.applyMigrations(config)
+        let engineRows = migrated.modelMappings.filter { $0.targetVendorID == splashID }
+        #expect(engineRows.contains { $0.matchClass == .auto && $0.isEnabled })   // the enabled class row
+        #expect(engineRows.contains { !$0.isEnabled })                           // the disabled levers
+        #expect(engineRows.allSatisfy { $0.targetModel == AppConfig.loadedModelMarker })
+        #expect(engineRows.allSatisfy { $0.backupTargetModel == "GLM-5.3-Flash" }) // backups keep their text
+        let others = migrated.modelMappings.filter { $0.targetVendorID != splashID }
+        #expect(!others.isEmpty)
+        #expect(others.allSatisfy { $0.targetModel != AppConfig.loadedModelMarker })
+    }
+
+    @Test func migration14LeavesAnotherLoopbackVendorAlone() throws {
+        var config = configWithSplashVendor(baseURL: "http://127.0.0.1:8123")
+        let other = Vendor(name: "lmstudio", baseURL: "http://127.0.0.1:1234", apiKey: "")
+        config.vendors.append(other)
+        config.modelMappings.insert(ModelMapping(
+            sourceModel: "pinned", targetModel: "local/qwen3.8-27b", targetVendorID: other.id), at: 0)
+        let migrated = ConfigStore.applyMigrations(config)
+        let row = try #require(migrated.modelMappings.first { $0.sourceModel == "pinned" })
+        #expect(row.targetModel == "local/qwen3.8-27b")
+    }
+
+    @Test func migration14IsIdempotentAndRevertsAHandWrittenId() throws {
+        let once = ConfigStore.applyMigrations(configWithSplashVendor(baseURL: "http://127.0.0.1:8123"))
+        // `applyMigrations` edits its argument in place, so the first pass's
+        // targets are copied out before the second pass runs.
+        let before = once.modelMappings.map(\.targetModel)
+        let twice = ConfigStore.applyMigrations(once)
+        #expect(twice.modelMappings.map(\.targetModel) == before)
+        // A row written by hand between two launches reverts at the next one.
+        let splashID = try #require(twice.vendors.first { AppConfig.isSplashVendor($0) }?.id)
+        let index = try #require(twice.modelMappings.firstIndex { $0.targetVendorID == splashID })
+        twice.modelMappings[index].targetModel = "local/qwen3.8-27b-q8"
+        #expect(ConfigStore.applyMigrations(twice).modelMappings[index].targetModel == AppConfig.loadedModelMarker)
     }
 
     // MARK: - Migration 8 (splash storage lift, 2026-11-19)
