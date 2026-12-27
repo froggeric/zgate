@@ -723,6 +723,30 @@ import Testing
         await manager.stop()
     }
 
+    // MARK: The non-active rule holds only while an own child runs or loads (fix round 5 on Task 4)
+
+    /// With the engine off, an added profile becomes the active one as
+    /// before this plan, download or no download: the first-run flow is add,
+    /// wait for the download, Start. Nothing is launched for it, whatever
+    /// the toggle.
+    @Test func addingAPresetThatCannotStartBecomesActiveWithTheEngineOff() async {
+        let preset = noFilePreset()
+        for keepRunning in [false, true] {
+            let manager = stubManager()
+            let a = SplashProfile(name: "a", model: "local/a")
+            var persisted: [SplashSettings] = []
+            let model = SplashTabModel(
+                manager: manager,
+                settings: SplashSettings(keepRunning: keepRunning, activeProfileID: a.id, profiles: [a]),
+                persist: { persisted.append($0) })
+
+            await saveProfile(model, preset, activateWhenNew: true)
+            #expect(persisted.count == 1 && persisted.last?.activeProfileID == preset.id)   // active, as before
+            #expect(persisted.last?.profiles.contains { $0.id == preset.id } == true)
+            #expect(manager.launchCount == 0 && manager.state == .stopped)   // nothing is launched
+        }
+    }
+
     // MARK: Profile delete (spec §5.2)
 
     private func tabModel(_ settings: SplashSettings) -> SplashTabModel {

@@ -183,15 +183,15 @@ final class SplashTabModel {
     /// only the toggle starts anything. Two saves leave the engine as it
     /// is: one that keeps the record where it is — a profile that stays
     /// non-active, the active profile's name or a flag — and one that moves
-    /// it onto a profile that cannot start (`startBlocker`). A preset whose
-    /// download has just begun cannot start, so it is added non-active, like
-    /// the first kind; an edit of the active profile whose model changes
-    /// onto files that are missing is the second kind — the record still
-    /// moves.
+    /// it onto a profile that cannot start (`startBlocker`): nothing is
+    /// relaunched onto such a profile. While an own child is running or
+    /// loading, a profile that cannot start is never made the active one, so
+    /// a preset whose download has just begun is added non-active. With the
+    /// engine off, crashed, stopping or external, an added profile becomes
+    /// the active one as before this plan, download or no download.
     /// `activateWhenNew` makes an added profile the active one (a preset
-    /// from the catalog) when it can start; without it, an added profile
-    /// becomes active only when none is. While an own child is running or
-    /// loading, a profile that cannot start never becomes the active one.
+    /// from the catalog); without it, an added profile becomes active only
+    /// when none is.
     func saveProfile(
         _ saved: SplashProfile,
         activateWhenNew: Bool,
@@ -202,13 +202,14 @@ final class SplashTabModel {
     ) async {
         let before = settings().activeProfile
         let isNew = !profiles.contains(where: { $0.id == saved.id })
-        let canBeStarted = canStart(
-            saved, installedVersion: installedVersion, chip: chip,
-            wiredLimitMB: wiredLimitMB, fileSizeAt: fileSizeAt)
-        // An added profile that cannot start is added non-active — with no
-        // profile active it would otherwise become the active one.
-        upsertProfile(saved, selectIfNoneActive: canBeStarted || !Self.ownChildServes(manager.state))
-        if isNew && activateWhenNew, canBeStarted { activeProfileID = saved.id }
+        // With no profile active, upsertProfile makes the saved profile the
+        // active one; activateWhenNew does the same for an added one.
+        let mayBecomeActive = !Self.ownChildServes(manager.state)
+            || canStart(
+                saved, installedVersion: installedVersion, chip: chip,
+                wiredLimitMB: wiredLimitMB, fileSizeAt: fileSizeAt)
+        upsertProfile(saved, selectIfNoneActive: mayBecomeActive)
+        if isNew && activateWhenNew, mayBecomeActive { activeProfileID = saved.id }
         let after = settings().activeProfile
         let selectionMoved = before?.id != after?.id || before?.model != after?.model
         persistAndApply()
