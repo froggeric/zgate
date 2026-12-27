@@ -256,15 +256,23 @@ struct ClaudeSetupSection: View {
             if let rule = ClaudeSetupLocalRule.rule(in: configStore.config) {
                 let vendor = configStore.config.vendors.first { $0.id == rule.targetVendorID }?.name ?? "?"
                 LabeledContent("Routing rule") {
-                    Text(verbatim: "local → \(rule.targetModel) @ \(vendor)")
+                    Text(verbatim: "local → the loaded model (\(ClaudeSetupLocalRule.activeModel(in: configStore.config) ?? "none")) @ \(vendor)")
                         .font(.callout.monospaced())
                 }
                 if ClaudeSetupLocalRule.isStale(in: configStore.config) {
-                    Text("The active splash profile is \(ClaudeSetupLocalRule.activeModel(in: configStore.config) ?? "?"); "
-                         + "the rule still points at \(rule.targetModel).")
-                        .font(.callout)
-                        .foregroundStyle(.orange)
-                    Button("Point the rule at the active profile") { syncLocalRule() }
+                    if rule.targetModel == AppConfig.loadedModelMarker {
+                        // The marker is right; the vendor is not the engine's.
+                        Text("The rule points at \(vendor), not at the local engine: local requests go there, "
+                             + "whatever model is loaded.")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text("The rule points at \(rule.targetModel), not at the loaded model: "
+                             + "a written id is served only while that one model is loaded.")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                    }
+                    Button("Point the rule at the loaded model") { syncLocalRule() }
                 }
             } else {
                 Text("No routing rule sends local to the local model: a local request would be answered "

@@ -97,6 +97,39 @@ import Testing
         #expect(custom.windows["local[1m]"] == .init(tokens: 1_000_000, source: .defaultWindow))
     }
 
+    /// Spec 2026-12-26 §4.2-4.3 and §6: the row says `local`; the route the
+    /// configurator reads names the loaded model, so the window follows the
+    /// model in the engine — what it reports while it lists the model, the
+    /// active preset when it does not — whichever profile is active.
+    @Test func theLocalContextFollowsTheLoadedModelNotTheRow() {
+        let config = ConfigStore.applyMigrations(AppConfig.makeDefault())
+        config.claudeSetup = ClaudeSetupSettings(localIDEnabled: true)
+        #expect(ClaudeSetupLocalRule.rule(in: config)?.targetModel == AppConfig.loadedModelMarker)
+        #expect(ClaudeSetupModel.Context.from(config: config, boundPorts: [:]).targets["local"]?.model
+            == "local/qwen3.8-27b")
+
+        let q4 = SplashProfile(name: "q4", model: "local/qwen4-35b-a3b",
+                               preset: SplashPresetBinding(presetID: "qwen4-35b-a3b", quant: "UD-Q8_K_XL"))
+        config.splash?.profiles.append(q4)
+        config.splash?.activeProfileID = q4.id
+        let context = ClaudeSetupModel.Context.from(config: config, boundPorts: [:])
+        #expect(context.targets["local"]?.model == "local/qwen4-35b-a3b")
+        #expect(context.targets["local"]?.isSplash == true)
+        #expect(context.splashPresetContextLength == 1_000_000)
+        // A switch leaves the row as it is; only the route moved.
+        #expect(ClaudeSetupLocalRule.rule(in: config)?.targetModel == AppConfig.loadedModelMarker)
+
+        // The window follows that route: the engine's own length while it
+        // lists the model, the active preset's when it lists nothing.
+        let clamped = SplashModelInfo(id: "local/qwen4-35b-a3b", contextLength: 131_072, vision: true, reasoningEfforts: [])
+        #expect(make(context.settings, targets: context.targets, splash: [clamped],
+                     boundPort: context.boundPort, preset: context.splashPresetContextLength)
+            .windows["local"] == .init(tokens: 131_072, source: .splash))
+        #expect(make(context.settings, targets: context.targets, splash: [],
+                     boundPort: context.boundPort, preset: context.splashPresetContextLength)
+            .windows["local[1m]"] == .init(tokens: 1_000_000, source: .preset))
+    }
+
     @Test func theServedWindowStillWinsOverThePreset() {
         // Splash up but its budget clamped the window to 131,072: what it
         // reports wins, so Claude Code compacts at the served window.
