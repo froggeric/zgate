@@ -1778,6 +1778,8 @@ git commit -m "feat(popover): pure derivations of the local model menu"
 
 **Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/MenuBarUITests 2>&1 | tail -15` → `lifecycleChipFaces` passes with the new text; the build of `StatusPopover.swift` succeeds; `** TEST SUCCEEDED **`.
 
+> **Since this plan was written.** Task 4's fix rounds gave `SplashTabModel.select` three more required arguments: `installedVersion: String?`, `chip: SplashChip?` and `wiredLimitMB: Int` (`ModelProxy/Views/SplashTabView.swift`, `func select(`). The code below shows the old two; pass what the tab's picker passes (find its call), because a start verdict computed without them is wrong. Task 6's fix round keyed the checkmark by model (`checkedModelKey(_:in:)` replaced `isChecked(_:profile:)`) and gave `largestLocalRequest` its `servedModel:` argument; the code below carries both.
+
 **Steps:**
 
 - [ ] **Step 1: Write the failing test.** In `ModelProxyTests/MenuBarUITests.swift` replace lines 335-337 with:
@@ -1829,7 +1831,9 @@ git commit -m "feat(popover): pure derivations of the local model menu"
             Button("Cancel", role: .cancel) {}
         } message: { shrink in
             Text(LocalModelMenu.windowShrinkMessage(
-                shrink, largestLocalRequest: LocalModelMenu.largestLocalRequest(in: trafficLog.entries)))
+                shrink, largestLocalRequest: LocalModelMenu.largestLocalRequest(
+                    in: trafficLog.entries,
+                    servedModel: configStore.config.splash?.activeProfile?.model)))
         }
     }
 
@@ -1844,7 +1848,8 @@ git commit -m "feat(popover): pure derivations of the local model menu"
                         ZStack {
                             Color.clear.frame(width: 12, height: 1)
                             if let profile = profiles.first(where: { $0.id == entry.id }),
-                               LocalModelMenu.isChecked(splashManager.state, profile: profile) {
+                               LocalModelMenu.checkedModelKey(splashManager.state, in: profiles)
+                                   == LocalModelMenu.modelKey(profile) {
                                 Image(systemName: "checkmark")
                             }
                         }
