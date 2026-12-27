@@ -58,6 +58,33 @@ import Testing
         #expect(LocalModelMenu.checkedModelKey(running, in: profiles) == LocalModelMenu.modelKey(first))
     }
 
+    /// An engine ZGate launched is checked by what its manager remembers it
+    /// was launched with, not by the name the state carries: its profile
+    /// renamed after the load, or deleted while its twin remains, the
+    /// model's entry is checked all the same. An adopted instance has no
+    /// remembered launch: the name is all there is, as before.
+    @Test func theCheckmarkOfAnOwnChildFollowsTheProfileItWasLaunchedWith() {
+        var renamed = preset("qwen4-35b-a3b", "UD-Q8_K_XL")
+        let nameAtLaunch = renamed.name
+        renamed.name = "renamed"
+        var twin = preset("qwen4-35b-a3b", "UD-Q8_K_XL")
+        twin.name = "spare"
+        let muse = preset("muse-glimmer-1.5-30b", "UD-Q8_K_XL")
+        let launched = LocalModelMenu.modelKey(renamed)
+        // No saved profile carries the name the state does: the remembered
+        // launch says which model runs.
+        let running = SplashState.running(profile: nameAtLaunch, since: t0, adopted: false)
+        #expect(LocalModelMenu.checkedModelKey(running, in: [renamed, muse], launchedModelKey: launched) == launched)
+        #expect(LocalModelMenu.checkedModelKey(running, in: [twin, muse], launchedModelKey: launched) == launched)
+        #expect(LocalModelMenu.checkedModelKey(.starting(profile: nameAtLaunch), in: [twin], launchedModelKey: launched)
+            == launched)
+        // Adopted: nothing is remembered, and no profile carries the name.
+        #expect(LocalModelMenu.checkedModelKey(
+            .running(profile: nameAtLaunch, since: t0, adopted: true), in: [renamed, muse]) == nil)
+        // Off: nothing is checked, whatever is remembered.
+        #expect(LocalModelMenu.checkedModelKey(.stopped, in: [twin], launchedModelKey: launched) == nil)
+    }
+
     @Test func theActionAndTheAvailabilityFollowTheEngineState() {
         #expect(LocalModelMenu.action(for: .running(profile: "p", since: t0, adopted: false)) == .recordAndRestart)
         #expect(LocalModelMenu.action(for: .running(profile: "p", since: t0, adopted: true)) == .recordOnly)

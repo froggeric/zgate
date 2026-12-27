@@ -1079,6 +1079,132 @@ import Testing
         }
     }
 
+    // MARK: The third round: the served profile is the one the engine was launched with
+
+    /// The profile an own child serves is the one the manager remembers the
+    /// engine was launched with — its id, not the name the state carries.
+    /// Renamed after the load, it is still that profile; deleted while a
+    /// profile of its model remains, that one stands in; with none left,
+    /// nothing does.
+    @Test func servedByOwnChildIsTheProfileTheEngineWasLaunchedWith() async throws {
+        let manager = stubManager()
+        let (a, _) = twoProfiles()
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a]),
+            persist: { _ in })
+        await manager.start(profile: a)
+        #expect(model.servedByOwnChild == a)
+
+        var renamed = a
+        renamed.name = "renamed"
+        model.upsertProfile(renamed, selectIfNoneActive: false)
+        #expect(model.servedByOwnChild == renamed)   // the state still names "a"
+        await manager.stop()
+        #expect(model.servedByOwnChild == nil)
+
+        let twinManager = stubManager()
+        let first = SplashProfile(name: "first", model: "local/one")
+        let second = SplashProfile(name: "second", model: "local/one")
+        let twinModel = SplashTabModel(
+            manager: twinManager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: second.id, profiles: [first, second]),
+            persist: { _ in })
+        await twinManager.start(profile: second)
+        twinModel.deleteProfile(id: second.id)
+        #expect(twinModel.servedByOwnChild == first)   // the state still names "second"
+        twinModel.deleteProfile(id: first.id)
+        #expect(twinModel.servedByOwnChild == nil)     // no profile of the launched model is left
+        await twinManager.stop()
+    }
+
+    /// The served profile was renamed after the engine loaded it, so no saved
+    /// profile carries the name the state does. With "keep running" off,
+    /// deleting it is deleting the profile the engine serves: the record
+    /// falls to the profile left and the engine follows it. Keyed on the
+    /// name, it was deleted as a profile the engine does not serve — the
+    /// record moved, and nothing restarted.
+    @Test func deletingARenamedServedProfileMovesTheRecordAndTheEngineWithIt() async throws {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
+            persist: { persisted.append($0) })
+        await manager.start(profile: a)
+
+        var renamed = a
+        renamed.name = "renamed"
+        await saveProfile(model, renamed, activateWhenNew: false)   // a rename reloads nothing
+        persisted = []
+
+        await model.deleteAndApply(renamed)
+        #expect(persisted.count == 1 && persisted.last?.activeProfile?.id == b.id)   // the record follows
+        #expect(persisted.last?.profiles.map(\.id) == [b.id])
+        #expect(manager.launchCount == 2)   // and the engine follows the record
+        try #expect(manager.state == .running(profile: "b", since: manager.stateRunningSince!, adopted: false))
+        await manager.stop()
+    }
+
+    /// The served profile is deleted among twins: the record falls to the
+    /// twin and the engine keeps running, under the deleted profile's name.
+    /// The twin deleted in turn with "keep running" off, the engine is left
+    /// on a model the record no longer names: no profile of the launched
+    /// model is left, so the record falls to the profile left — and the
+    /// engine follows it.
+    @Test func deletingTheTwinOfADeletedServedProfileMovesTheRecordAndTheEngineWithIt() async throws {
+        let manager = stubManager()
+        let first = SplashProfile(name: "first", model: "local/one")
+        let second = SplashProfile(name: "second", model: "local/one")
+        let (_, other) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(
+                keepRunning: false, activeProfileID: second.id, profiles: [first, second, other]),
+            persist: { persisted.append($0) })
+        await manager.start(profile: second)
+
+        await model.deleteAndApply(second)   // the record falls to the twin; nothing reloads
+        #expect(manager.launchCount == 1)
+        persisted = []
+
+        await model.deleteAndApply(first)
+        #expect(persisted.count == 1 && persisted.last?.activeProfile?.id == other.id)
+        #expect(persisted.last?.profiles.map(\.id) == [other.id])
+        #expect(manager.launchCount == 2)   // the engine follows the record
+        try #expect(manager.state == .running(profile: "b", since: manager.stateRunningSince!, adopted: false))
+        await manager.stop()
+    }
+
+    /// The engine serves a profile renamed after the load, and the record
+    /// names another model. Choosing the record's profile is choosing a model
+    /// the engine does not serve: the choice is saved and the engine restarts
+    /// onto it. The record stands for no model here — taken for the model
+    /// served, the choice did nothing, and Restart was the only way out.
+    @Test func choosingTheRecordsProfileWhileTheChildServesARenamedOneRestartsOntoIt() async throws {
+        for keepRunning in [false, true] {
+            let manager = stubManager()
+            let (a, b) = twoProfiles()
+            var renamed = a
+            renamed.name = "renamed"
+            var persisted: [SplashSettings] = []
+            let model = SplashTabModel(
+                manager: manager,
+                settings: SplashSettings(keepRunning: keepRunning, activeProfileID: b.id, profiles: [renamed, b]),
+                persist: { persisted.append($0) })
+            await manager.start(profile: a)   // launched under the name it had then
+            #expect(model.servedByOwnChild == renamed)
+
+            await select(model, b.id, startIfOff: true)
+            #expect(persisted.count == 1 && persisted.last?.activeProfileID == b.id)
+            #expect(manager.launchCount == 2)   // the engine follows the record
+            try #expect(manager.state == .running(profile: "b", since: manager.stateRunningSince!, adopted: false))
+            await manager.stop()
+        }
+    }
+
     /// A start in flight for another model: the record is on b, its start is
     /// parked in the update gate, and the old engine still serves a. Choosing
     /// a again is not "the model already served" — that start would still

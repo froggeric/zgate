@@ -310,17 +310,23 @@ enum LocalModelMenu {
 
     /// The checkmark sits on the model the engine is starting or running;
     /// on nothing while the engine is off. It comes back as the key
-    /// `entries` keys by: the engine names a profile, and that profile
-    /// stands for its whole model, so a renamed twin running still checks
-    /// the first profile's entry. Nil also when no profile carries the name.
+    /// `entries` keys by. An engine ZGate launched is keyed on the model its
+    /// manager remembers it was launched with (`launchedModelKey`): the
+    /// state still carries the name the profile had at the launch, and no
+    /// saved profile carries it once that profile is renamed, or is deleted
+    /// while a twin remains. An adopted instance has only that name: the
+    /// profile carrying it stands for its whole model, so a renamed twin
+    /// running still checks the first profile's entry; nil when no profile
+    /// carries the name.
     nonisolated static func checkedModelKey(
-        _ state: SplashState, in profiles: [SplashProfile]
+        _ state: SplashState, in profiles: [SplashProfile], launchedModelKey: String? = nil
     ) -> String? {
         let running: String
         switch state {
         case .starting(let name), .running(let name, _, _): running = name
         case .stopping, .stopped, .crashed: return nil
         }
+        if let launchedModelKey { return launchedModelKey }
         return profiles.first { $0.name == running }.map { modelKey($0) }
     }
 

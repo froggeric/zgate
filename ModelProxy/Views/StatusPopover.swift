@@ -469,7 +469,9 @@ struct StatusPopover: View {
                         ZStack {
                             Color.clear.frame(width: 12, height: 1)
                             if let profile = profiles.first(where: { $0.id == entry.id }),
-                               LocalModelMenu.checkedModelKey(splashManager.state, in: profiles)
+                               LocalModelMenu.checkedModelKey(
+                                   splashManager.state, in: profiles,
+                                   launchedModelKey: splashManager.launchedProfile?.modelKey)
                                    == LocalModelMenu.modelKey(profile) {
                                 Image(systemName: "checkmark")
                             }

@@ -130,12 +130,13 @@ final class SplashTabModel {
     /// the model an own child already serves, or is still loading, does
     /// nothing — no save, no reload. The key is the model, as the menu's
     /// entries are: the profile the state names, or any other profile of
-    /// that model, which is what the menu's single entry stands for. When no
-    /// saved profile carries the name the state carries — the served profile
-    /// was renamed or deleted since the engine loaded it — the record stands
-    /// for the model served. The profile id alone is no key: with the record
-    /// on another model than the one served, choosing the record's profile
-    /// restarts the engine onto it. None of the first two rules holds while
+    /// that model, which is what the menu's single entry stands for. An own
+    /// child serves the model its manager remembers it was launched with
+    /// (`servedByOwnChild`), whatever the record says: renamed or deleted
+    /// since the engine loaded it, that profile, or the profile left of its
+    /// model, is still the model already served. With the record on another
+    /// model than the one served, choosing the record's profile restarts the
+    /// engine onto it. None of the first two rules holds while
     /// a start is in flight: its launch is still to come, so a choice is
     /// saved like any other and supersedes it, re-choosing the model the old
     /// engine serves included. A choice onto a profile that cannot start
@@ -194,10 +195,21 @@ final class SplashTabModel {
         }
     }
 
-    /// The profile an own child serves — the one the state names. Nil while
-    /// no own child runs or loads.
+    /// The profile an own child serves — the one the manager remembers the
+    /// engine was launched for (`SplashManager.launchedProfile`). The state
+    /// carries a name only, and no saved profile carries it once the served
+    /// profile is renamed or deleted: the launched id still finds a renamed
+    /// profile, and the launched model finds the first profile of that model
+    /// once its own is deleted and a twin remains; with no profile of that
+    /// model left, there is none. An adopted instance keeps to the name:
+    /// ZGate did not launch it, and knows nothing else of it. Nil while no
+    /// own child runs or loads.
     var servedByOwnChild: SplashProfile? {
         guard manager.child != nil, Self.ownChildServes(manager.state) else { return nil }
+        if let launched = manager.launchedProfile {
+            if let saved = profiles.first(where: { $0.id == launched.id }) { return saved }
+            return profiles.first { LocalModelMenu.modelKey($0) == launched.modelKey }
+        }
         switch manager.state {
         case .starting(let name), .running(let name, _, _): return profiles.first { $0.name == name }
         case .stopping, .stopped, .crashed: return nil
@@ -214,14 +226,17 @@ final class SplashTabModel {
 
     /// Whether an own child serves the model `chosen` names already, so that
     /// choosing it again changes nothing: no save, no reload. The key is the
-    /// model, as the menu's entries are — the profile the state names, or
-    /// any other profile of that model. The state carries a name only: when
-    /// no saved profile carries it, the record stands for the model served.
+    /// model, as the menu's entries are. An own child is held to the model its
+    /// manager remembers it was launched with — not to the model of the
+    /// saved profile, which an edit may have moved to another, and not to
+    /// the record, which may name another model than the one served. An
+    /// adopted instance has only the name: the profile the state names, or
+    /// any other profile of that model.
     private func ownChildServesModel(of chosen: SplashProfile) -> Bool {
+        guard manager.child != nil, Self.ownChildServes(manager.state) else { return false }
         let key = LocalModelMenu.modelKey(chosen)
-        if let serving = servedByOwnChild { return LocalModelMenu.modelKey(serving) == key }
-        return manager.child != nil && Self.ownChildServes(manager.state)
-            && settings().activeProfile.map { LocalModelMenu.modelKey($0) == key } == true
+        if let launched = manager.launchedProfile { return launched.modelKey == key }
+        return servedByOwnChild.map { LocalModelMenu.modelKey($0) == key } == true
     }
 
     /// A choice recorded from another surface (the popover's model menu,
