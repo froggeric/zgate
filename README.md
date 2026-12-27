@@ -31,7 +31,7 @@ editable in Settings → Rules.
 | `sonnet` class | zcode relay `GLM-5.4` | — | same serving as opus |
 | `opus` class, weekdays 07:00–11:00 Europe/Paris | zcode relay `GLM-5.3-Flash` | — | peak twin — **disabled** by default (3× peak metering; dormant cost lever) |
 | `opus` class | zcode relay `GLM-5.4` | — | |
-| `haiku`/`sonnet` (local qwen levers) | splash `local/qwen3.8-27b` | relay `GLM-5.3-Flash` | **disabled** by default — one toggle in Settings → Rules takes that tier local (health-gated) |
+| `haiku`/`sonnet` (local qwen levers) | splash, the loaded model (the rule says `local`) | relay `GLM-5.3-Flash` | **disabled** by default — one toggle in Settings → Rules takes that tier local (health-gated) |
 | custom rule → `ZCode Off-Peak` (opt-in) | ZCode off-peak ticket plane | rule's backup | **no default rule targets it** — attach the seeded ZCode Off-Peak vendor to a rule (Settings → Rules); window open + surface enabled + `stream: true` → ticket plane, any gate closed → backup; non-streaming requests NEVER queue; no (non-off-peak) backup → 503 `off_peak_unavailable` |
 | fallback (catch-all, incl. unknown/local qwen ids) | zcode relay `GLM-5.3-Flash` | api.z.ai edge | no request is ever dropped |
 
@@ -279,6 +279,10 @@ o'clock. The exact percentage lives in the popover (and the VoiceOver
 label). Listeners start at launch.
 Optional: Settings → General → **Launch at Login** (SMAppService
 registers/unregisters the login item).
+
+### The local model behind `local`
+
+In a routing rule, a target model of `local` on the local engine means **the model loaded in the engine**, whichever row carries it (2026-12-27). Switch models from the menu-bar popover: the Splash chip is a menu of the models on disk. The loaded model follows the selection at the next request; no rule is edited and no file rewritten. During a switch or a restart, a local request fails and is retried; it is never answered on the relay. Details: [`docs/05-features/2026-12-26-local-model-binding.md`](docs/05-features/2026-12-26-local-model-binding.md).
 
 ### 4. Point Claude Code at ZGate
 

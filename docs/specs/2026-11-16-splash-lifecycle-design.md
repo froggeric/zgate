@@ -195,6 +195,8 @@ struct SplashSettings: Codable, Equatable {
 - Arg composition rule: only non-nil fields become flags; `extraArgs` appended
   verbatim last (so users can override earlier flags per splash's argparse).
 
+- **2026-12-27 (spec 2026-12-26 §4.4):** a saved selection now reaches an engine that is ZGate's own child with keep-running off too: one that moves the loaded model (an added profile becomes the active one, or the active profile's model changes) restarts it onto that profile. A profile save that does not move the loaded model restarts nothing, with keep-running on as well. An external instance is never signalled, whatever the toggle says — with keep-running on, the choice is recorded and nothing is started. See `docs/05-features/2026-12-26-local-model-binding.md`.
+
 ## 5. UI
 
 **Settings → new "Splash" tab:**

@@ -144,6 +144,7 @@ adjusts macOS `iogpu.wired_limit_mb` for the current session or persistently via
 `docs/05-features/2026-12-04-splash-model-presets-downloads-vram.md`; benchmark
 and format analysis: `docs/specs/2026-12-04-splash-presets-downloads-vram-design.md`; KV cache
 format, context window and 8-bit recommendations: `docs/05-features/2026-12-15-splash-kv-cache-context.md`.
+The local model behind `local`, the popover's model menu and the swap window: `docs/05-features/2026-12-26-local-model-binding.md`.
 
 **Key Files:**
 - `ModelProxy/Models/SplashPreset.swift` - preset catalog, HF file manifests, path & missing-file resolution

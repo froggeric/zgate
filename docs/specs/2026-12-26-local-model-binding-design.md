@@ -1,7 +1,7 @@
 # ZGate — The Loaded Local Model and the Popover Switcher — Design
 
 - **Date:** 2026-12-26
-- **Status:** draft for review — the owner approved the direction in chat on 2026-12-26; this written spec is not approved yet
+- **Status:** approved by the owner on 2026-12-27, as written and with the three §9 defaults kept
 - **Canonical:** this file, in the `zgate` repo
 - **Context docs:**
   - `docs/specs/2026-11-16-splash-lifecycle-design.md` (engine lifecycle, §4 "switching = restart")
@@ -196,3 +196,4 @@ The live check, on the owner's word for the GPU: the walkthrough of §4.8 on the
 ## Change History
 
 - 2026-12-26 — first draft.
+- 2026-12-27 — approved by the owner, as written and with the three §9 defaults kept: a request fails during a swap ZGate started; choosing a model while the engine is off starts it; migration 14 converts hand-written `local/…` ids on engine rows.

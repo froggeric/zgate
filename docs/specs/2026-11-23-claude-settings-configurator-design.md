@@ -228,6 +228,8 @@ its own window.
   10 and 11): a user who deletes the row keeps it deleted.
 - A session goes local with `/model local` or `claude --model local`.
 
+- **2026-12-27 (spec 2026-12-26 §4.3):** the `local` rule's target model is the marker `local`, never a model id. The router substitutes the loaded model when it builds its tables, so the row follows the active profile without being rewritten. The rule is stale when it carries another id or sits on another vendor, and the section says which — the vendor first, then a written id on the engine's vendor; it offers to point it at the loaded model, except that the button is disabled while no model is loaded. See `docs/05-features/2026-12-26-local-model-binding.md`.
+
 ## Data model
 
 - `AppConfig.claudeSetup: ClaudeSetupSettings?` and `AppConfig.localRuleSeeded: Bool`
