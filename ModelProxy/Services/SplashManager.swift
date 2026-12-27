@@ -98,21 +98,22 @@ final class SplashManager {
     nonisolated var isSwapping: Bool { swapFlag.isRaised }
     private let swapFlag = SwapFlag()
     /// True while a start is in flight: `start` has taken its request and
-    /// has not reached its stop or its launch yet. It parks in the
-    /// pending-update gate there, where the state still says nothing (the
-    /// old engine runs, or none does), so `.starting` and `.stopping` cannot
-    /// close the popover's model menu, and two starts parked in one gate
-    /// would both wait on the same stop grace — the second launch then
+    /// has not launched yet. It parks in the pending-update gate, where the
+    /// state still says nothing (the old engine runs, or none does), and it
+    /// stays in flight through the stop that follows: `.stopping` says a
+    /// stop is running, but no rule holds a start back there, and two starts
+    /// waiting on one stop grace would both launch — the second then
     /// overwrites `child` while the first replacement still loads. So a
-    /// start that arrives while one is in flight supersedes it: the parked
-    /// start launches `requestedProfile`, which the later start replaced.
-    /// The flag drops once the start has passed the gate: `.stopping` or
-    /// `.starting` is set before the next suspension, and the existing
-    /// rules hold from there.
+    /// start that arrives while one is in flight supersedes it: the start in
+    /// flight launches `requestedProfile`, which the later start replaced.
+    /// A stop or a quit voids that request, and the start launches nothing.
+    /// The flag drops right before the launch: `.starting`, `.stopped` or
+    /// `.crashed` is set before the next suspension, and the existing rules
+    /// hold from there.
     private(set) var startInFlight = false
     /// The profile the start in flight launches: the one it was given, until
-    /// a later start replaces it. Set and cleared only while a start is in
-    /// flight, beside `startInFlight`.
+    /// a later start replaces it or a stop or a quit voids it. Set and
+    /// cleared only while a start is in flight, beside `startInFlight`.
     private var requestedProfile: SplashProfile?
 
     /// Kill a starting engine after this much SILENCE: every new stdout/stderr
@@ -309,17 +310,28 @@ final class SplashManager {
         if applyPendingUpdate, let gate = preStartUpdateGate {
             _ = await gate()
         }
-        // The start has passed the gate: it launches the latest request. The
-        // flag drops here, and nothing suspends from here to `.stopping` or
-        // `.starting`, so no start can arrive between the two rules.
-        let latest = requestedProfile ?? profile
-        requestedProfile = nil
-        startInFlight = false
         // A start that displaces an own child is a swap (spec 2026-12-26
         // §4.7): raised before the child is signalled, so no request of the
-        // stop grace window walks to a relay backup.
+        // stop grace window walks to a relay backup. One voided while it
+        // waited in the gate signals nothing.
+        guard requestedProfile != nil else { startInFlight = false; return }
         if child != nil { swapFlag.set(true) }
+        // The start stays in flight through the stop: a start that arrives
+        // in the grace joins this one (the first rule), instead of waiting
+        // on the same grace and overwriting `child` while this replacement
+        // still loads.
         await stopChildIfAny()   // restart semantics: never two children
+        // A start that arrived while this one waited or stopped replaced the
+        // request; a stop or a quit voided it, and nothing is launched.
+        guard let latest = requestedProfile else {
+            startInFlight = false
+            swapFlag.set(false)   // nothing launches: no swap is in progress
+            return
+        }
+        requestedProfile = nil
+        // Nothing suspends from here to `.starting`, `.stopped` or
+        // `.crashed`, so no start can arrive between the two lines below.
+        startInFlight = false
         beginStart(profile: latest)
         // Direct starts resolve readiness inline; detached starts (configure,
         // sweep takeover) leave it to the background task.
@@ -329,6 +341,9 @@ final class SplashManager {
     func stop() async {
         suppressingRelaunch = true
         swapFlag.set(false)   // a deliberate stop ends the swap: the backup serves again
+        // A start in flight launches nothing: one parked in the update gate
+        // would launch its engine once the gate opened, and undo this stop.
+        requestedProfile = nil
         // Captured BEFORE the grace window: a stop of an adopted/external
         // instance (no child) must never fire the update hook.
         let hadOwnedChild = child != nil
@@ -352,6 +367,7 @@ final class SplashManager {
     /// App-quit path (spec §3.1): stop owned child, never relaunch.
     func terminateFromApp() async {
         suppressingRelaunch = true
+        requestedProfile = nil   // as stop(): a start in flight launches nothing
         swapFlag.set(false)
         await stopChildIfAny()
         adoptedTask?.cancel(); adoptedTask = nil
@@ -529,6 +545,17 @@ final class SplashManager {
         guard p === child else { return }   // stopped-then-replaced: ignore
         child = nil
         if case .starting = state { swapFlag.set(false) }   // the new child died while loading
+        // An exit while a start is in flight is no crash: it is the stop
+        // that start's own launch waits on, or a death that launch follows.
+        // The state stays `.stopping` while that start stops the engine —
+        // it must not pass through `.stopped`, where the chip blinks off and
+        // the popover's menu opens for an instant — and says `.stopped`
+        // otherwise, until the launch. With the toggle on, no relaunch is
+        // counted or scheduled beside the start already in flight.
+        guard !startInFlight else {
+            if state != .stopping { state = .stopped }
+            return
+        }
         let keepRunning = settings?.keepRunning ?? false
         guard !suppressingRelaunch, keepRunning else {
             if state != .stopped { state = .stopped }

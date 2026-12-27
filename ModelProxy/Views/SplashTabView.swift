@@ -63,7 +63,8 @@ final class SplashTabModel {
     /// (adopted takeover, backoff relaunch) never act on a stale keepRunning.
     /// Toggle-OFF stops the owned child from the VIEW (`manager.canStop`,
     /// spec §4) — saveAndApply itself never signals a child it does not
-    /// restart, and a port edit or a deleted profile reloads nothing.
+    /// restart, and a port edit, or a deleted profile the engine does not
+    /// serve (`deleteAndApply`), reloads nothing.
     func saveAndApply(followingSelection: Bool = false) async {
         guard portIsValid else { return }   // mid-edit ports never persist, rebind, or restart
         persistAndApply()
@@ -79,12 +80,29 @@ final class SplashTabModel {
         manager.applySettings(s)
     }
 
-    /// Relaunch onto the active profile when `shouldRestart` says so. A
-    /// mid-edit port never relaunches, whatever the save: the engine is
-    /// only ever rebound to a valid port.
-    private func relaunch(followingSelection: Bool) async {
-        guard portIsValid, let p = settings().activeProfile else { return }
-        guard Self.shouldRestart(manager.state, keepRunning: keepRunning, selectionMoved: followingSelection) else { return }
+    /// Relaunch onto the active profile when `shouldRestart` says so, and
+    /// when a selection meets a start in flight: the state then says
+    /// `.stopping`, which no selection restarts from, yet that start still
+    /// launches — the restart here supersedes it, so the record never names
+    /// a model the engine will not serve. A mid-edit port never relaunches,
+    /// whatever the save: the engine is only ever rebound to a valid port.
+    /// `deleted` is the profile a delete removed while an own child served
+    /// it: when the record falls to another profile of that model, the
+    /// engine serves it already and nothing reloads; when no profile is
+    /// left, the engine stops.
+    private func relaunch(followingSelection: Bool, twinOf deleted: SplashProfile? = nil) async {
+        guard portIsValid else { return }
+        guard let p = settings().activeProfile else {
+            // A delete that leaves no profile is a selection with nothing
+            // left to select: an own child that served the deleted profile
+            // stops.
+            if followingSelection, Self.ownChildServes(manager.state) { await manager.stop() }
+            return
+        }
+        if let deleted, LocalModelMenu.modelKey(p) == LocalModelMenu.modelKey(deleted) { return }
+        let asksForRestart = Self.shouldRestart(
+            manager.state, keepRunning: keepRunning, selectionMoved: followingSelection)
+        guard asksForRestart || (followingSelection && manager.startInFlight) else { return }
         // Restart covers port changes too: --port is baked into the running
         // server's argv, so a new port must rebind.
         await manager.restart(profile: p)
@@ -109,13 +127,19 @@ final class SplashTabModel {
     /// also starts an engine that is off or crashed (`startIfOff`); the tab's
     /// picker does not, and with "keep running" on the save itself already
     /// restarts such an engine, so the menu adds no second start. Choosing
-    /// the profile an own child already runs, or is still loading, does
-    /// nothing — no save, no reload. Neither does a choice onto a profile
-    /// that cannot start (`startBlocker`) while an own child is running or
-    /// loading: the record stays on the model the child serves, and the
-    /// child is not signalled. With the engine off, crashed, stopping or
-    /// external, such a choice is recorded like any other, and where a
-    /// start is asked for, the engine says why it cannot.
+    /// the model an own child already serves, or is still loading, does
+    /// nothing — no save, no reload. The key is the model, as the menu's
+    /// entries are: the profile the state names, or any other profile of
+    /// that model, which is what the menu's single entry stands for. The
+    /// profile id alone is no key: with the record on another model than the
+    /// one served, choosing the record's profile restarts the engine onto
+    /// it. Neither does a choice onto a profile that cannot start
+    /// (`startBlocker`) while an own child is running or loading, or while a
+    /// start is in flight over one: the record stays on the model the child
+    /// serves or the start will launch, and the child is not signalled. With
+    /// the engine off, crashed or external, such a choice is recorded like
+    /// any other, and where a start is asked for, the engine says why it
+    /// cannot.
     func select(
         profileID: UUID,
         startIfOff: Bool,
@@ -125,9 +149,10 @@ final class SplashTabModel {
         fileSizeAt: (String) -> Int64? = SplashPreset.defaultFileSizeAt
     ) async {
         guard portIsValid, let chosen = profiles.first(where: { $0.id == profileID }) else { return }
-        if activeProfileID == profileID, manager.child != nil,
-           Self.ownChildServes(manager.state) { return }
-        if Self.ownChildServes(manager.state),
+        if let serving = servedByOwnChild,
+           (serving.id == profileID
+            || LocalModelMenu.modelKey(serving) == LocalModelMenu.modelKey(chosen)) { return }
+        if (Self.ownChildServes(manager.state) || (manager.child != nil && manager.startInFlight)),
            !canStart(
                chosen, installedVersion: installedVersion, chip: chip,
                wiredLimitMB: wiredLimitMB, fileSizeAt: fileSizeAt) { return }
@@ -163,6 +188,16 @@ final class SplashTabModel {
         switch state {
         case .running(_, _, false), .starting: return true
         case .running, .stopped, .stopping, .crashed: return false
+        }
+    }
+
+    /// The profile an own child serves — the one the state names. Nil while
+    /// no own child runs or loads.
+    var servedByOwnChild: SplashProfile? {
+        guard manager.child != nil, Self.ownChildServes(manager.state) else { return nil }
+        switch manager.state {
+        case .starting(let name), .running(let name, _, _): return profiles.first { $0.name == name }
+        case .stopping, .stopped, .crashed: return nil
         }
     }
 
@@ -256,10 +291,29 @@ final class SplashTabModel {
 
     /// Spec §5.2: remove a profile; deleting the ACTIVE one also clears
     /// `activeProfileID` (the nil-active paths then disable Start). Deleting
-    /// the last profile is allowed. Persisting is the caller's saveAndApply.
+    /// the last profile is allowed. Persisting, and any restart, are the
+    /// caller's (`deleteAndApply`).
     func deleteProfile(id: UUID) {
         profiles.removeAll { $0.id == id }
         if activeProfileID == id { activeProfileID = nil }
+    }
+
+    /// The tab's delete confirmation (spec §5.2): the profile goes, and the
+    /// save lands. Deleting the profile an own child serves is a selection:
+    /// the record follows — the first profile left stands in, or none — and
+    /// the engine follows the record, or stops when no profile is left.
+    /// Saved as any other profile, it would leave `local` naming a model the
+    /// engine no longer serves: a 404 on every request, under a green chip.
+    /// When the record falls to another profile of the same model, the
+    /// engine serves it already and nothing reloads. A profile the engine
+    /// does not serve is deleted as before: the save lands and nothing
+    /// reloads.
+    func deleteAndApply(_ profile: SplashProfile) async {
+        let served = servedByOwnChild?.id == profile.id
+        deleteProfile(id: profile.id)
+        guard portIsValid else { return }
+        persistAndApply()
+        await relaunch(followingSelection: served, twinOf: served ? profile : nil)
     }
 
     /// Inserts or updates a profile; selects it as active when no profile is active yet.
@@ -486,6 +540,7 @@ struct SplashTabView: View {
     @State private var chipKind: SplashChip? = SplashChip.current
     @State private var installedToken: String?
     @State private var deletingProfile: SplashProfile?
+    @State private var refusedProfileID: UUID?
     @State private var wiredLimitMB: Int = 0
     @State private var fileRefreshTick: Int = 0
 
@@ -576,8 +631,7 @@ struct SplashTabView: View {
         ) {
             Button("Delete", role: .destructive) {
                 if let m = model, let profile = deletingProfile {
-                    m.deleteProfile(id: profile.id)
-                    Task { await m.saveAndApply() }
+                    Task { await m.deleteAndApply(profile) }
                 }
                 deletingProfile = nil
             }
@@ -686,13 +740,29 @@ struct SplashTabView: View {
                                 await m.select(
                                     profileID: id, startIfOff: false,
                                     installedVersion: installedToken, chip: chipKind, wiredLimitMB: wiredLimitMB)
+                                // The picker springs back on a choice the
+                                // engine could not follow: the line below
+                                // then says why.
+                                refusedProfileID = (m.portIsValid && m.activeProfileID != id) ? id : nil
                             }
                         })) {
                         ForEach(m.profiles) { p in Text(p.name).tag(p.id) }
                     }
+                    // A choice onto a profile that cannot start, made while
+                    // an engine ZGate started runs or loads: nothing is
+                    // saved, and the tab says why.
+                    if let refused = refusedProfileID.flatMap({ id in m.profiles.first(where: { $0.id == id }) }),
+                       let reason = m.startBlocker(
+                           for: refused, installedVersion: installedToken, chip: chipKind, wiredLimitMB: wiredLimitMB) {
+                        Text("\(refused.name) can’t start (\(reason)). An engine that is running or loading switches only to a profile that can start.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 activePresetStatusRows(m)
+
+                downloadStatusRows(m)
 
                 ForEach(m.profiles) { p in
                     HStack(spacing: 8) {
@@ -774,6 +844,47 @@ struct SplashTabView: View {
                 }
             }
 
+            // The active profile's files. A download in progress has its own
+            // rows (`downloadStatusRows`).
+            switch downloader.state {
+            case .idle, .completed:
+                if !missing.isEmpty {
+                    let missingBytes = missing.reduce(Int64(0)) { $0 + $1.sizeBytes }
+                    let hasDir = !(m.storage?.modelsDirectory?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(preset.name) (\(binding.quant)): \(missing.count) file(s) not downloaded yet (\(Self.byteString(missingBytes)))")
+                                .font(.callout)
+                                .foregroundStyle(.orange)
+                            Text(hasDir
+                                 ? "Target folder: \(m.storage?.modelsDirectory ?? "")"
+                                 : "Pick an external SSD or custom folder so downloads don't fill your system drive.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer()
+                        Button(hasDir ? "Download (\(Self.byteString(missingBytes)))" : "Choose Folder & Download…") {
+                            startInlineDownload(m: m, binding: binding)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+            default:
+                EmptyView()
+            }
+        }
+    }
+
+    /// The download's own rows. They follow the download, not the active
+    /// profile: a preset added while the engine runs is added without
+    /// becoming active, and its download still needs its progress, and its
+    /// Pause, Cancel, Resume and Retry. Pause and Cancel act on the
+    /// downloader; Resume and Retry on the binding it keeps.
+    @ViewBuilder
+    private func downloadStatusRows(_ m: SplashTabModel) -> some View {
+        if let binding = downloader.binding {
             switch downloader.state {
             case .preparing(let name):
                 HStack(spacing: 8) {
@@ -820,36 +931,12 @@ struct SplashTabView: View {
             case .failed(let message):
                 VStack(alignment: .leading, spacing: 4) {
                     Text(message).font(.caption).foregroundStyle(.red)
-                    if !missing.isEmpty {
-                        Button("Retry Download") {
-                            startInlineDownload(m: m, binding: binding)
-                        }
+                    Button("Retry Download") {
+                        startInlineDownload(m: m, binding: binding)
                     }
                 }
             case .idle, .completed:
-                if !missing.isEmpty {
-                    let missingBytes = missing.reduce(Int64(0)) { $0 + $1.sizeBytes }
-                    let hasDir = !(m.storage?.modelsDirectory?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(preset.name) (\(binding.quant)): \(missing.count) file(s) not downloaded yet (\(Self.byteString(missingBytes)))")
-                                .font(.callout)
-                                .foregroundStyle(.orange)
-                            Text(hasDir
-                                 ? "Target folder: \(m.storage?.modelsDirectory ?? "")"
-                                 : "Pick an external SSD or custom folder so downloads don't fill your system drive.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        Spacer()
-                        Button(hasDir ? "Download (\(Self.byteString(missingBytes)))" : "Choose Folder & Download…") {
-                            startInlineDownload(m: m, binding: binding)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
+                EmptyView()
             }
         }
     }

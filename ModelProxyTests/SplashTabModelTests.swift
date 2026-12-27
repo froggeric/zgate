@@ -846,6 +846,178 @@ import Testing
         }
     }
 
+    // MARK: The fix wave after the final review
+
+    /// Bounded wait for the stub's first stdout line: the script is
+    /// executing, so a stop sent now finds a child to park in its grace.
+    private func waitForStubUp(_ manager: SplashManager) async throws {
+        let deadline = Date().addingTimeInterval(10)
+        while !manager.log.lines.contains("stub up"), Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+
+    /// Two profiles of one model are one entry of the popover's menu: the
+    /// second is the active one and the one an own child serves. Choosing
+    /// the first is choosing that entry — the model the child already
+    /// serves — so nothing is saved and nothing reloads.
+    @Test func choosingEitherProfileOfTheModelAnOwnChildServesSavesNothing() async throws {
+        let manager = stubManager()
+        let first = SplashProfile(name: "first", model: "local/one")
+        let second = SplashProfile(name: "second", model: "local/one")
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: second.id, profiles: [first, second]),
+            persist: { persisted.append($0) })
+        await manager.start(profile: second)
+
+        await select(model, first.id, startIfOff: true)
+        #expect(persisted.isEmpty && manager.launchCount == 1)   // no save, no reload
+        #expect(model.activeProfileID == second.id)
+        try #expect(manager.state == .running(profile: "second", since: manager.stateRunningSince!, adopted: false))
+        await manager.stop()
+    }
+
+    /// The record on one model, the child on another — what a start that
+    /// outlived its choice leaves. Choosing the record's profile is choosing
+    /// a model the child does not serve: the engine restarts onto it.
+    @Test func choosingTheRecordedProfileWhileTheChildServesAnotherModelRestartsOntoIt() async throws {
+        let manager = stubManager()
+        let b = SplashProfile(name: "b", model: "m-b")
+        let c = SplashProfile(name: "c", model: "m-c")
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: c.id, profiles: [b, c]),
+            persist: { persisted.append($0) })
+        await manager.start(profile: b)
+
+        await select(model, c.id, startIfOff: false)
+        #expect(persisted.count == 1 && persisted.last?.activeProfileID == c.id)
+        #expect(manager.launchCount == 2)
+        try #expect(manager.state == .running(profile: "c", since: manager.stateRunningSince!, adopted: false))
+        await manager.stop()
+    }
+
+    /// A start in flight spans its stop grace: the state says `.stopping`,
+    /// which no selection restarts from. A picker choice made in the grace
+    /// must still reach the engine — with the toggle off the restart
+    /// supersedes the start in flight, and the engine ends on the choice,
+    /// not on the model that start was asked for. A choice onto a profile
+    /// that cannot start is refused there as well: the record would name
+    /// what no engine serves.
+    @Test func aPickerChoiceInTheStopGraceEndsOnTheChoiceWithKeepRunningOff() async throws {
+        let clock = GatedSplashClock()
+        let ignoreTerm = LockedBox(value: true)
+        let manager = SplashManager(
+            binaryPathProvider: { try! writeSplashStub(ignoreTerm: ignoreTerm.load()) },
+            clock: clock, probe: { _ in true })
+        let (a, b) = twoProfiles()
+        let c = SplashProfile(name: "c", model: "m-c")
+        let preset = noFilePreset()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b, c, preset]),
+            persist: { persisted.append($0) })
+        await manager.start(profile: a)
+        try await waitForStubUp(manager)
+        ignoreTerm.store(false)          // the engines to come obey TERM
+
+        // The first choice's start parks in its stop grace: the gated first
+        // clock sleep. The old engine ignores TERM, so it is still there.
+        let first = Task { await self.select(model, b.id, startIfOff: false) }
+        let parkedBy = Date().addingTimeInterval(5)
+        while !clock.gateParked, Date() < parkedBy {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(clock.gateParked)
+        #expect(manager.state == .stopping)
+        #expect(manager.startInFlight)   // up through the grace
+
+        await select(model, c.id, startIfOff: false)
+        #expect(persisted.count == 2 && persisted.last?.activeProfileID == c.id)
+        #expect(manager.launchCount == 1)   // nothing runs on its own
+
+        await select(model, preset.id, startIfOff: false)
+        #expect(persisted.count == 2 && model.activeProfileID == c.id)   // refused: nothing is saved
+
+        clock.openGate()
+        await first.value
+        // One replacement, launched for the later choice.
+        #expect(manager.launchCount == 2)
+        try #expect(manager.state == .running(profile: "c", since: manager.stateRunningSince!, adopted: false))
+        #expect(!manager.startInFlight)
+        await manager.stop()
+    }
+
+    /// The delete confirmation as the tab runs it, with either toggle.
+    /// Deleting the profile an own child serves is a selection: the record
+    /// falls to the first profile left, and the engine restarts onto it.
+    @Test func deletingTheProfileAnOwnChildServesMovesTheRecordAndTheEngine() async throws {
+        for keepRunning in [false, true] {
+            let manager = stubManager()
+            let (a, b) = twoProfiles()
+            var persisted: [SplashSettings] = []
+            let model = SplashTabModel(
+                manager: manager,
+                settings: SplashSettings(keepRunning: keepRunning, activeProfileID: a.id, profiles: [a, b]),
+                persist: { persisted.append($0) })
+            await manager.start(profile: a)
+
+            await model.deleteAndApply(a)
+            #expect(persisted.count == 1 && persisted.last?.activeProfile?.id == b.id)   // the record follows
+            #expect(persisted.last?.profiles.map(\.id) == [b.id])
+            #expect(manager.launchCount == 2)   // and the engine follows the record
+            try #expect(manager.state == .running(profile: "b", since: manager.stateRunningSince!, adopted: false))
+            await manager.stop()
+        }
+    }
+
+    /// No profile is left: nothing can be selected, so the engine stops —
+    /// with the toggle on too, since there is nothing left to keep running.
+    @Test func deletingTheLastProfileStopsTheEngineThatServedIt() async throws {
+        for keepRunning in [false, true] {
+            let manager = stubManager()
+            let (a, _) = twoProfiles()
+            var persisted: [SplashSettings] = []
+            let model = SplashTabModel(
+                manager: manager,
+                settings: SplashSettings(keepRunning: keepRunning, activeProfileID: a.id, profiles: [a]),
+                persist: { persisted.append($0) })
+            await manager.start(profile: a)
+
+            await model.deleteAndApply(a)
+            #expect(persisted.count == 1 && persisted.last?.profiles.isEmpty == true)
+            #expect(manager.launchCount == 1)   // nothing is launched
+            #expect(manager.state == .stopped && manager.child == nil)
+        }
+    }
+
+    /// Another profile of the same model is the record once the served one
+    /// is deleted: the engine serves that model already, so it keeps
+    /// running.
+    @Test func deletingTheServedProfileLeavesItsTwinRunning() async throws {
+        for keepRunning in [false, true] {
+            let manager = stubManager()
+            let first = SplashProfile(name: "first", model: "local/one")
+            let second = SplashProfile(name: "second", model: "local/one")
+            var persisted: [SplashSettings] = []
+            let model = SplashTabModel(
+                manager: manager,
+                settings: SplashSettings(keepRunning: keepRunning, activeProfileID: second.id, profiles: [first, second]),
+                persist: { persisted.append($0) })
+            await manager.start(profile: second)
+
+            await model.deleteAndApply(second)
+            #expect(persisted.count == 1 && persisted.last?.activeProfile?.id == first.id)
+            #expect(manager.launchCount == 1)   // never reloaded
+            try #expect(manager.state == .running(profile: "second", since: manager.stateRunningSince!, adopted: false))
+            await manager.stop()
+        }
+    }
+
     // MARK: Profile delete (spec §5.2)
 
     private func tabModel(_ settings: SplashSettings) -> SplashTabModel {

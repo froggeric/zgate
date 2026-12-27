@@ -212,6 +212,9 @@ final class SplashModelDownloader {
     static let hashChunkBytes = 4 * 1_048_576 // 4 MiB
 
     private(set) var state: State = .idle
+    /// The binding of the download last asked for: the one its rows act on —
+    /// Resume and Retry continue it, whichever profile is active.
+    private(set) var binding: SplashPresetBinding?
     private var activeTask: Task<Void, Never>?
     private let deps: Deps
 
@@ -230,6 +233,8 @@ final class SplashModelDownloader {
     /// Suspends until the download finishes, pauses, or fails.
     func download(binding: SplashPresetBinding, modelsDirectory: String?) async {
         guard !isBusy else { return }
+        // Kept for the rows that act on this download (Resume, Retry).
+        self.binding = binding
         let task = Task { [weak self] in
             guard let self else { return }
             await self.runDownload(binding: binding, modelsDirectory: modelsDirectory)

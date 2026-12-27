@@ -756,6 +756,123 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
         #expect(fires.load() == 0)
     }
 
+    // MARK: A start in flight spans its stop (fix wave on the local-model plan)
+
+    /// The stop grace belongs to the start that opened it: `startInFlight`
+    /// stays up through it, so a start that arrives there joins the first
+    /// instead of waiting on the same grace and launching a second engine
+    /// over `child`. One replacement is launched, for the later request.
+    /// The exit that grace causes is no crash either: nothing runs between
+    /// the two engines, and the state still says so — `.stopping`, not the
+    /// `.stopped` that made the chip blink off and the menu open.
+    @Test func aStartInTheStopGraceJoinsTheFirstAndLeavesOneChild() async throws {
+        let clock = GatedSplashClock()
+        let m = SplashManager(
+            binaryPathProvider: { try! writeSplashStub() }, clock: clock, probe: { _ in true })
+        await m.start(profile: SplashProfile(name: "a", model: "m"))
+        try await waitForStubStdout(m)
+
+        let first = Task { await m.start(profile: SplashProfile(name: "b", model: "m")) }
+        // The first start parks in its stop grace (the gated first clock sleep).
+        let parkedBy = Date().addingTimeInterval(5)
+        while !clock.gateParked, Date() < parkedBy {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(clock.gateParked)
+        #expect(m.state == .stopping)
+        #expect(m.isSwapping)
+        #expect(m.startInFlight)   // up through the grace, not only to it
+
+        let secondReturned = LockedBox(value: false)
+        let second = Task {
+            await m.start(profile: SplashProfile(name: "c", model: "m"))
+            secondReturned.store(true)
+        }
+        let returnedBy = Date().addingTimeInterval(5)
+        while !secondReturned.load(), Date() < returnedBy {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(secondReturned.load())   // taken at once: it joined the first
+        #expect(m.launchCount == 1)
+
+        // A obeys TERM and is gone while the grace still parks its first
+        // sleep: nothing runs, and the state has not left `.stopping`.
+        let exitedBy = Date().addingTimeInterval(5)
+        while m.child != nil, Date() < exitedBy {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(m.child == nil)
+        #expect(m.state == .stopping)   // never `.stopped` in between
+        #expect(m.isSwapping)           // and the swap window is still shut
+
+        clock.openGate()
+        await first.value
+        await second.value
+        // One replacement, launched for the later request, and tracked.
+        #expect(m.launchCount == 2)
+        try #expect(m.state == .running(profile: "c", since: m.stateRunningSince!, adopted: false))
+        #expect(m.child?.isRunning == true)
+        #expect(!m.startInFlight)
+        #expect(!m.isSwapping)
+        await m.stop()
+        #expect(m.state == .stopped)
+        #expect(m.child == nil)
+    }
+
+    /// Stop pressed while a start waits in the update gate: the stop voids
+    /// that start, which launches nothing once the gate opens. Stop is not
+    /// undone, and no swap flag is left behind.
+    @Test func aStopVoidsAStartParkedInTheGate() async throws {
+        let m = makeManager { _ in true }
+        await m.start(profile: SplashProfile(name: "a", model: "m"))
+        try await waitForStubStdout(m)
+        let gate = OneShotGate()
+        m.preStartUpdateGate = { await gate.park(); return true }
+        let parked = Task { await m.start(profile: SplashProfile(name: "b", model: "m")) }
+        let parkedBy = Date().addingTimeInterval(5)
+        while !gate.parked, Date() < parkedBy {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(gate.parked)
+        #expect(m.startInFlight)
+
+        await m.stop()
+        #expect(m.state == .stopped)
+        #expect(m.child == nil)
+        #expect(!m.isSwapping)
+
+        gate.open()
+        await parked.value
+        // Stop stands: nothing is launched once the gate opens.
+        #expect(m.launchCount == 1)
+        #expect(m.child == nil)
+        #expect(m.state == .stopped)
+        #expect(!m.startInFlight)
+        #expect(!m.isSwapping)
+    }
+
+    /// With "keep running" on, the exit a swap's stop causes is no crash
+    /// either: it is not counted, and no relaunch is scheduled beside the
+    /// start already in flight. The replacement never answers here, so the
+    /// count the swap left is the one the test reads.
+    @Test func aSwapWithKeepRunningOnCountsNoCrash() async throws {
+        let answering = LockedBox(value: true)
+        let a = SplashProfile(name: "a", model: "m")
+        let b = SplashProfile(name: "b", model: "m")
+        let m = SplashManager(
+            binaryPathProvider: { try! writeSplashStub() },
+            clock: ManualClock(), probe: { _ in answering.load() })
+        m.applySettings(SplashSettings(keepRunning: true, activeProfileID: b.id, profiles: [a, b]))
+        await m.start(profile: a)
+        #expect(m.child != nil)          // A runs: the next start displaces it
+
+        answering.store(false)          // the port goes dark: B never answers
+        await m.start(profile: b)
+        #expect(m.launchCount == 2)
+        #expect(m.state == .crashed(profile: "b", lastExit: -1, nextRetry: nil))
+        #expect(m.crashAttempts == 0)   // the restart was no crash
+    }
+
     // MARK: Test-context suppression guard (Task 7, pure predicate)
 
     @Test func shouldSuperviseAllowsPlainEnvironment() {

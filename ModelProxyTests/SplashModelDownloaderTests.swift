@@ -15,6 +15,22 @@ import Testing
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// The downloader keeps the binding of the download last asked for: the
+    /// tab's Resume and Retry follow that download, not the active profile —
+    /// a preset added while the engine runs downloads without becoming
+    /// active. A download that fails at once keeps it too.
+    @Test func keepsTheBindingOfTheDownloadLastAskedFor() async {
+        let downloader = SplashModelDownloader()
+        #expect(downloader.binding == nil)
+        let binding = SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL")
+        await downloader.download(binding: binding, modelsDirectory: nil)   // no folder: it fails at once
+        if case .failed = downloader.state {} else {
+            Issue.record("expected a failed download, got \(downloader.state)")
+        }
+        #expect(downloader.binding?.presetID == binding.presetID)
+        #expect(downloader.binding?.quant == binding.quant)
+    }
+
     @Test func downloadsVerifiesSHA256AndPromotesIntoCustomModelsDir() async throws {
         let tmp = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tmp) }
