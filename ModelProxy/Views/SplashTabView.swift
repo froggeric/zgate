@@ -66,23 +66,27 @@ final class SplashTabModel {
     /// restart, and a port edit or a deleted profile reloads nothing.
     func saveAndApply(followingSelection: Bool = false) async {
         guard portIsValid else { return }   // mid-edit ports never persist, rebind, or restart
-        await persistAndRelaunch(followingSelection: followingSelection)
+        persistAndApply()
+        await relaunch(followingSelection: followingSelection)
     }
 
-    /// The step `saveAndApply` and `saveProfile` share: persist, refresh the
-    /// manager's settings, then relaunch onto the active profile when
-    /// `shouldRestart` says so. A mid-edit port never relaunches, whatever
-    /// the save: the engine is only ever rebound to a valid port.
-    private func persistAndRelaunch(followingSelection: Bool) async {
+    /// The step `saveAndApply` and `saveProfile` share: persist, and refresh
+    /// the manager's settings.
+    private func persistAndApply() {
         let s = settings()
         persist(s)
         manager.applySettings(s)
-        // Restart covers port changes too: --port is baked into the
-        // running server's argv, so a new port must rebind.
-        if portIsValid, let p = s.activeProfile,
-           Self.shouldRestart(manager.state, keepRunning: keepRunning, selectionMoved: followingSelection) {
-            await manager.restart(profile: p)
-        }
+    }
+
+    /// Relaunch onto the active profile when `shouldRestart` says so. A
+    /// mid-edit port never relaunches, whatever the save: the engine is
+    /// only ever rebound to a valid port.
+    private func relaunch(followingSelection: Bool) async {
+        guard portIsValid, let p = settings().activeProfile else { return }
+        guard Self.shouldRestart(manager.state, keepRunning: keepRunning, selectionMoved: followingSelection) else { return }
+        // Restart covers port changes too: --port is baked into the running
+        // server's argv, so a new port must rebind.
+        await manager.restart(profile: p)
     }
 
     /// Spec 2026-12-26 §4.4: a running or loading own child follows a
@@ -102,18 +106,30 @@ final class SplashTabModel {
     /// The one way a model is chosen (spec 2026-12-26 §4.4-4.5): the profile
     /// becomes active and the choice is saved and applied. The popover's menu
     /// also starts an engine that is off or crashed (`startIfOff`); the tab's
-    /// picker does not. Choosing the model an own child already runs does
+    /// picker does not, and with "keep running" on the save itself already
+    /// restarts such an engine, so the menu adds no second start. Choosing
+    /// the profile an own child already runs, or is still loading, does
     /// nothing — no save, no reload.
     func select(profileID: UUID, startIfOff: Bool) async {
         guard portIsValid, profiles.contains(where: { $0.id == profileID }) else { return }
         if activeProfileID == profileID, manager.child != nil,
-           case .running(_, _, false) = manager.state { return }
+           Self.ownChildServes(manager.state) { return }
         activeProfileID = profileID
         await saveAndApply(followingSelection: true)
-        guard startIfOff, let p = settings().activeProfile else { return }
+        guard startIfOff, !keepRunning, let p = settings().activeProfile else { return }
         switch manager.state {
         case .stopped, .crashed: await manager.start(profile: p)
         case .starting, .stopping, .running: break
+        }
+    }
+
+    /// Whether an own child already serves the active profile — it runs it,
+    /// or it is still loading it. Choosing that profile again changes
+    /// nothing: no save, no reload.
+    nonisolated static func ownChildServes(_ state: SplashState) -> Bool {
+        switch state {
+        case .running(_, _, false), .starting: return true
+        case .running, .stopped, .stopping, .crashed: return false
         }
     }
 
@@ -125,25 +141,40 @@ final class SplashTabModel {
     }
 
     /// A profile save — an add or an edit from either sheet. It lands
-    /// whatever the port field holds, as before. The active profile is
-    /// ZGate's record of the loaded model (spec 2026-12-26 §2), so a save
-    /// that moves it is a selection: an added profile becomes the active
-    /// one, or the active profile's model changes. A running own child then
-    /// restarts onto the new loaded profile, whatever the toggle; an
-    /// external instance is never signalled; off or crashed, only the toggle
-    /// starts anything. Any other save — a profile that stays non-active,
-    /// the active profile's name or a flag — restarts nothing, as before.
+    /// whatever the port field holds, as before, and relaunches only when
+    /// it moves the loaded model (spec 2026-12-26 §2: the active profile is
+    /// ZGate's record of it): an added profile becomes the active one, or
+    /// the active profile's model changes. Such a save is a selection — a
+    /// running own child then restarts onto the new loaded profile, whatever
+    /// the toggle; an external instance is never signalled; off or crashed,
+    /// only the toggle starts anything. Two saves leave the engine as it
+    /// is: one that keeps the record where it is (a profile that stays
+    /// non-active, the active profile's name or a flag), and one that moves
+    /// it onto a profile that cannot start (`startBlocker`), as a preset
+    /// whose download has just begun — the record still moves.
     /// `activateWhenNew` makes an added profile the active one (a preset
     /// from the catalog); without it, an added profile becomes active only
     /// when none is.
-    func saveProfile(_ saved: SplashProfile, activateWhenNew: Bool) async {
+    func saveProfile(
+        _ saved: SplashProfile,
+        activateWhenNew: Bool,
+        installedVersion: String?,
+        chip: SplashChip?,
+        wiredLimitMB: Int,
+        fileSizeAt: (String) -> Int64? = SplashPreset.defaultFileSizeAt
+    ) async {
         let before = settings().activeProfile
         let isNew = !profiles.contains(where: { $0.id == saved.id })
         upsertProfile(saved)
         if isNew && activateWhenNew { activeProfileID = saved.id }
         let after = settings().activeProfile
         let selectionMoved = before?.id != after?.id || before?.model != after?.model
-        await persistAndRelaunch(followingSelection: selectionMoved)
+        persistAndApply()
+        guard selectionMoved, let movedTo = after,
+              startBlocker(
+                for: movedTo, installedVersion: installedVersion, chip: chip,
+                wiredLimitMB: wiredLimitMB, fileSizeAt: fileSizeAt) == nil else { return }
+        await relaunch(followingSelection: true)
     }
 
     /// The save step every surface shares — the Splash tab and the popover's
@@ -444,7 +475,11 @@ struct SplashTabView: View {
         .sheet(item: $editingProfile) { profile in
             SplashProfileEditorView(profile: profile, discovered: discovered) { saved in
                 if let m = model {
-                    Task { await m.saveProfile(saved, activateWhenNew: false) }
+                    Task {
+                        await m.saveProfile(
+                            saved, activateWhenNew: false,
+                            installedVersion: installedToken, chip: chipKind, wiredLimitMB: wiredLimitMB)
+                    }
                 }
                 editingProfile = nil
             }
@@ -472,7 +507,11 @@ struct SplashTabView: View {
                     s.modelsDirectory = dir
                     m.storage = s
                 }
-                Task { await m.saveProfile(saved, activateWhenNew: true) }
+                Task {
+                    await m.saveProfile(
+                        saved, activateWhenNew: true,
+                        installedVersion: installedToken, chip: chipKind, wiredLimitMB: wiredLimitMB)
+                }
                 fileRefreshTick += 1
                 if startDownload, let binding = saved.preset {
                     Task {

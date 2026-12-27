@@ -321,7 +321,7 @@ import Testing
             persist: { persisted.append($0) })
         await manager.start(profile: a)
 
-        await model.saveProfile(b, activateWhenNew: true)   // the preset sheet's add
+        await saveProfile(model,b, activateWhenNew: true)   // the preset sheet's add
         #expect(persisted.last?.activeProfileID == b.id)
         #expect(manager.launchCount == 2)
         #expect(manager.state == .running(profile: "b", since: manager.stateRunningSince!, adopted: false))
@@ -340,7 +340,7 @@ import Testing
 
         var edited = a
         edited.model = "local/other"
-        await model.saveProfile(edited, activateWhenNew: false)   // the profile editor's save
+        await saveProfile(model,edited, activateWhenNew: false)   // the profile editor's save
         #expect(persisted.last?.profiles.first?.model == "local/other")
         #expect(manager.launchCount == 2)
         #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
@@ -357,13 +357,13 @@ import Testing
             persist: { persisted.append($0) })
         await manager.start(profile: a)
 
-        await model.saveProfile(SplashProfile(name: "c", model: "local/c"), activateWhenNew: false)   // added, not active
+        await saveProfile(model,SplashProfile(name: "c", model: "local/c"), activateWhenNew: false)   // added, not active
         var edited = b
         edited.model = "local/other"                    // a non-active profile
-        await model.saveProfile(edited, activateWhenNew: false)
+        await saveProfile(model,edited, activateWhenNew: false)
         var renamed = a
         renamed.name = "renamed"                        // the active profile's name
-        await model.saveProfile(renamed, activateWhenNew: false)
+        await saveProfile(model,renamed, activateWhenNew: false)
         #expect(persisted.count == 3)                   // each save lands, as before
         #expect(manager.launchCount == 1)               // and none reloads
         #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
@@ -378,7 +378,7 @@ import Testing
         var persisted: [SplashSettings] = []
         let model = SplashTabModel(manager: manager, settings: settings, persist: { persisted.append($0) })
 
-        await model.saveProfile(b, activateWhenNew: true)
+        await saveProfile(model,b, activateWhenNew: true)
         #expect(persisted.last?.activeProfileID == b.id)
         #expect(manager.child == nil && manager.launchCount == 0)
         #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: true))
@@ -393,14 +393,14 @@ import Testing
             manager: manager,
             settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a]),
             persist: { persisted.append($0) })
-        await off.saveProfile(b, activateWhenNew: true)
+        await saveProfile(off,b, activateWhenNew: true)
         #expect(persisted.last?.activeProfileID == b.id && manager.launchCount == 0)   // recorded, not started
 
         let kept = SplashTabModel(
             manager: manager,
             settings: SplashSettings(keepRunning: true, activeProfileID: a.id, profiles: [a]),
             persist: { persisted.append($0) })
-        await kept.saveProfile(b, activateWhenNew: true)
+        await saveProfile(kept,b, activateWhenNew: true)
         #expect(manager.launchCount == 1)
         #expect(manager.state == .running(profile: "b", since: manager.stateRunningSince!, adopted: false))
         await manager.stop()
@@ -417,10 +417,122 @@ import Testing
         await manager.start(profile: a)
 
         model.port = 81   // mid-typing: parseable, invalid
-        await model.saveProfile(b, activateWhenNew: true)
+        await saveProfile(model,b, activateWhenNew: true)
         #expect(persisted.last?.activeProfileID == b.id && persisted.last?.port == 81)   // the save lands, as before
         #expect(manager.launchCount == 1)   // a mid-edit port never relaunches
         #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
+        await manager.stop()
+    }
+
+    // MARK: A profile save relaunches only onto a profile that can start (fix round 2 on Task 4)
+
+    /// `saveProfile` as the tab calls it with no binary and no chip known,
+    /// and with no preset file on disk: a custom profile can start, a
+    /// preset profile cannot.
+    private func saveProfile(_ tab: SplashTabModel, _ profile: SplashProfile, activateWhenNew: Bool) async {
+        await tab.saveProfile(
+            profile, activateWhenNew: activateWhenNew, installedVersion: nil,
+            chip: nil, wiredLimitMB: 0, fileSizeAt: { _ in nil })
+    }
+
+    /// With "keep running" on every applied change relaunches — but a
+    /// profile save that leaves the loaded model where it is is not one.
+    @Test func anyOtherProfileSaveRestartsNothingWithKeepRunningOn() async {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: true, activeProfileID: a.id, profiles: [a, b]),
+            persist: { persisted.append($0) })
+        await manager.start(profile: a)
+
+        var renamed = a
+        renamed.name = "renamed"
+        await saveProfile(model, renamed, activateWhenNew: false)
+        await saveProfile(model, SplashProfile(name: "c", model: "local/c"), activateWhenNew: false)
+        var edited = b
+        edited.model = "local/other"
+        await saveProfile(model, edited, activateWhenNew: false)
+        #expect(persisted.count == 3)
+        #expect(manager.launchCount == 1)   // never reloaded
+        #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
+
+        await manager.stop()   // the user's Stop leaves the toggle on
+        renamed.name = "renamed again"
+        await saveProfile(model, renamed, activateWhenNew: false)
+        #expect(persisted.count == 4 && manager.launchCount == 1 && manager.state == .stopped)   // and no save undoes it
+    }
+
+    /// The preset sheet's add activates the new profile and starts its
+    /// download. A save never restarts an engine onto a profile that cannot
+    /// start: the record moves, and the engine is left as it is.
+    @Test func addingAPresetThatCannotStartLeavesARunningOwnChildAlone() async {
+        for keepRunning in [false, true] {   // with the toggle on, every other save relaunches
+            let manager = stubManager()
+            let a = SplashProfile(name: "a", model: "local/a")
+            var persisted: [SplashSettings] = []
+            let model = SplashTabModel(
+                manager: manager,
+                settings: SplashSettings(keepRunning: keepRunning, activeProfileID: a.id, profiles: [a]),
+                persist: { persisted.append($0) })
+            await manager.start(profile: a)
+            let preset = SplashProfile.fromPreset(SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL"))!
+
+            await saveProfile(model, preset, activateWhenNew: true)
+            #expect(persisted.last?.activeProfileID == preset.id)   // the record moves, as before this plan
+            #expect(manager.launchCount == 1)
+            #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
+            await manager.stop()
+        }
+    }
+
+    /// With "keep running" on, the save itself restarts an off engine onto
+    /// the selection; the menu's start must not add a second one.
+    @Test func selectLaunchesAnOffEngineOnceWithKeepRunningOn() async {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: true, activeProfileID: a.id, profiles: [a, b]),
+            persist: { persisted.append($0) })
+
+        await model.select(profileID: b.id, startIfOff: true)
+        #expect(persisted.last?.activeProfileID == b.id)
+        #expect(manager.launchCount == 1)
+        #expect(manager.state == .running(profile: "b", since: manager.stateRunningSince!, adopted: false))
+        await manager.stop()
+    }
+
+    @Test func anOwnChildServesWhileItRunsOrLoads() {
+        #expect(SplashTabModel.ownChildServes(.starting(profile: "p")))
+        #expect(SplashTabModel.ownChildServes(.running(profile: "p", since: t0, adopted: false)))
+        // An external instance is not ours to wait on.
+        #expect(!SplashTabModel.ownChildServes(.running(profile: "p", since: t0, adopted: true)))
+        #expect(!SplashTabModel.ownChildServes(.stopped) && !SplashTabModel.ownChildServes(.stopping))
+        #expect(!SplashTabModel.ownChildServes(.crashed(profile: "p", lastExit: 1, nextRetry: nil)))
+    }
+
+    @Test func selectingTheProfileAnOwnChildIsStillLoadingDoesNothing() async {
+        let probe = SplashProbeSwitch()
+        let manager = SplashManager(
+            binaryPathProvider: { try writeSplashStub() }, clock: ManualSplashClock(),
+            probe: { _ in await probe.answers() })
+        let (a, b) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
+            persist: { persisted.append($0) })
+
+        let loading = Task { await manager.start(profile: a) }
+        while manager.state == .stopped { await Task.yield() }   // launched, not answering yet
+        await model.select(profileID: a.id, startIfOff: true)
+        #expect(persisted.isEmpty && manager.launchCount == 1)   // no save, no reload
+
+        await probe.startAnswering()
+        await loading.value
         await manager.stop()
     }
 
@@ -527,4 +639,12 @@ import Testing
 @MainActor struct ManualSplashClock: SplashClock {
     func now() -> Date { Date(timeIntervalSince1970: 1_700_000_000) }
     func sleep(seconds: TimeInterval) async throws {}
+}
+
+/// A probe the test switches on: an engine that is still loading answers
+/// nothing until the test says it is up.
+actor SplashProbeSwitch {
+    private var answering = false
+    func startAnswering() { answering = true }
+    func answers() -> Bool { answering }
 }
