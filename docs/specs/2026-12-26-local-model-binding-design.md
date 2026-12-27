@@ -137,7 +137,7 @@ This release makes a swap one click, so the first point is decided here: **while
 1. The session runs on `local` with Qwen 4. The popover's chip reads `splash · Qwen 4 35B-A3B (UD-Q8_K_XL)`.
 2. The owner clicks the chip. The menu lists the models on disk; Qwen 4 has a checkmark; a model that is not downloaded is greyed with the reason.
 3. He chooses Muse Glimmer. The chip reads `splash · starting · Muse Glimmer 1.5 30B` while it loads. A request in that time gets an error and is retried.
-4. The chip reads `splash · Muse Glimmer 1.5 30B`. The next request names `local` and is served by Muse. No rule was edited and no file rewritten.
+4. The chip reads `splash · Muse Glimmer 1.5 30B`. The next request names `local` and is served by Muse. The rule keeps saying `local`, and Claude Code's settings file is not rewritten.
 5. He chooses Qwen 3.8 instead. The window question appears; he confirms. The menu's last line reminds him that Settings → Clients writes the new window.
 
 ## 5. Boundary Conditions

@@ -169,6 +169,9 @@ family since 2026-11-23, so the next GLM version needs no ZGate change),
 unset or `auto*` → auto; anything unrecognized (local qwen ids) falls
 through to the terminal fallback rule.
 
+Since 2026-12-27, a target model of `local` in a routing rule means the
+model loaded in the local engine, whichever profile carries it.
+
 Recommended: the aliases with `[1m]`, each with a window of 1,000,000.
 They never change when z.ai or Anthropic ships a model, so a launch is a
 rule-target edit in ZGate and nothing else. Claude Code strips `[1m]` before
@@ -282,7 +285,7 @@ registers/unregisters the login item).
 
 ### The local model behind `local`
 
-In a routing rule, a target model of `local` on the local engine means **the model loaded in the engine**, whichever row carries it (2026-12-27). Switch models from the menu-bar popover: the Splash chip is a menu of the models on disk. The loaded model follows the selection at the next request; no rule is edited and no file rewritten. During a switch or a restart, a local request fails and is retried; it is never answered on the relay. Details: [`docs/05-features/2026-12-26-local-model-binding.md`](docs/05-features/2026-12-26-local-model-binding.md).
+In a routing rule, a target model of `local` on the local engine means **the model loaded in the engine**, whichever row carries it (2026-12-27). Switch models from the menu-bar popover: the Splash chip is a menu of the models on disk. The loaded model follows the selection at the next request; the rule keeps saying `local`, and Claude Code's settings file is not rewritten. During a switch or a restart, a local request fails and is retried; it is never answered on the relay. Details: [`docs/05-features/2026-12-26-local-model-binding.md`](docs/05-features/2026-12-26-local-model-binding.md).
 
 ### 4. Point Claude Code at ZGate
 
