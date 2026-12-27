@@ -462,28 +462,26 @@ struct StatusPopover: View {
         let profiles = configStore.config.splash?.profiles ?? []
         return Menu {
             ForEach(menuEntries) { entry in
-                Button {
-                    choose(entry)
-                } label: {
-                    HStack(spacing: 6) {
-                        ZStack {
-                            Color.clear.frame(width: 12, height: 1)
-                            if let profile = profiles.first(where: { $0.id == entry.id }),
-                               LocalModelMenu.checkedModelKey(
-                                   splashManager.state, in: profiles,
-                                   launchedModelKey: splashManager.launchedProfile?.modelKey)
-                                   == LocalModelMenu.modelKey(profile) {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                        Text(entry.title)
-                        if let reason = entry.disabledReason {
-                            Text(reason).foregroundStyle(.secondary)
-                        }
-                    }
+                // A macOS menu row is one title, one state and an enabled
+                // flag: what a label stacks around a title is never drawn.
+                // So the title carries a disabled row's reason, and the
+                // checkmark is the menu item's own state, drawn for a toggle
+                // that is on. A click turns the toggle either way, and either
+                // turn is the choice: the checked row chooses too.
+                Toggle(isOn: Binding(
+                    get: {
+                        profiles.first(where: { $0.id == entry.id }).map { profile in
+                            LocalModelMenu.checkedModelKey(
+                                splashManager.state, in: profiles,
+                                launchedModelKey: splashManager.launchedProfile?.modelKey)
+                                == LocalModelMenu.modelKey(profile)
+                        } ?? false
+                    },
+                    set: { _ in choose(entry) }
+                )) {
+                    Text(entry.menuTitle)
                 }
                 .disabled(!entry.isEnabled)
-                .help(entry.help)
             }
             Divider()
             Button("Manage models…") { openSettingsWindow() }

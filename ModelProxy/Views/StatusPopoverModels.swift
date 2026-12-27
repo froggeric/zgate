@@ -240,6 +240,12 @@ enum LocalModelMenu {
         /// Why the profile cannot start; nil when it can.
         let disabledReason: String?
         var isEnabled: Bool { disabledReason == nil }
+        /// The row's one string: the title, with the reason at its end for
+        /// an entry that cannot start. A macOS menu row is one title and one
+        /// state, so a label's second text would never be drawn.
+        var menuTitle: String {
+            disabledReason.map { "\(title) — \($0)" } ?? title
+        }
         var help: String {
             window.map { "Holds \(LocalModelMenu.count($0)) tokens" }
                 ?? "Window unknown until the engine lists the model"

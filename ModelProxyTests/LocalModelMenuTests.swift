@@ -34,6 +34,19 @@ import Testing
             .first?.help == "Window unknown until the engine lists the model")
     }
 
+    /// A macOS menu row is one title and one state: what a label stacks
+    /// around a title is never drawn. So the row's one string ends with a
+    /// disabled entry's reason, and is an enabled entry's title.
+    @Test func aDisabledEntryEndsItsTitleWithTheReason() {
+        let q4 = preset("qwen4-35b-a3b", "UD-Q8_K_XL")
+        let disabled = LocalModelMenu.entries(profiles: [q4]) { _ in "not downloaded" }.first
+        #expect(disabled?.menuTitle == "Qwen 4 35B-A3B · UD-Q8_K_XL — not downloaded")
+        #expect(disabled?.menuTitle.hasSuffix("— not downloaded") == true)
+        let enabled = LocalModelMenu.entries(profiles: [q4]) { _ in nil }.first
+        #expect(enabled?.menuTitle == enabled?.title)
+        #expect(enabled?.menuTitle == "Qwen 4 35B-A3B · UD-Q8_K_XL")
+    }
+
     @Test func theCheckmarkFollowsTheEngineState() {
         let q4 = preset("qwen4-35b-a3b", "UD-Q8_K_XL")
         let muse = preset("muse-glimmer-1.5-30b", "UD-Q8_K_XL")
