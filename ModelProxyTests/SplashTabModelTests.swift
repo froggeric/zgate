@@ -188,6 +188,7 @@ import Testing
             Issue.record("the external instance was replaced")
             return
         }
+        await manager.stop()   // stands the adopted monitor down
     }
 
     @Test func withTheEngineOffTheTabRecordsOnlyAndTheMenuStarts() async throws {
@@ -306,6 +307,121 @@ import Testing
             for: missing, installedVersion: nil, chip: nil, wiredLimitMB: 0, fileSizeAt: { _ in nil })
             == "not downloaded")
         #expect(model.startBlocker(for: custom, installedVersion: nil, chip: nil, wiredLimitMB: 0) == nil)
+    }
+
+    // MARK: A profile save that moves the loaded profile (fix round on Task 4)
+
+    @Test func addingAProfileThatBecomesActiveRestartsARunningOwnChild() async {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a]),
+            persist: { persisted.append($0) })
+        await manager.start(profile: a)
+
+        await model.saveProfile(b, activateWhenNew: true)   // the preset sheet's add
+        #expect(persisted.last?.activeProfileID == b.id)
+        #expect(manager.launchCount == 2)
+        #expect(manager.state == .running(profile: "b", since: manager.stateRunningSince!, adopted: false))
+        await manager.stop()
+    }
+
+    @Test func editingTheActiveProfilesModelRestartsARunningOwnChild() async {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
+            persist: { persisted.append($0) })
+        await manager.start(profile: a)
+
+        var edited = a
+        edited.model = "local/other"
+        await model.saveProfile(edited, activateWhenNew: false)   // the profile editor's save
+        #expect(persisted.last?.profiles.first?.model == "local/other")
+        #expect(manager.launchCount == 2)
+        #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
+        await manager.stop()
+    }
+
+    @Test func anyOtherProfileSaveRestartsNothing() async {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
+            persist: { persisted.append($0) })
+        await manager.start(profile: a)
+
+        await model.saveProfile(SplashProfile(name: "c", model: "local/c"), activateWhenNew: false)   // added, not active
+        var edited = b
+        edited.model = "local/other"                    // a non-active profile
+        await model.saveProfile(edited, activateWhenNew: false)
+        var renamed = a
+        renamed.name = "renamed"                        // the active profile's name
+        await model.saveProfile(renamed, activateWhenNew: false)
+        #expect(persisted.count == 3)                   // each save lands, as before
+        #expect(manager.launchCount == 1)               // and none reloads
+        #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
+        await manager.stop()
+    }
+
+    @Test func addingAProfileSignalsNoExternalInstance() async {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        let settings = SplashSettings(keepRunning: true, activeProfileID: a.id, profiles: [a])
+        await manager.configure(settings: settings)   // the port answers: adopted, no child
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(manager: manager, settings: settings, persist: { persisted.append($0) })
+
+        await model.saveProfile(b, activateWhenNew: true)
+        #expect(persisted.last?.activeProfileID == b.id)
+        #expect(manager.child == nil && manager.launchCount == 0)
+        #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: true))
+        await manager.stop()   // stands the adopted monitor down
+    }
+
+    @Test func aProfileSaveStartsAnOffEngineOnlyWithKeepRunningOn() async {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let off = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a]),
+            persist: { persisted.append($0) })
+        await off.saveProfile(b, activateWhenNew: true)
+        #expect(persisted.last?.activeProfileID == b.id && manager.launchCount == 0)   // recorded, not started
+
+        let kept = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: true, activeProfileID: a.id, profiles: [a]),
+            persist: { persisted.append($0) })
+        await kept.saveProfile(b, activateWhenNew: true)
+        #expect(manager.launchCount == 1)
+        #expect(manager.state == .running(profile: "b", since: manager.stateRunningSince!, adopted: false))
+        await manager.stop()
+    }
+
+    @Test func aProfileSaveLandsWithAMidEditPortAndRelaunchesNothing() async {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a]),
+            persist: { persisted.append($0) })
+        await manager.start(profile: a)
+
+        model.port = 81   // mid-typing: parseable, invalid
+        await model.saveProfile(b, activateWhenNew: true)
+        #expect(persisted.last?.activeProfileID == b.id && persisted.last?.port == 81)   // the save lands, as before
+        #expect(manager.launchCount == 1)   // a mid-edit port never relaunches
+        #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
+        await manager.stop()
     }
 
     // MARK: Profile delete (spec §5.2)

@@ -66,12 +66,20 @@ final class SplashTabModel {
     /// restart, and a port edit or a deleted profile reloads nothing.
     func saveAndApply(followingSelection: Bool = false) async {
         guard portIsValid else { return }   // mid-edit ports never persist, rebind, or restart
+        await persistAndRelaunch(followingSelection: followingSelection)
+    }
+
+    /// The step `saveAndApply` and `saveProfile` share: persist, refresh the
+    /// manager's settings, then relaunch onto the active profile when
+    /// `shouldRestart` says so. A mid-edit port never relaunches, whatever
+    /// the save: the engine is only ever rebound to a valid port.
+    private func persistAndRelaunch(followingSelection: Bool) async {
         let s = settings()
         persist(s)
         manager.applySettings(s)
         // Restart covers port changes too: --port is baked into the
         // running server's argv, so a new port must rebind.
-        if let p = s.activeProfile,
+        if portIsValid, let p = s.activeProfile,
            Self.shouldRestart(manager.state, keepRunning: keepRunning, selectionMoved: followingSelection) {
             await manager.restart(profile: p)
         }
@@ -114,6 +122,28 @@ final class SplashTabModel {
     func follow(activeProfileID: UUID?) {
         guard activeProfileID != self.activeProfileID else { return }
         self.activeProfileID = activeProfileID
+    }
+
+    /// A profile save — an add or an edit from either sheet. It lands
+    /// whatever the port field holds, as before. The active profile is
+    /// ZGate's record of the loaded model (spec 2026-12-26 §2), so a save
+    /// that moves it is a selection: an added profile becomes the active
+    /// one, or the active profile's model changes. A running own child then
+    /// restarts onto the new loaded profile, whatever the toggle; an
+    /// external instance is never signalled; off or crashed, only the toggle
+    /// starts anything. Any other save — a profile that stays non-active,
+    /// the active profile's name or a flag — restarts nothing, as before.
+    /// `activateWhenNew` makes an added profile the active one (a preset
+    /// from the catalog); without it, an added profile becomes active only
+    /// when none is.
+    func saveProfile(_ saved: SplashProfile, activateWhenNew: Bool) async {
+        let before = settings().activeProfile
+        let isNew = !profiles.contains(where: { $0.id == saved.id })
+        upsertProfile(saved)
+        if isNew && activateWhenNew { activeProfileID = saved.id }
+        let after = settings().activeProfile
+        let selectionMoved = before?.id != after?.id || before?.model != after?.model
+        await persistAndRelaunch(followingSelection: selectionMoved)
     }
 
     /// The save step every surface shares — the Splash tab and the popover's
@@ -414,9 +444,7 @@ struct SplashTabView: View {
         .sheet(item: $editingProfile) { profile in
             SplashProfileEditorView(profile: profile, discovered: discovered) { saved in
                 if let m = model {
-                    m.upsertProfile(saved)
-                    m.persistOnly()
-                    manager.applySettings(m.settings())
+                    Task { await m.saveProfile(saved, activateWhenNew: false) }
                 }
                 editingProfile = nil
             }
@@ -439,16 +467,12 @@ struct SplashTabView: View {
                 installedSplashVersion: installedToken
             ) { saved, chosenModelsDir, startDownload in
                 guard let m = model else { return }
-                let isNew = !m.profiles.contains(where: { $0.id == saved.id })
-                m.upsertProfile(saved)
-                if isNew { m.activeProfileID = saved.id }
                 if let dir = chosenModelsDir, !dir.isEmpty {
                     var s = m.storage ?? SplashStorage()
                     s.modelsDirectory = dir
                     m.storage = s
                 }
-                m.persistOnly()
-                manager.applySettings(m.settings())
+                Task { await m.saveProfile(saved, activateWhenNew: true) }
                 fileRefreshTick += 1
                 if startDownload, let binding = saved.preset {
                     Task {
