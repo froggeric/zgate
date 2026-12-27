@@ -121,6 +121,193 @@ import Testing
             == "M2 Max · fork · paperniuk/splash · unknown installed · 1.7.0-m1 available")
     }
 
+    // MARK: Choosing a model (spec 2026-12-26 §4.4-4.5)
+
+    /// A manager whose children are the stub process SplashManagerTests uses.
+    private func stubManager() -> SplashManager {
+        SplashManager(binaryPathProvider: { try writeSplashStub() }, clock: ManualSplashClock(), probe: { _ in true })
+    }
+
+    private func twoProfiles() -> (a: SplashProfile, b: SplashProfile) {
+        (SplashProfile(name: "a", model: "m-a"), SplashProfile(name: "b", model: "m-b"))
+    }
+
+    @Test func shouldRestartFollowsTheSpec() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        // An own child follows the selection, whatever the toggle says.
+        #expect(SplashTabModel.shouldRestart(
+            .running(profile: "p", since: t0, adopted: false), keepRunning: false, selectionMoved: true))
+        #expect(SplashTabModel.shouldRestart(.starting(profile: "p"), keepRunning: false, selectionMoved: true))
+        // Any other save leaves it alone with the toggle off: turning "keep
+        // running" off stops it from the view, and never reloads it first.
+        #expect(!SplashTabModel.shouldRestart(
+            .running(profile: "p", since: t0, adopted: false), keepRunning: false, selectionMoved: false))
+        #expect(!SplashTabModel.shouldRestart(.starting(profile: "p"), keepRunning: false, selectionMoved: false))
+        // An external instance is never signalled, whatever the toggle says.
+        #expect(!SplashTabModel.shouldRestart(
+            .running(profile: "p", since: t0, adopted: true), keepRunning: true, selectionMoved: true))
+        // Off, crashed or stopping: the toggle decides, as before.
+        #expect(!SplashTabModel.shouldRestart(.stopped, keepRunning: false, selectionMoved: true))
+        #expect(SplashTabModel.shouldRestart(.stopped, keepRunning: true, selectionMoved: false))
+        #expect(!SplashTabModel.shouldRestart(.crashed(profile: "p", lastExit: 1, nextRetry: nil), keepRunning: false, selectionMoved: true))
+        #expect(SplashTabModel.shouldRestart(.crashed(profile: "p", lastExit: 1, nextRetry: nil), keepRunning: true, selectionMoved: false))
+        #expect(!SplashTabModel.shouldRestart(.stopping, keepRunning: false, selectionMoved: true))
+    }
+
+    @Test func aRunningOwnChildFollowsTheSelectionWithKeepRunningOff() async throws {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
+            persist: { persisted.append($0) })
+        try await manager.start(profile: a)
+        try #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
+
+        await model.select(profileID: b.id, startIfOff: false)
+        #expect(persisted.last?.activeProfileID == b.id)
+        #expect(persisted.last?.keepRunning == false)
+        #expect(manager.state == .running(profile: "b", since: manager.stateRunningSince!, adopted: false))
+        try await manager.stop()
+    }
+
+    @Test func anExternalInstanceIsNeverSignalled() async throws {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        let settings = SplashSettings(keepRunning: true, activeProfileID: a.id, profiles: [a, b])
+        await manager.configure(settings: settings)   // the port answers: adopted, no child
+        try #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: true))
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(manager: manager, settings: settings, persist: { persisted.append($0) })
+
+        await model.select(profileID: b.id, startIfOff: true)
+        #expect(persisted.last?.activeProfileID == b.id)
+        #expect(manager.child == nil && manager.launchCount == 0)
+        guard case .running(_, _, true) = manager.state else {
+            Issue.record("the external instance was replaced")
+            return
+        }
+    }
+
+    @Test func withTheEngineOffTheTabRecordsOnlyAndTheMenuStarts() async throws {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
+            persist: { persisted.append($0) })
+
+        await model.select(profileID: b.id, startIfOff: false)
+        #expect(persisted.last?.activeProfileID == b.id)
+        #expect(manager.state == .stopped && manager.launchCount == 0)
+
+        await model.select(profileID: a.id, startIfOff: true)
+        #expect(persisted.last?.activeProfileID == a.id)
+        #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
+        try await manager.stop()
+    }
+
+    @Test func choosingTheModelAnOwnChildRunsRestartsNothing() async throws {
+        let manager = stubManager()
+        let a = SplashProfile(name: "a", model: "m-a")
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a]),
+            persist: { persisted.append($0) })
+        try await manager.start(profile: a)
+
+        await model.select(profileID: a.id, startIfOff: true)
+        #expect(manager.launchCount == 1)
+        #expect(persisted.isEmpty)
+        try await manager.stop()
+    }
+
+    @Test func aSaveThatIsNotASelectionNeverReloadsAnOwnChild() async throws {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
+            persist: { _ in })
+        try await manager.start(profile: a)
+
+        await model.saveAndApply()   // the toggle, a port edit, a deleted profile
+        #expect(manager.launchCount == 1)
+        try #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
+        try await manager.stop()
+    }
+
+    @Test func anUnknownProfileAndAMidEditPortChangeNothing() async {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
+            persist: { persisted.append($0) })
+        await model.select(profileID: UUID(), startIfOff: true)
+        #expect(model.activeProfileID == a.id && manager.launchCount == 0)
+
+        model.port = 81   // mid-typing: parseable, invalid
+        await model.select(profileID: b.id, startIfOff: true)
+        #expect(persisted.isEmpty && manager.launchCount == 0 && model.activeProfileID == a.id)
+    }
+
+    @Test func aChoiceRecordedElsewhereMovesOnlyTheActiveProfile() {
+        let manager = SplashManager(
+            binaryPathProvider: { URL(fileURLWithPath: "/nonexistent") },
+            clock: ManualSplashClock(), probe: { _ in false })
+        let (a, b) = twoProfiles()
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
+            persist: { _ in })
+        model.port = 81   // an unsaved, mid-typing edit
+        model.follow(activeProfileID: b.id)
+        #expect(model.activeProfileID == b.id)
+        #expect(model.port == 81)
+        model.follow(activeProfileID: b.id)
+        #expect(model.settings().activeProfileID == b.id)
+    }
+
+    @Test func routingIsRebuiltWhenTheLoadedModelChanges() {
+        #expect(SplashTabModel.routingFollows(before: "local/a", after: "local/b", ruleMoved: false))
+        #expect(SplashTabModel.routingFollows(before: nil, after: "local/a", ruleMoved: false))
+        #expect(SplashTabModel.routingFollows(before: "local/a", after: "local/a", ruleMoved: true))
+        #expect(!SplashTabModel.routingFollows(before: "local/a", after: "local/a", ruleMoved: false))
+    }
+
+    @Test func aSaveRebuildsTheRoutingOnlyWhenARouteMoved() {
+        let config = ConfigStore.applyMigrations(AppConfig.makeDefault())
+        let q4 = SplashProfile(name: "q4", model: "local/qwen4-35b-a3b",
+                               preset: SplashPresetBinding(presetID: "qwen4-35b-a3b", quant: "UD-Q8_K_XL"))
+        let settings = SplashSettings(keepRunning: false, activeProfileID: q4.id, profiles: [q4])
+
+        #expect(SplashTabModel.writeSettings(settings, into: config))       // the loaded model moved
+        #expect(config.splash?.activeProfileID == q4.id)
+        #expect(ClaudeSetupLocalRule.rule(in: config)?.targetModel == AppConfig.loadedModelMarker)
+        #expect(!SplashTabModel.writeSettings(settings, into: config))      // nothing moved: the same settings again
+    }
+
+    @Test func startBlockerNamesWhyAProfileCannotStart() {
+        let manager = SplashManager(
+            binaryPathProvider: { URL(fileURLWithPath: "/nonexistent") },
+            clock: ManualSplashClock(), probe: { _ in false })
+        let missing = SplashProfile.fromPreset(SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL"))!
+        let custom = SplashProfile(name: "c", model: "local/x")
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: custom.id, profiles: [missing, custom]),
+            persist: { _ in })
+        #expect(model.startBlocker(
+            for: missing, installedVersion: nil, chip: nil, wiredLimitMB: 0, fileSizeAt: { _ in nil })
+            == "not downloaded")
+        #expect(model.startBlocker(for: custom, installedVersion: nil, chip: nil, wiredLimitMB: 0) == nil)
+    }
+
     // MARK: Profile delete (spec §5.2)
 
     private func tabModel(_ settings: SplashSettings) -> SplashTabModel {

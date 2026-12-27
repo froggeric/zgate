@@ -54,22 +54,100 @@ final class SplashTabModel {
     /// submission and keeps serving the last valid configuration.
     var portIsValid: Bool { Self.portRange.contains(port) }
 
-    /// Persist; when we're supposed to run, restart onto the active profile
-    /// (spec §4: switching = restart; stopped → just record). The manager's
-    /// settings are refreshed FIRST so its supervision guards (adopted
-    /// takeover, backoff relaunch) never act on a stale keepRunning.
+    /// Persist; then relaunch onto the active profile. With "keep running" on,
+    /// every applied change relaunches, as before. With it off, only a save
+    /// that follows a selection does, and only an engine that is ZGate's own
+    /// child (spec 2026-12-26 §4.4: switching = restart; an external instance
+    /// is never signalled; off with the toggle off → just record). The
+    /// manager's settings are refreshed FIRST so its supervision guards
+    /// (adopted takeover, backoff relaunch) never act on a stale keepRunning.
     /// Toggle-OFF stops the owned child from the VIEW (`manager.canStop`,
-    /// spec §4) — saveAndApply itself never signals children.
-    func saveAndApply() async {
+    /// spec §4) — saveAndApply itself never signals a child it does not
+    /// restart, and a port edit or a deleted profile reloads nothing.
+    func saveAndApply(followingSelection: Bool = false) async {
         guard portIsValid else { return }   // mid-edit ports never persist, rebind, or restart
         let s = settings()
         persist(s)
         manager.applySettings(s)
         // Restart covers port changes too: --port is baked into the
         // running server's argv, so a new port must rebind.
-        if keepRunning, let p = s.activeProfile {
+        if let p = s.activeProfile,
+           Self.shouldRestart(manager.state, keepRunning: keepRunning, selectionMoved: followingSelection) {
             await manager.restart(profile: p)
         }
+    }
+
+    /// Spec 2026-12-26 §4.4: a running or loading own child follows a
+    /// selection, whatever the toggle says; an external instance is never
+    /// signalled, whatever the toggle says; off, crashed or stopping, the
+    /// toggle decides, as before.
+    nonisolated static func shouldRestart(
+        _ state: SplashState, keepRunning: Bool, selectionMoved: Bool
+    ) -> Bool {
+        switch state {
+        case .running(_, _, let adopted): return !adopted && (keepRunning || selectionMoved)
+        case .starting: return keepRunning || selectionMoved
+        case .stopped, .crashed, .stopping: return keepRunning
+        }
+    }
+
+    /// The one way a model is chosen (spec 2026-12-26 §4.4-4.5): the profile
+    /// becomes active and the choice is saved and applied. The popover's menu
+    /// also starts an engine that is off or crashed (`startIfOff`); the tab's
+    /// picker does not. Choosing the model an own child already runs does
+    /// nothing — no save, no reload.
+    func select(profileID: UUID, startIfOff: Bool) async {
+        guard portIsValid, profiles.contains(where: { $0.id == profileID }) else { return }
+        if activeProfileID == profileID, manager.child != nil,
+           case .running(_, _, false) = manager.state { return }
+        activeProfileID = profileID
+        await saveAndApply(followingSelection: true)
+        guard startIfOff, let p = settings().activeProfile else { return }
+        switch manager.state {
+        case .stopped, .crashed: await manager.start(profile: p)
+        case .starting, .stopping, .running: break
+        }
+    }
+
+    /// A choice recorded from another surface (the popover's model menu,
+    /// spec §5): the picker shows it; every other field, saved or not, is kept.
+    func follow(activeProfileID: UUID?) {
+        guard activeProfileID != self.activeProfileID else { return }
+        self.activeProfileID = activeProfileID
+    }
+
+    /// The save step every surface shares — the Splash tab and the popover's
+    /// menu: the settings land in the config, the `local` rule stays on the
+    /// marker, and the proxy's routing is rebuilt whenever a rule moved or
+    /// the loaded model changed. The snapshot names that model when it is
+    /// built (spec 2026-12-26 §4.2): without the rebuild it would keep sending
+    /// the previous id, and the engine would answer 404.
+    static func standardPersist(
+        configStore: ConfigStore, proxyServer: ProxyServer
+    ) -> @MainActor (SplashSettings) -> Void {
+        { cfg in
+            if writeSettings(cfg, into: configStore.config) {
+                configStore.saveAndReload(proxyServer: proxyServer)
+            } else {
+                configStore.save()
+            }
+        }
+    }
+
+    /// The body of `standardPersist`, on the config alone. Returns true when
+    /// the proxy's routing must be rebuilt: a rule moved, or the loaded model
+    /// changed.
+    static func writeSettings(_ cfg: SplashSettings, into config: AppConfig) -> Bool {
+        let before = ClaudeSetupLocalRule.activeModel(in: config)
+        config.splash = cfg
+        let ruleMoved = config.localRuleSeeded && ClaudeSetupLocalRule.sync(into: config)
+        let after = ClaudeSetupLocalRule.activeModel(in: config)
+        return routingFollows(before: before, after: after, ruleMoved: ruleMoved)
+    }
+
+    /// Whether a save must rebuild the proxy's routing.
+    nonisolated static func routingFollows(before: String?, after: String?, ruleMoved: Bool) -> Bool {
+        ruleMoved || before != after
     }
 
     /// Spec §5.2: remove a profile; deleting the ACTIVE one also clears
@@ -133,12 +211,36 @@ final class SplashTabModel {
         wiredLimitMB: Int,
         fileSizeAt: (String) -> Int64? = SplashPreset.defaultFileSizeAt
     ) -> Bool {
-        guard settings().activeProfile != nil else { return false }
-        guard activePresetMissingFiles(fileSizeAt: fileSizeAt).isEmpty else { return false }
-        let blocking = activePresetIssues(
-            installedVersion: installedVersion, chip: chip, wiredLimitMB: wiredLimitMB
-        ).contains(where: \.blocksStart)
-        return !blocking
+        guard let active = settings().activeProfile else { return false }
+        return startBlocker(
+            for: active, installedVersion: installedVersion, chip: chip,
+            wiredLimitMB: wiredLimitMB, fileSizeAt: fileSizeAt) == nil
+    }
+
+    /// Why `profile` could not be started from the tab: nil when it can. Its
+    /// preset files are missing, or the advisor's first blocking issue — the
+    /// two verdicts Start and Restart key on (spec 2026-12-26 §4.5).
+    func startBlocker(
+        for profile: SplashProfile,
+        installedVersion: String?,
+        chip: SplashChip?,
+        wiredLimitMB: Int,
+        fileSizeAt: (String) -> Int64? = SplashPreset.defaultFileSizeAt
+    ) -> String? {
+        guard profile.missingPresetFiles(storage: storage, fileSizeAt: fileSizeAt).isEmpty else {
+            return "not downloaded"
+        }
+        guard let stored = profile.preset,
+              let preset = SplashPreset.find(id: stored.presetID) else { return nil }
+        let binding = stored.applyingKVOverride(from: profile.extraArgs)
+        return SplashVRAMAdvisor.compatibilityIssues(
+            preset: preset,
+            binding: binding,
+            physicalRAMBytes: SplashVRAMAdvisor.systemMemoryBytes(),
+            wiredLimitMB: wiredLimitMB,
+            chip: chip,
+            installedSplashVersion: installedVersion)
+            .first(where: \.blocksStart)?.message
     }
 
     /// Brew execution seam for the M3+ install branch (spec §5.3). argv is
@@ -296,19 +398,18 @@ struct SplashTabView: View {
         .padding()
         .task {
             if model == nil {
-                model = SplashTabModel(manager: manager, settings: configStore.config.splash) { cfg in
-                    configStore.config.splash = cfg
-                    if configStore.config.localRuleSeeded,
-                       ClaudeSetupLocalRule.sync(into: configStore.config) {
-                        configStore.saveAndReload(proxyServer: proxyServer)
-                    } else {
-                        configStore.save()
-                    }
-                }
+                model = SplashTabModel(
+                    manager: manager, settings: configStore.config.splash,
+                    persist: SplashTabModel.standardPersist(configStore: configStore, proxyServer: proxyServer))
             }
             discovered = await SplashModelsClient().models(
                 baseURL: SplashModelsClient.endpoint(port: model?.settings().port ?? 8123))
             refreshInstallLine()
+        }
+        .onChange(of: configStore.config.splash?.activeProfileID) { _, id in
+            // A choice recorded from the popover's model menu (spec
+            // 2026-12-26 §5): the picker shows it; unsaved fields stay.
+            model?.follow(activeProfileID: id)
         }
         .sheet(item: $editingProfile) { profile in
             SplashProfileEditorView(profile: profile, discovered: discovered) { saved in
@@ -474,7 +575,7 @@ struct SplashTabView: View {
                 if !m.profiles.isEmpty {
                     Picker("Active", selection: Binding(
                         get: { m.activeProfileID ?? UUID() },
-                        set: { m.activeProfileID = $0; Task { await m.saveAndApply() } })) {
+                        set: { id in Task { await m.select(profileID: id, startIfOff: false) } })) {
                         ForEach(m.profiles) { p in Text(p.name).tag(p.id) }
                     }
                 }
@@ -726,7 +827,7 @@ struct SplashTabView: View {
         }
     }
 
-    nonisolated private static func versionToken(_ output: String) -> String? {
+    nonisolated static func versionToken(_ output: String) -> String? {
         let tokens = output.split(whereSeparator: { $0.isWhitespace })
         guard let idx = tokens.firstIndex(of: "Splash"), idx + 1 < tokens.count else {
             return tokens.first.map(String.init)
