@@ -115,6 +115,20 @@ final class SplashManager {
     /// a later start replaces it or a stop or a quit voids it. Set and
     /// cleared only while a start is in flight, beside `startInFlight`.
     private var requestedProfile: SplashProfile?
+    /// What identifies the profile an own child was launched for, as it was
+    /// at the launch (`beginStart`) — so that a load in progress counts. The
+    /// state carries a name only, and a rename or a delete among twins stops
+    /// it matching a saved profile; the id survives both, and the model key
+    /// finds a profile of the same model once the launched one is deleted.
+    /// Cleared when no own child is left: an exit, a stop, a terminate. Nil
+    /// for an adopted instance, which ZGate did not launch.
+    private(set) var launchedProfile: LaunchedProfile?
+
+    /// A profile as an own child was launched with it.
+    nonisolated struct LaunchedProfile: Equatable, Sendable {
+        let id: UUID
+        let modelKey: String
+    }
 
     /// Kill a starting engine after this much SILENCE: every new stdout/stderr
     /// line slides the deadline forward (a first start can print calibration
@@ -440,6 +454,7 @@ final class SplashManager {
             wireExitWatch(for: p, profile: profile)   // before run: no exit race
             try p.run()
             child = p
+            launchedProfile = LaunchedProfile(id: profile.id, modelKey: LocalModelMenu.modelKey(profile))
             launchCount += 1
             spawnReadinessTask(profile: profile, generation: g)
         } catch {
@@ -544,6 +559,7 @@ final class SplashManager {
     private func handleChildExit(_ p: Process, profile: SplashProfile) async {
         guard p === child else { return }   // stopped-then-replaced: ignore
         child = nil
+        launchedProfile = nil
         if case .starting = state { swapFlag.set(false) }   // the new child died while loading
         // An exit while a start is in flight is no crash: it is the stop
         // that start's own launch waits on, or a death that launch follows.
@@ -631,14 +647,18 @@ final class SplashManager {
         // Identity-guarded epilogue: erasing a replacement child here would
         // orphan it (UI .stopped + canStop false while it still serves on
         // :8000) and defeat quit-time cleanup, which consults `child`.
-        if child === p { child = nil }
+        if child === p {
+            child = nil
+            launchedProfile = nil
+        }
     }
 
     private func killChild() {
-        guard let p = child, p.isRunning else { child = nil; return }
+        guard let p = child, p.isRunning else { child = nil; launchedProfile = nil; return }
         kill(p.processIdentifier, SIGKILL)
         _ = try? p.waitUntilExit()
         child = nil
+        launchedProfile = nil
     }
 
     /// Pipes child output lines into the ring buffer (main-actor hops).

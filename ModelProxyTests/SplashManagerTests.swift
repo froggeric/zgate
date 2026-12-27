@@ -110,6 +110,66 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
         #expect(SplashBackoff.delay(attempt: 100) == 60)
     }
 
+    /// An own child is keyed on the profile it was launched with — its id and
+    /// its model key — from the launch on, so that a load in progress counts.
+    /// A stop and a quit leave no own child, and forget it; the next launch
+    /// remembers its own profile.
+    @Test func anOwnChildRemembersTheProfileItWasLaunchedWith() async throws {
+        let probe = SplashProbeSwitch()
+        let m = SplashManager(
+            binaryPathProvider: { try! writeSplashStub() },   // fresh stub per launch
+            clock: ManualClock(), probe: { _ in await probe.answers() })
+        let profile = SplashProfile(name: "p", model: "m")
+        let remembered = SplashManager.LaunchedProfile(
+            id: profile.id, modelKey: LocalModelMenu.modelKey(profile))
+        #expect(m.launchedProfile == nil)
+
+        let start = Task { await m.start(profile: profile) }
+        let loadingBy = Date().addingTimeInterval(5)
+        while m.state != .starting(profile: "p"), Date() < loadingBy {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(m.state == .starting(profile: "p"))
+        #expect(m.launchedProfile == remembered)   // a load in progress counts
+        await probe.startAnswering()
+        await start.value
+        #expect(m.state == .running(profile: "p", since: m.stateRunningSince!, adopted: false))
+        #expect(m.launchedProfile == remembered)
+        try await m.stop()
+        #expect(m.launchedProfile == nil)          // no own child is left
+
+        let other = SplashProfile(name: "q", model: "n")
+        await m.start(profile: other)
+        #expect(m.launchedProfile == .init(id: other.id, modelKey: LocalModelMenu.modelKey(other)))
+        await m.terminateFromApp()
+        #expect(m.launchedProfile == nil)
+    }
+
+    /// An own child that exits is no child to remember, and an adopted
+    /// instance — which ZGate did not launch — is remembered by nothing.
+    @Test func anExitAndAnAdoptedInstanceLeaveNoLaunchedProfile() async throws {
+        let stubURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("splash-quickexit-\(UUID().uuidString).sh")
+        try #"""
+        #!/bin/sh
+        echo "dying"
+        """#.write(to: stubURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stubURL.path)
+        let m = SplashManager(binaryPathProvider: { stubURL }, clock: ManualClock(), probe: { _ in false })
+        await m.start(profile: SplashProfile(name: "p", model: "m"))   // returns once the readiness watch gives up
+        #expect(m.state == .stopped)
+        #expect(m.child == nil)
+        #expect(m.launchedProfile == nil)
+
+        let adopted = makeManager { _ in true }
+        let saved = SplashProfile(name: "p", model: "m")
+        await adopted.configure(settings: SplashSettings(
+            keepRunning: true, activeProfileID: saved.id, profiles: [saved]))
+        #expect(adopted.state == .running(profile: "p", since: adopted.stateRunningSince!, adopted: true))
+        #expect(adopted.launchedProfile == nil)
+        await adopted.stop()
+    }
+
     @Test func startReachesRunningAndPipesStdout() async throws {
         let m = makeManager { _ in true }
         try await m.start(profile: SplashProfile(name: "p", model: "m"))
