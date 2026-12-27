@@ -1,0 +1,109 @@
+import Foundation
+import Testing
+@testable import ZGate
+
+/// Spec 2026-12-26 §4.5-4.6: what the popover's model menu derives.
+@Suite @MainActor struct LocalModelMenuTests {
+
+    private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+    private func preset(_ id: String, _ quant: String) -> SplashProfile {
+        SplashProfile.fromPreset(SplashPresetBinding(presetID: id, quant: quant))!
+    }
+
+    @Test func entriesAreOnePerModelAndStandForTheFirstProfile() {
+        let q4 = preset("qwen4-35b-a3b", "UD-Q8_K_XL")
+        let twin = preset("qwen4-35b-a3b", "UD-Q8_K_XL")      // the owner's duplicate profile
+        let smaller = preset("qwen4-35b-a3b", "UD-Q4_K_XL")
+        let custom = SplashProfile(name: "mine", model: "/models/mine.gguf")
+        let entries = LocalModelMenu.entries(profiles: [q4, twin, custom, smaller]) { _ in nil }
+        #expect(entries.map(\.id) == [q4.id, custom.id, smaller.id])
+        #expect(entries.map(\.title) == [
+            "Qwen 4 35B-A3B · UD-Q8_K_XL", "mine", "Qwen 4 35B-A3B · UD-Q4_K_XL"])
+        #expect(entries.map(\.window) == [1_000_000, nil, 1_000_000])
+        #expect(entries.allSatisfy { $0.isEnabled })
+    }
+
+    @Test func aDisabledEntryNamesItsReason() {
+        let q4 = preset("qwen4-35b-a3b", "UD-Q8_K_XL")
+        let entry = LocalModelMenu.entries(profiles: [q4]) { _ in "not downloaded" }.first
+        #expect(entry?.disabledReason == "not downloaded")
+        #expect(entry?.isEnabled == false)
+        #expect(entry?.help == "Holds 1,000,000 tokens")
+        #expect(LocalModelMenu.entries(profiles: [SplashProfile(name: "c", model: "local/x")]) { _ in nil }
+            .first?.help == "Window unknown until the engine lists the model")
+    }
+
+    @Test func theCheckmarkFollowsTheEngineState() {
+        let q4 = preset("qwen4-35b-a3b", "UD-Q8_K_XL")
+        let muse = preset("muse-glimmer-1.5-30b", "UD-Q8_K_XL")
+        #expect(LocalModelMenu.isChecked(.starting(profile: q4.name), profile: q4))
+        #expect(LocalModelMenu.isChecked(.running(profile: q4.name, since: t0, adopted: true), profile: q4))
+        #expect(!LocalModelMenu.isChecked(.running(profile: q4.name, since: t0, adopted: false), profile: muse))
+        let off: [SplashState] = [.stopped, .stopping, .crashed(profile: q4.name, lastExit: 1, nextRetry: nil)]
+        for state in off { #expect(!LocalModelMenu.isChecked(state, profile: q4)) }
+    }
+
+    @Test func theActionAndTheAvailabilityFollowTheEngineState() {
+        #expect(LocalModelMenu.action(for: .running(profile: "p", since: t0, adopted: false)) == .recordAndRestart)
+        #expect(LocalModelMenu.action(for: .running(profile: "p", since: t0, adopted: true)) == .recordOnly)
+        #expect(LocalModelMenu.action(for: .stopped) == .recordAndStart)
+        #expect(LocalModelMenu.action(for: .crashed(profile: "p", lastExit: 1, nextRetry: nil)) == .recordAndStart)
+        #expect(LocalModelMenu.action(for: .starting(profile: "p")) == .none)
+        #expect(LocalModelMenu.action(for: .stopping) == .none)
+        #expect(!LocalModelMenu.isAvailable(.starting(profile: "p")) && !LocalModelMenu.isAvailable(.stopping))
+        #expect(LocalModelMenu.isAvailable(.stopped))
+        #expect(LocalModelMenu.isAvailable(.running(profile: "p", since: t0, adopted: true)))
+    }
+
+    @Test func theWindowQuestionIsAskedOnlyForAKnownShrink() {
+        let big = preset("qwen4-35b-a3b", "UD-Q8_K_XL")
+        let small = preset("qwen3.8-27b", "UD-Q8_K_XL")
+        let custom = SplashProfile(name: "mine", model: "/models/mine.gguf")
+        #expect(LocalModelMenu.windowShrink(chosen: small, loaded: big, loadedWindow: nil)?.chosen == 262_144)
+        #expect(LocalModelMenu.windowShrink(chosen: big, loaded: small, loadedWindow: nil) == nil)    // grows
+        #expect(LocalModelMenu.windowShrink(chosen: big, loaded: big, loadedWindow: nil) == nil)      // same
+        #expect(LocalModelMenu.windowShrink(chosen: custom, loaded: big, loadedWindow: nil) == nil)   // chosen unknown
+        #expect(LocalModelMenu.windowShrink(chosen: small, loaded: custom, loadedWindow: nil) == nil) // loaded unknown
+        #expect(LocalModelMenu.windowShrink(chosen: big, loaded: custom, loadedWindow: 2_000_000)?.loaded == 2_000_000)
+    }
+
+    @Test func theWindowMessageNamesBothWindowsAndTheLargestRequest() {
+        let big = preset("qwen4-35b-a3b", "UD-Q8_K_XL")
+        let small = preset("qwen3.8-27b", "UD-Q8_K_XL")
+        let shrink = LocalModelMenu.windowShrink(chosen: small, loaded: big, loadedWindow: nil)!
+        #expect(LocalModelMenu.windowShrinkMessage(shrink, largestLocalRequest: nil)
+            == "Qwen 3.8 27B · UD-Q8_K_XL holds 262,144 tokens; Qwen 4 35B-A3B · UD-Q8_K_XL holds 1,000,000 tokens. "
+            + "A session above 262,144 tokens fails on local until it is compacted or you switch back.")
+        #expect(LocalModelMenu.windowShrinkMessage(shrink, largestLocalRequest: 312_000).hasSuffix(
+            " Your largest recent local request was 312,000 tokens."))
+    }
+
+    @Test func theLargestLocalRequestCountsOnlyWhatTheEngineServed() {
+        func entry(_ target: String?, _ tokens: Int?) -> TrafficEntry {
+            TrafficEntry(
+                model: "local",
+                routeType: target.map { TrafficEntry.RouteType.mapped(targetModel: $0) } ?? TrafficEntry.RouteType.passthrough,
+                requestKind: .generation, httpStatus: 200, inputTokens: tokens)
+        }
+        let entries = [
+            entry("local/qwen4-35b-a3b", 120_000), entry("local/qwen4-35b-a3b", 90_000),
+            entry("GLM-5.3-Flash", 400_000),                     // the relay backup served this one
+            entry("local/qwen4-35b-a3b", nil), entry(nil, 50_000),
+        ]
+        #expect(LocalModelMenu.largestLocalRequest(in: entries) == 120_000)
+        #expect(LocalModelMenu.largestLocalRequest(in: []) == nil)
+        #expect(LocalModelMenu.largestLocalRequest(in: [entry("GLM-5.3-Flash", 400_000)]) == nil)
+    }
+
+    @Test func theLoadedWindowPrefersWhatTheEngineReports() {
+        let custom = SplashProfile(name: "mine", model: "/models/mine.gguf")
+        let q4 = preset("qwen4-35b-a3b", "UD-Q8_K_XL")
+        #expect(LocalModelMenu.loadedWindow(profile: nil, engineModels: []) == nil)
+        #expect(LocalModelMenu.loadedWindow(profile: custom, engineModels: []) == nil)      // unknown: no question
+        #expect(LocalModelMenu.loadedWindow(profile: q4, engineModels: []) == 1_000_000)     // the preset's
+        let clamped = [SplashModelInfo(id: q4.model, contextLength: 131_072, vision: true, reasoningEfforts: [])]
+        #expect(LocalModelMenu.loadedWindow(profile: q4, engineModels: clamped) == 131_072)  // the engine's
+        #expect(LocalModelMenu.loadedWindow(profile: custom, engineModels: clamped) == nil)
+    }
+}

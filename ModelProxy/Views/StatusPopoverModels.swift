@@ -221,3 +221,146 @@ enum SplashLifecycleChip: Equatable, Sendable {
         }
     }
 }
+
+// MARK: - Local model menu (spec 2026-12-26, testable)
+
+/// The popover's model menu, derived (spec 2026-12-26 §4.5-4.6): one entry
+/// per model, ready or disabled with its reason; the checkmark and the
+/// action per engine state; the window question asked before a switch to a
+/// smaller context. Pure — the view renders what this returns and nothing else.
+enum LocalModelMenu {
+
+    struct Entry: Identifiable, Equatable, Sendable {
+        /// The profile this entry stands for.
+        let id: UUID
+        let title: String
+        /// The preset's context window; nil for a custom profile.
+        let window: Int?
+        /// Why the profile cannot start; nil when it can.
+        let disabledReason: String?
+        var isEnabled: Bool { disabledReason == nil }
+        var help: String {
+            window.map { "Holds \(LocalModelMenu.count($0)) tokens" }
+                ?? "Window unknown until the engine lists the model"
+        }
+    }
+
+    enum Action: Equatable, Sendable {
+        case none, recordAndRestart, recordOnly, recordAndStart
+    }
+
+    /// A switch that shrinks the window `local` gives a session.
+    struct WindowShrink: Equatable, Sendable {
+        let profileID: UUID
+        let chosenName: String
+        let chosen: Int
+        let loadedName: String
+        let loaded: Int
+    }
+
+    /// Two profiles are one model when their preset and quant match or, for
+    /// custom profiles, when their model path matches.
+    nonisolated static func modelKey(_ profile: SplashProfile) -> String {
+        if let binding = profile.preset { return "preset:\(binding.presetID)|\(binding.quant)" }
+        return "custom:\(profile.model)"
+    }
+
+    /// The profile's name and quant: `Qwen 4 35B-A3B · UD-Q8_K_XL`.
+    nonisolated static func title(_ profile: SplashProfile) -> String {
+        guard let binding = profile.preset,
+              let preset = SplashPreset.find(id: binding.presetID) else { return profile.name }
+        return "\(preset.name) · \(binding.quant)"
+    }
+
+    nonisolated static func window(_ profile: SplashProfile) -> Int? {
+        profile.preset.flatMap { SplashPreset.find(id: $0.presetID)?.contextLength }
+    }
+
+    /// One entry per model, in profile order; the first profile of a model
+    /// stands for it. `startBlocker` is the Splash tab's own verdict.
+    nonisolated static func entries(
+        profiles: [SplashProfile], startBlocker: (SplashProfile) -> String?
+    ) -> [Entry] {
+        var seen: Set<String> = []
+        return profiles.compactMap { profile in
+            guard seen.insert(modelKey(profile)).inserted else { return nil }
+            return Entry(
+                id: profile.id, title: title(profile), window: window(profile),
+                disabledReason: startBlocker(profile))
+        }
+    }
+
+    /// The menu is closed while a start or a stop is running.
+    nonisolated static func isAvailable(_ state: SplashState) -> Bool {
+        action(for: state) != .none
+    }
+
+    /// What choosing a model does in each engine state (spec §4.5).
+    nonisolated static func action(for state: SplashState) -> Action {
+        switch state {
+        case .starting, .stopping: return .none
+        case .running(_, _, true): return .recordOnly
+        case .running: return .recordAndRestart
+        case .crashed, .stopped: return .recordAndStart
+        }
+    }
+
+    /// The checkmark sits on the model the engine is starting or running;
+    /// on nothing while the engine is off.
+    nonisolated static func isChecked(_ state: SplashState, profile: SplashProfile) -> Bool {
+        switch state {
+        case .starting(let name), .running(let name, _, _): return name == profile.name
+        case .stopping, .stopped, .crashed: return false
+        }
+    }
+
+    /// The question asked before a switch that shrinks the window (spec
+    /// §4.6): nil when either window is unknown or the window does not shrink.
+    nonisolated static func windowShrink(
+        chosen: SplashProfile, loaded: SplashProfile, loadedWindow: Int?
+    ) -> WindowShrink? {
+        // No window from the engine: the loaded preset's own, as `loadedWindow` gives it.
+        let loadedWindow = loadedWindow ?? window(loaded)
+        guard let chosenWindow = window(chosen), let loadedWindow, loadedWindow > chosenWindow else {
+            return nil
+        }
+        return WindowShrink(
+            profileID: chosen.id, chosenName: title(chosen), chosen: chosenWindow,
+            loadedName: title(loaded), loaded: loadedWindow)
+    }
+
+    /// The loaded model's window: what the engine reports, else the preset's.
+    nonisolated static func loadedWindow(
+        profile: SplashProfile?, engineModels: [SplashModelInfo]
+    ) -> Int? {
+        guard let profile else { return nil }
+        return engineModels.first { $0.id == profile.model }?.contextLength ?? window(profile)
+    }
+
+    nonisolated static func windowShrinkMessage(
+        _ shrink: WindowShrink, largestLocalRequest: Int?
+    ) -> String {
+        var text = "\(shrink.chosenName) holds \(count(shrink.chosen)) tokens; "
+            + "\(shrink.loadedName) holds \(count(shrink.loaded)) tokens. "
+            + "A session above \(count(shrink.chosen)) tokens fails on local until it is compacted or you switch back."
+        if let largestLocalRequest {
+            text += " Your largest recent local request was \(count(largestLocalRequest)) tokens."
+        }
+        return text
+    }
+
+    /// The largest request the traffic ring shows as served by the engine
+    /// (a `local/…` target), in tokens.
+    nonisolated static func largestLocalRequest(in entries: [TrafficEntry]) -> Int? {
+        entries.compactMap { entry -> Int? in
+            guard case .mapped(let target) = entry.routeType, target.hasPrefix("local/"),
+                  let tokens = entry.inputTokens else { return nil }
+            return tokens
+        }.max()
+    }
+
+    /// 262,144 — grouped as the app's English text writes it, whatever the locale.
+    nonisolated static func count(_ tokens: Int) -> String {
+        tokens.formatted(.number.locale(Locale(identifier: "en_US")))
+    }
+}
