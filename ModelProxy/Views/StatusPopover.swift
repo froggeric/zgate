@@ -494,7 +494,8 @@ struct StatusPopover: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .disabled(!LocalModelMenu.isAvailable(splashManager.state))
+        .disabled(!LocalModelMenu.isAvailable(
+            splashManager.state, startInFlight: splashManager.startInFlight))
         .help("Choose the local model")
     }
 
@@ -525,6 +526,9 @@ struct StatusPopover: View {
         let binary = SplashManager.resolvedBinaryPath(override: settings?.binaryPathOverride)
         let installed = await SplashInstaller.installedVersion(binaryPath: binary)
             .flatMap(SplashTabView.versionToken)
+        // Each await is followed by a cancellation check: a refresh that a
+        // newer state superseded writes nothing after it.
+        guard !Task.isCancelled else { return }
         let verdicts = SplashTabModel(manager: splashManager, settings: settings, persist: { _ in })
         installedVersion = installed
         wiredLimitMB = WiredLimitService.liveWiredLimitMB()
@@ -533,8 +537,10 @@ struct StatusPopover: View {
                 for: profile, installedVersion: installed, chip: SplashChip.current,
                 wiredLimitMB: wiredLimitMB)
         }
-        engineModels = await SplashModelsClient().models(
+        let models = await SplashModelsClient().models(
             baseURL: SplashModelsClient.endpoint(port: settings?.port ?? 8123))
+        guard !Task.isCancelled else { return }
+        engineModels = models
     }
 
     /// Choosing a model: the window question first when the switch shrinks a

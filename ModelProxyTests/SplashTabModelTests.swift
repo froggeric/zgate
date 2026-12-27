@@ -172,6 +172,56 @@ import Testing
         try await manager.stop()
     }
 
+    /// A start in flight is parked in the pending-update gate, where no state
+    /// says so yet: the old engine still runs. A choice made there is closed
+    /// as `.starting` closes the popover's menu — nothing is saved, nothing
+    /// is signalled — because its restart would be refused, and the saved
+    /// record would name a model the parked start does not launch.
+    @Test func aChoiceDuringAStartInFlightSavesAndSignalsNothing() async throws {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        let c = SplashProfile(name: "c", model: "m-c")
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b, c]),
+            persist: { persisted.append($0) })
+        try await manager.start(profile: a)
+        let runningA = SplashState.running(profile: "a", since: manager.stateRunningSince!, adopted: false)
+        try #expect(manager.state == runningA)
+
+        // The gate parks the first choice's start only: a second one that
+        // entered it would have to be released for this test to end.
+        let gate = OneShotGate()
+        var gateCalls = 0
+        manager.preStartUpdateGate = {
+            gateCalls += 1
+            if gateCalls == 1 { await gate.park() }
+            return true
+        }
+        let first = Task { await self.select(model, b.id, startIfOff: false) }
+        let parkedBy = Date().addingTimeInterval(5)
+        while !gate.parked, Date() < parkedBy {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(gate.parked)
+        #expect(manager.startInFlight)   // visible before the gate, while no state says so
+        try #expect(manager.state == runningA)
+
+        await select(model, c.id, startIfOff: false)
+        #expect(persisted.count == 1)   // only the first choice's save
+        #expect(persisted.last?.activeProfileID == b.id)
+        #expect(model.activeProfileID == b.id)
+        #expect(manager.launchCount == 1)
+        try #expect(manager.state == runningA)   // nothing signalled
+
+        gate.open()
+        await first.value
+        try #expect(manager.state == .running(profile: "b", since: manager.stateRunningSince!, adopted: false))
+        #expect(manager.launchCount == 2)
+        try await manager.stop()
+    }
+
     @Test func anExternalInstanceIsNeverSignalled() async throws {
         let manager = stubManager()
         let (a, b) = twoProfiles()

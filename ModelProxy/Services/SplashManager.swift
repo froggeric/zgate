@@ -97,6 +97,17 @@ final class SplashManager {
     /// the main actor.
     nonisolated var isSwapping: Bool { swapFlag.isRaised }
     private let swapFlag = SwapFlag()
+    /// True while a start is in flight: `start` has taken its request and
+    /// has not reached its stop or its launch yet. It parks in the
+    /// pending-update gate there, where the state still says nothing (the
+    /// old engine runs, or none does), so `.starting` and `.stopping` cannot
+    /// close the Splash tab's choices or the popover's model menu, and two
+    /// starts parked in one gate would both wait on the same stop grace —
+    /// the second launch then overwrites `child` while the first replacement
+    /// still loads. A second start is refused while it is raised. It drops
+    /// once the start has passed the gate: `.stopping` or `.starting` is set
+    /// before the next suspension, and the existing rules hold from there.
+    private(set) var startInFlight = false
 
     /// Kill a starting engine after this much SILENCE: every new stdout/stderr
     /// line slides the deadline forward (a first start can print calibration
@@ -275,12 +286,25 @@ final class SplashManager {
     // MARK: Start / stop
 
     func start(profile: SplashProfile, applyPendingUpdate: Bool = true) async {
+        // One start at a time: the one in flight is parked in the gate below.
+        // A second would wait on the same stop grace, and its launch would
+        // overwrite `child` while the first replacement still loads
+        // (see `startInFlight`).
+        guard !startInFlight else {
+            log.append("start of \(profile.name) refused: another start is in flight")
+            return
+        }
+        startInFlight = true
         // Pending-update gate (spec §3.4): apply before spawning when this
         // start allows it. The gate returns true whatever happened to the
         // apply — a failed update never blocks a start.
         if applyPendingUpdate, let gate = preStartUpdateGate {
             _ = await gate()
         }
+        // The start has passed the gate. Nothing suspends from here to
+        // `.stopping` or `.starting`, so no gap opens between the flag and
+        // the state that says the same.
+        startInFlight = false
         // A start that displaces an own child is a swap (spec 2026-12-26
         // §4.7): raised before the child is signalled, so no request of the
         // stop grace window walks to a relay backup.

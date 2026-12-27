@@ -623,6 +623,63 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
         try await m.stop()
     }
 
+    /// A start parked in the gate is in flight, and no state says so: the
+    /// old engine still runs. A second start is refused while the first is
+    /// parked. Both would wait on the same stop grace, and the second launch
+    /// would overwrite `child` while the first replacement still loaded. The
+    /// flag drops once the start has passed the gate.
+    @Test func aSecondStartIsRefusedWhileOneIsParkedInTheGate() async throws {
+        let m = makeManager { _ in true }
+        try await m.start(profile: SplashProfile(name: "a", model: "m"))
+        try await waitForStubStdout(m)
+        let runningA = SplashState.running(profile: "a", since: m.stateRunningSince!, adopted: false)
+        #expect(!m.startInFlight)
+        // The gate parks the first start only: a second one that entered it
+        // would have to be released for this test to end.
+        let gate = OneShotGate()
+        var gateCalls = 0
+        m.preStartUpdateGate = {
+            gateCalls += 1
+            if gateCalls == 1 { await gate.park() }
+            return true
+        }
+        let first = Task { await m.start(profile: SplashProfile(name: "b", model: "m")) }
+        let parkedBy = Date().addingTimeInterval(5)
+        while !gate.parked, Date() < parkedBy {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(gate.parked)
+        // Visible before the gate, while no state says so.
+        #expect(m.startInFlight)
+        #expect(m.state == runningA)
+
+        let secondReturned = LockedBox(value: false)
+        let second = Task {
+            await m.start(profile: SplashProfile(name: "c", model: "m"))
+            secondReturned.store(true)
+        }
+        let returnedBy = Date().addingTimeInterval(5)
+        while !secondReturned.load(), Date() < returnedBy {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        // Refused at once: it never reaches the gate, launches nothing and
+        // signals nothing.
+        #expect(secondReturned.load())
+        #expect(gateCalls == 1)
+        #expect(m.launchCount == 1)
+        #expect(m.state == runningA)
+
+        gate.open()
+        await first.value
+        await second.value
+        // One replacement, launched by the start that was parked, and tracked.
+        #expect(m.state == .running(profile: "b", since: m.stateRunningSince!, adopted: false))
+        #expect(m.launchCount == 2)
+        #expect(m.child?.isRunning == true)
+        #expect(!m.startInFlight)
+        try await m.stop()
+    }
+
     /// The crash-relaunch flag's meaning, pinned directly: a start that
     /// skips pending-update application never enters the gate.
     @Test func startWithoutPendingUpdateSkipsGate() async throws {

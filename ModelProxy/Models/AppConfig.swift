@@ -464,7 +464,7 @@ extension AppConfig {
     /// The model `local`, written in a rule's target model on a row that
     /// points at the local engine, means the model loaded in it
     /// (spec 2026-12-26 §4.1).
-    static let loadedModelMarker = "local"
+    nonisolated static let loadedModelMarker = "local"
 
     /// The mappings with the marker resolved: on every row whose target
     /// vendor is the splash vendor, a target model of `local` becomes

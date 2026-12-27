@@ -65,9 +65,16 @@ import Testing
         #expect(LocalModelMenu.action(for: .crashed(profile: "p", lastExit: 1, nextRetry: nil)) == .recordAndStart)
         #expect(LocalModelMenu.action(for: .starting(profile: "p")) == .none)
         #expect(LocalModelMenu.action(for: .stopping) == .none)
-        #expect(!LocalModelMenu.isAvailable(.starting(profile: "p")) && !LocalModelMenu.isAvailable(.stopping))
-        #expect(LocalModelMenu.isAvailable(.stopped))
-        #expect(LocalModelMenu.isAvailable(.running(profile: "p", since: t0, adopted: true)))
+        #expect(!LocalModelMenu.isAvailable(.starting(profile: "p"), startInFlight: false))
+        #expect(!LocalModelMenu.isAvailable(.stopping, startInFlight: false))
+        #expect(LocalModelMenu.isAvailable(.stopped, startInFlight: false))
+        #expect(LocalModelMenu.isAvailable(.running(profile: "p", since: t0, adopted: true), startInFlight: false))
+        // A start in flight closes the menu in every other state, as a start
+        // or a stop in progress does.
+        #expect(!LocalModelMenu.isAvailable(.stopped, startInFlight: true))
+        #expect(!LocalModelMenu.isAvailable(.crashed(profile: "p", lastExit: 1, nextRetry: nil), startInFlight: true))
+        #expect(!LocalModelMenu.isAvailable(.running(profile: "p", since: t0, adopted: false), startInFlight: true))
+        #expect(!LocalModelMenu.isAvailable(.running(profile: "p", since: t0, adopted: true), startInFlight: true))
     }
 
     @Test func theWindowQuestionIsAskedOnlyForAKnownShrink() {

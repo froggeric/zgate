@@ -246,7 +246,7 @@ enum LocalModelMenu {
         }
     }
 
-    enum Action: Equatable, Sendable {
+    nonisolated enum Action: Equatable, Sendable {
         case none, recordAndRestart, recordOnly, recordAndStart
     }
 
@@ -291,9 +291,11 @@ enum LocalModelMenu {
         }
     }
 
-    /// The menu is closed while a start or a stop is running.
-    nonisolated static func isAvailable(_ state: SplashState) -> Bool {
-        action(for: state) != .none
+    /// The menu is closed while a start or a stop is running, and while a
+    /// start is in flight: parked in the pending-update gate, where the
+    /// state does not say so yet.
+    nonisolated static func isAvailable(_ state: SplashState, startInFlight: Bool) -> Bool {
+        !startInFlight && action(for: state) != .none
     }
 
     /// What choosing a model does in each engine state (spec §4.5).
