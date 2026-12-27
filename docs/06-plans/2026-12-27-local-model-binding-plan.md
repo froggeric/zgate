@@ -8,7 +8,7 @@
 
 **Tech Stack:** Swift 6, SwiftUI, Swift Testing (`@Suite`, `@Test`, `#expect`, `#require`), SwiftNIO.
 
-**Spec:** `docs/specs/2026-12-26-local-model-binding-design.md` (approved by the owner on 2026-12-27, with the three §9 defaults kept). Every line number below was opened in the working tree at commit `7e219a3`; where a task edits lines an earlier task moved, the task says so and gives verbatim old and new text instead.
+**Spec:** `docs/specs/2026-12-26-local-model-binding-design.md` (approved by the owner on 2026-12-27, with the three §9 defaults kept). Every line number below was opened in the working tree at commit `7e219a3`; where a task edits lines an earlier task moved, the task says so and gives verbatim old and new text instead. A line number is a hint, never the locator: an earlier step of the same task moves lines too, so find each site by the quoted text or the named symbol.
 
 ## Global Constraints
 
@@ -65,7 +65,7 @@
 - [ ] Backup targets, a pinned id, a row on another loopback vendor, and the marker with no active profile are untouched.
 - [ ] Through `RequestRouter.resolve` and `LocalTarget.wireBody`, a request for `local` names the loaded model on the wire.
 
-**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/LoadedModelResolutionTests 2>&1 | tail -15` → the five tests of the new suite pass; `** TEST SUCCEEDED **`.
+**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/LoadedModelResolutionTests 2>&1 | tail -15` → the four tests of the new suite pass; `** TEST SUCCEEDED **`.
 
 **Steps:**
 
@@ -263,7 +263,7 @@ git commit -m "feat(routing): local on an engine row means the loaded model"
 - [ ] `sync` writes the marker; `isStale` is true for a rule that carries another id or sits on another vendor, and false for a synced rule.
 - [ ] The route, not the row, follows the active profile.
 
-**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/ConfigMigrationTests -only-testing:ZGateTests/ClaudeSetupMigrationTests 2>&1 | tail -15` → both suites pass, including `migration14NamesEveryEngineRowLocal`, `migration14LeavesOtherLoopbackVendorsAlone`, `migration14IsIdempotentAndRevertsAHandWrittenId`, `aChangedProfileMovesTheRouteAndLeavesTheRuleAlone`, `aPinnedRuleIsStaleUntilSynced`, `aRuleOnAnotherVendorIsStale`; `** TEST SUCCEEDED **`.
+**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/ConfigMigrationTests -only-testing:ZGateTests/ClaudeSetupMigrationTests 2>&1 | tail -15` → both suites pass, including `migration14NamesEveryEngineRowLocal`, `migration14LeavesAnotherLoopbackVendorAlone`, `migration14IsIdempotentAndRevertsAHandWrittenId`, `aChangedProfileMovesTheRouteAndLeavesTheRuleAlone`, `aPinnedRuleIsStaleUntilSynced`, `aRuleOnAnotherVendorIsStale`; `** TEST SUCCEEDED **`.
 
 **Steps:**
 
@@ -460,7 +460,7 @@ git commit -m "feat(routing): local on an engine row means the loaded model"
     }
 ```
 
-  Replace the two doc-comment lines above `sync` (172-174) with:
+  Replace the doc comment above `sync` (its three lines, 172-174, above `@discardableResult`) with:
 
 ```swift
     /// Points the rule at the loaded model (the marker), creating it with the
@@ -468,7 +468,7 @@ git commit -m "feat(routing): local on an engine row means the loaded model"
     /// the config changed; the caller saves it.
 ```
 
-  In `sync`, replace the three lines 188, 192 and 199 that compare or write the model id, so that each names the marker:
+  In `sync`, replace the three lines that compare or write the model id, so that each names the marker. They have moved down since the edits above: find them by their old text — `guard rule.targetModel != model || rule.targetVendorID != splashVendor.id` (188), `config.modelMappings[index].targetModel = model` (192) and `sourceModel: localID, targetModel: model, targetVendorID: splashVendor.id,` (199):
 
 ```swift
             guard rule.targetModel != AppConfig.loadedModelMarker || rule.targetVendorID != splashVendor.id
@@ -512,39 +512,53 @@ git commit -m "feat(config): migration 14 and the local rule name the loaded mod
 
 **Acceptance Criteria:**
 - [ ] The rule line reads `local → the loaded model (<id>) @ <vendor>`.
-- [ ] The stale text says the rule points at a written id; its button says "Point the rule at the loaded model".
+- [ ] The stale text names the cause — a written id, or a vendor that is not the engine's; its button says "Point the rule at the loaded model".
 - [ ] `ClaudeSetupModel.Context.from(config:boundPorts:)` names the loaded model for `local`, whichever profile is active, while the row keeps the marker.
+- [ ] The recommended `local` window is what the engine reports for the loaded model while it lists it, and the active preset's when it does not (spec §6).
 
 **Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/ClaudeSetupRecommendationTests 2>&1 | tail -15` → the suite passes, including `theLocalContextFollowsTheLoadedModelNotTheRow`; `** TEST SUCCEEDED **`.
 
 **Steps:**
 
-- [ ] **Step 1: Write the failing test.** In `ModelProxyTests/ClaudeSetupRecommendationTests.swift` insert immediately before the line `    @Test func theServedWindowStillWinsOverThePreset() throws {`:
+- [ ] **Step 1: Write the test.** In `ModelProxyTests/ClaudeSetupRecommendationTests.swift` insert immediately before the line `    @Test func theServedWindowStillWinsOverThePreset() throws {`:
 
 ```swift
-    /// Spec 2026-12-26 §4.2-4.3: the row says `local`; the route the
+    /// Spec 2026-12-26 §4.2-4.3 and §6: the row says `local`; the route the
     /// configurator reads names the loaded model, so the window follows the
-    /// model in the engine, whichever profile is active.
-    @Test func theLocalContextFollowsTheLoadedModelNotTheRow() throws {
+    /// model in the engine — what it reports while it lists the model, the
+    /// active preset when it does not — whichever profile is active.
+    @Test func theLocalContextFollowsTheLoadedModelNotTheRow() {
         let config = ConfigStore.applyMigrations(AppConfig.makeDefault())
         config.claudeSetup = ClaudeSetupSettings(localIDEnabled: true)
         #expect(ClaudeSetupLocalRule.rule(in: config)?.targetModel == AppConfig.loadedModelMarker)
         #expect(ClaudeSetupModel.Context.from(config: config, boundPorts: [:]).targets["local"]?.model
             == "local/qwen3.8-27b")
 
-        let muse = SplashProfile(name: "muse", model: "local/muse-glimmer-1.5-30b")
-        config.splash?.profiles.append(muse)
-        config.splash?.activeProfileID = muse.id
+        let q4 = SplashProfile(name: "q4", model: "local/qwen4-35b-a3b",
+                               preset: SplashPresetBinding(presetID: "qwen4-35b-a3b", quant: "UD-Q8_K_XL"))
+        config.splash?.profiles.append(q4)
+        config.splash?.activeProfileID = q4.id
         let context = ClaudeSetupModel.Context.from(config: config, boundPorts: [:])
-        #expect(context.targets["local"]?.model == "local/muse-glimmer-1.5-30b")
+        #expect(context.targets["local"]?.model == "local/qwen4-35b-a3b")
         #expect(context.targets["local"]?.isSplash == true)
+        #expect(context.splashPresetContextLength == 1_000_000)
         // A switch leaves the row as it is; only the route moved.
         #expect(ClaudeSetupLocalRule.rule(in: config)?.targetModel == AppConfig.loadedModelMarker)
+
+        // The window follows that route: the engine's own length while it
+        // lists the model, the active preset's when it lists nothing.
+        let clamped = SplashModelInfo(id: "local/qwen4-35b-a3b", contextLength: 131_072, vision: true, reasoningEfforts: [])
+        #expect(make(context.settings, targets: context.targets, splash: [clamped],
+                     boundPort: context.boundPort, preset: context.splashPresetContextLength)
+            .windows["local"] == .init(tokens: 131_072, source: .splash))
+        #expect(make(context.settings, targets: context.targets, splash: [],
+                     boundPort: context.boundPort, preset: context.splashPresetContextLength)
+            .windows["local[1m]"] == .init(tokens: 1_000_000, source: .preset))
     }
 
 ```
 
-- [ ] **Step 2: Run to verify it fails.** Run the Verify command. Expected: the new test fails on its first two expectations (the row still carries an id, so `targets["local"]?.model` is the id of the profile that was active when the config was built).
+- [ ] **Step 2: Run.** Run the Verify command. Expected: the suite passes, the new test with it. The test pins what Tasks 1 and 2 built — on a tree without them it is red on its first expectation, the row's id. Step 3 changes texts in the view, which have no test.
 
 - [ ] **Step 3: Edit the section.** In `ModelProxy/Views/ClaudeSetupSection.swift` replace line 259 with:
 
@@ -556,10 +570,18 @@ git commit -m "feat(config): migration 14 and the local rule name the loaded mod
 
 ```swift
                 if ClaudeSetupLocalRule.isStale(in: configStore.config) {
-                    Text("The rule points at \(rule.targetModel), not at the loaded model: "
-                         + "a written id is served only while that one model is loaded.")
-                        .font(.callout)
-                        .foregroundStyle(.orange)
+                    if rule.targetModel == AppConfig.loadedModelMarker {
+                        // The marker is right; the vendor is not the engine's.
+                        Text("The rule points at \(vendor), not at the local engine: local requests go there, "
+                             + "whatever model is loaded.")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text("The rule points at \(rule.targetModel), not at the loaded model: "
+                             + "a written id is served only while that one model is loaded.")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                    }
                     Button("Point the rule at the loaded model") { syncLocalRule() }
                 }
 ```
@@ -574,7 +596,7 @@ git commit -m "feat(clients): the local rule line names the loaded model; a writ
 ```
 
 ```json:metadata
-{"files": ["ModelProxy/Views/ClaudeSetupSection.swift", "ModelProxyTests/ClaudeSetupRecommendationTests.swift"], "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/ClaudeSetupRecommendationTests 2>&1 | tail -15", "acceptanceCriteria": ["rule line names the loaded model", "stale text and button speak of the loaded model", "the configurator's context follows the route"], "modelTier": "standard"}
+{"files": ["ModelProxy/Views/ClaudeSetupSection.swift", "ModelProxyTests/ClaudeSetupRecommendationTests.swift"], "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/ClaudeSetupRecommendationTests 2>&1 | tail -15", "acceptanceCriteria": ["rule line names the loaded model", "stale text names its cause and the button speaks of the loaded model", "the configurator's context follows the route", "the local window follows the route"], "modelTier": "standard"}
 ```
 
 ---
@@ -585,16 +607,16 @@ git commit -m "feat(clients): the local rule line names the loaded model; a writ
 
 **Files:**
 - Modify: `ModelProxy/Views/SplashTabView.swift:57-73` (`saveAndApply`), `130-142` (`canStartActiveProfile`), `299-307` (persist closure), `311-313` (anchor), `477` (picker), `729` (`versionToken`)
-- Test: `ModelProxyTests/SplashTabModelTests.swift` (nine tests, inserted before line 124)
+- Test: `ModelProxyTests/SplashTabModelTests.swift` (eleven tests, inserted before line 124)
 - Depends on: Tasks 1 and 2.
 
 **Acceptance Criteria:**
-- [ ] With "keep running" off, a running own child restarts onto the chosen profile; an external instance is never signalled; with the engine off the tab records only and the menu starts.
+- [ ] With "keep running" off, a running own child restarts onto the chosen profile; an external instance is never signalled; with the engine off the tab records only and the menu starts; any other save reloads nothing with the toggle off.
 - [ ] Choosing the model an own child already runs saves nothing and restarts nothing; an unknown profile and a mid-edit port change nothing.
 - [ ] `standardPersist` rebuilds the proxy's routing when the loaded model changed; `follow` moves only the active profile.
 - [ ] `startBlocker` returns `not downloaded` for a profile whose files are missing and nil for one that can start.
 
-**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/SplashTabModelTests 2>&1 | tail -15` → the suite passes, including the nine new tests; `** TEST SUCCEEDED **`.
+**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/SplashTabModelTests 2>&1 | tail -15` → the suite passes, including the eleven new tests; `** TEST SUCCEEDED **`.
 
 **Steps:**
 
@@ -615,16 +637,23 @@ git commit -m "feat(clients): the local rule line names the loaded model; a writ
     @Test func shouldRestartFollowsTheSpec() {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         // An own child follows the selection, whatever the toggle says.
-        #expect(SplashTabModel.shouldRestart(.running(profile: "p", since: t0, adopted: false), keepRunning: false))
-        #expect(SplashTabModel.shouldRestart(.starting(profile: "p"), keepRunning: false))
+        #expect(SplashTabModel.shouldRestart(
+            .running(profile: "p", since: t0, adopted: false), keepRunning: false, selectionMoved: true))
+        #expect(SplashTabModel.shouldRestart(.starting(profile: "p"), keepRunning: false, selectionMoved: true))
+        // Any other save leaves it alone with the toggle off: turning "keep
+        // running" off stops it from the view, and never reloads it first.
+        #expect(!SplashTabModel.shouldRestart(
+            .running(profile: "p", since: t0, adopted: false), keepRunning: false, selectionMoved: false))
+        #expect(!SplashTabModel.shouldRestart(.starting(profile: "p"), keepRunning: false, selectionMoved: false))
         // An external instance is never signalled, whatever the toggle says.
-        #expect(!SplashTabModel.shouldRestart(.running(profile: "p", since: t0, adopted: true), keepRunning: true))
+        #expect(!SplashTabModel.shouldRestart(
+            .running(profile: "p", since: t0, adopted: true), keepRunning: true, selectionMoved: true))
         // Off, crashed or stopping: the toggle decides, as before.
-        #expect(!SplashTabModel.shouldRestart(.stopped, keepRunning: false))
-        #expect(SplashTabModel.shouldRestart(.stopped, keepRunning: true))
-        #expect(!SplashTabModel.shouldRestart(.crashed(profile: "p", lastExit: 1, nextRetry: nil), keepRunning: false))
-        #expect(SplashTabModel.shouldRestart(.crashed(profile: "p", lastExit: 1, nextRetry: nil), keepRunning: true))
-        #expect(!SplashTabModel.shouldRestart(.stopping, keepRunning: false))
+        #expect(!SplashTabModel.shouldRestart(.stopped, keepRunning: false, selectionMoved: true))
+        #expect(SplashTabModel.shouldRestart(.stopped, keepRunning: true, selectionMoved: false))
+        #expect(!SplashTabModel.shouldRestart(.crashed(profile: "p", lastExit: 1, nextRetry: nil), keepRunning: false, selectionMoved: true))
+        #expect(SplashTabModel.shouldRestart(.crashed(profile: "p", lastExit: 1, nextRetry: nil), keepRunning: true, selectionMoved: false))
+        #expect(!SplashTabModel.shouldRestart(.stopping, keepRunning: false, selectionMoved: true))
     }
 
     @Test func aRunningOwnChildFollowsTheSelectionWithKeepRunningOff() async throws {
@@ -695,6 +724,21 @@ git commit -m "feat(clients): the local rule line names the loaded model; a writ
         try await manager.stop()
     }
 
+    @Test func aSaveThatIsNotASelectionNeverReloadsAnOwnChild() async throws {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
+            persist: { _ in })
+        try await manager.start(profile: a)
+
+        await model.saveAndApply()   // the toggle, a port edit, a deleted profile
+        #expect(manager.launchCount == 1)
+        try #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
+        try await manager.stop()
+    }
+
     @Test func anUnknownProfileAndAMidEditPortChangeNothing() async {
         let manager = stubManager()
         let (a, b) = twoProfiles()
@@ -735,6 +779,19 @@ git commit -m "feat(clients): the local rule line names the loaded model; a writ
         #expect(!SplashTabModel.routingFollows(before: "local/a", after: "local/a", ruleMoved: false))
     }
 
+
+    @Test func aSaveRebuildsTheRoutingOnlyWhenARouteMoved() {
+        let config = ConfigStore.applyMigrations(AppConfig.makeDefault())
+        let q4 = SplashProfile(name: "q4", model: "local/qwen4-35b-a3b",
+                               preset: SplashPresetBinding(presetID: "qwen4-35b-a3b", quant: "UD-Q8_K_XL"))
+        let settings = SplashSettings(keepRunning: false, activeProfileID: q4.id, profiles: [q4])
+
+        #expect(SplashTabModel.writeSettings(settings, into: config))       // the loaded model moved
+        #expect(config.splash?.activeProfileID == q4.id)
+        #expect(ClaudeSetupLocalRule.rule(in: config)?.targetModel == AppConfig.loadedModelMarker)
+        #expect(!SplashTabModel.writeSettings(settings, into: config))      // nothing moved: the same settings again
+    }
+
     @Test func startBlockerNamesWhyAProfileCannotStart() {
         let manager = SplashManager(
             binaryPathProvider: { URL(fileURLWithPath: "/nonexistent") },
@@ -758,15 +815,17 @@ git commit -m "feat(clients): the local rule line names the loaded model; a writ
 - [ ] **Step 3: Replace `saveAndApply` and add the shared step.** In `ModelProxy/Views/SplashTabView.swift` replace lines 57-73 (the doc comment and the whole `saveAndApply`) with:
 
 ```swift
-    /// Persist; then restart onto the active profile when "keep running" is
-    /// on or the engine is ZGate's own child (spec 2026-12-26 §4.4: switching
-    /// = restart; an external instance is never signalled; off with the
-    /// toggle off → just record). The manager's settings are refreshed FIRST
-    /// so its supervision guards (adopted takeover, backoff relaunch) never
-    /// act on a stale keepRunning. Toggle-OFF stops the owned child from the
-    /// VIEW (`manager.canStop`, spec §4) — saveAndApply itself never signals
-    /// a child it does not restart.
-    func saveAndApply() async {
+    /// Persist; then relaunch onto the active profile. With "keep running" on,
+    /// every applied change relaunches, as before. With it off, only a save
+    /// that follows a selection does, and only an engine that is ZGate's own
+    /// child (spec 2026-12-26 §4.4: switching = restart; an external instance
+    /// is never signalled; off with the toggle off → just record). The
+    /// manager's settings are refreshed FIRST so its supervision guards
+    /// (adopted takeover, backoff relaunch) never act on a stale keepRunning.
+    /// Toggle-OFF stops the owned child from the VIEW (`manager.canStop`,
+    /// spec §4) — saveAndApply itself never signals a child it does not
+    /// restart, and a port edit or a deleted profile reloads nothing.
+    func saveAndApply(followingSelection: Bool = false) async {
         guard portIsValid else { return }   // mid-edit ports never persist, rebind, or restart
         let s = settings()
         persist(s)
@@ -774,18 +833,21 @@ git commit -m "feat(clients): the local rule line names the loaded model; a writ
         // Restart covers port changes too: --port is baked into the
         // running server's argv, so a new port must rebind.
         if let p = s.activeProfile,
-           Self.shouldRestart(manager.state, keepRunning: keepRunning) {
+           Self.shouldRestart(manager.state, keepRunning: keepRunning, selectionMoved: followingSelection) {
             await manager.restart(profile: p)
         }
     }
 
-    /// Spec 2026-12-26 §4.4: a saved selection reaches the engine when "keep
-    /// running" is on, or when the engine is ZGate's own child (running or
-    /// loading). An external instance is never signalled, whatever the toggle.
-    nonisolated static func shouldRestart(_ state: SplashState, keepRunning: Bool) -> Bool {
+    /// Spec 2026-12-26 §4.4: a running or loading own child follows a
+    /// selection, whatever the toggle says; an external instance is never
+    /// signalled, whatever the toggle says; off, crashed or stopping, the
+    /// toggle decides, as before.
+    nonisolated static func shouldRestart(
+        _ state: SplashState, keepRunning: Bool, selectionMoved: Bool
+    ) -> Bool {
         switch state {
-        case .running(_, _, let adopted): return !adopted
-        case .starting: return true
+        case .running(_, _, let adopted): return !adopted && (keepRunning || selectionMoved)
+        case .starting: return keepRunning || selectionMoved
         case .stopped, .crashed, .stopping: return keepRunning
         }
     }
@@ -800,7 +862,7 @@ git commit -m "feat(clients): the local rule line names the loaded model; a writ
         if activeProfileID == profileID, manager.child != nil,
            case .running(_, _, false) = manager.state { return }
         activeProfileID = profileID
-        await saveAndApply()
+        await saveAndApply(followingSelection: true)
         guard startIfOff, let p = settings().activeProfile else { return }
         switch manager.state {
         case .stopped, .crashed: await manager.start(profile: p)
@@ -825,17 +887,23 @@ git commit -m "feat(clients): the local rule line names the loaded model; a writ
         configStore: ConfigStore, proxyServer: ProxyServer
     ) -> @MainActor (SplashSettings) -> Void {
         { cfg in
-            let before = ClaudeSetupLocalRule.activeModel(in: configStore.config)
-            configStore.config.splash = cfg
-            let ruleMoved = configStore.config.localRuleSeeded
-                && ClaudeSetupLocalRule.sync(into: configStore.config)
-            let after = ClaudeSetupLocalRule.activeModel(in: configStore.config)
-            if Self.routingFollows(before: before, after: after, ruleMoved: ruleMoved) {
+            if writeSettings(cfg, into: configStore.config) {
                 configStore.saveAndReload(proxyServer: proxyServer)
             } else {
                 configStore.save()
             }
         }
+    }
+
+    /// The body of `standardPersist`, on the config alone. Returns true when
+    /// the proxy's routing must be rebuilt: a rule moved, or the loaded model
+    /// changed.
+    static func writeSettings(_ cfg: SplashSettings, into config: AppConfig) -> Bool {
+        let before = ClaudeSetupLocalRule.activeModel(in: config)
+        config.splash = cfg
+        let ruleMoved = config.localRuleSeeded && ClaudeSetupLocalRule.sync(into: config)
+        let after = ClaudeSetupLocalRule.activeModel(in: config)
+        return routingFollows(before: before, after: after, ruleMoved: ruleMoved)
     }
 
     /// Whether a save must rebuild the proxy's routing.
@@ -1410,7 +1478,7 @@ git commit -m "feat(proxy): local requests fail during a model swap instead of w
 - [ ] The checkmark, the action and the availability follow spec §4.5's table.
 - [ ] The window question appears only for a known shrink, uses what the engine reports for the loaded model, and its text is the spec's.
 
-**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/LocalModelMenuTests 2>&1 | tail -15` → the seven tests pass; `** TEST SUCCEEDED **`.
+**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/LocalModelMenuTests 2>&1 | tail -15` → the eight tests pass; `** TEST SUCCEEDED **`.
 
 **Steps:**
 
@@ -1631,6 +1699,8 @@ enum LocalModelMenu {
     nonisolated static func windowShrink(
         chosen: SplashProfile, loaded: SplashProfile, loadedWindow: Int?
     ) -> WindowShrink? {
+        // No window from the engine: the loaded preset's own, as `loadedWindow` gives it.
+        let loadedWindow = loadedWindow ?? window(loaded)
         guard let chosenWindow = window(chosen), let loadedWindow, loadedWindow > chosenWindow else {
             return nil
         }
@@ -1676,7 +1746,7 @@ enum LocalModelMenu {
 }
 ```
 
-- [ ] **Step 4: Run to verify it passes.** Run the Verify command. Expected: the seven tests pass.
+- [ ] **Step 4: Run to verify it passes.** Run the Verify command. Expected: the eight tests pass.
 
 - [ ] **Step 5: Commit.**
 
@@ -1888,7 +1958,7 @@ git commit -m "feat(popover): the Splash chip is a menu of local models, with a 
 - [ ] The feature page states the behaviour, the boundary cases and the tests; the README and both older specs say what changed; the AI context points at the page.
 - [ ] The spec's status line says it is approved (2026-12-27, three §9 defaults kept) and its Change History has the row.
 
-**Verify:** `grep -n 'loaded model' docs/05-features/2026-12-26-local-model-binding.md README.md docs/00-AI-CONTEXT.md | wc -l` → at least 8; `grep -n 'Status:' docs/specs/2026-12-26-local-model-binding-design.md` → the approved line.
+**Verify:** `grep -n 'loaded model' docs/05-features/2026-12-26-local-model-binding.md README.md docs/00-AI-CONTEXT.md | wc -l` → 3 (one on the page, two in the README); `grep -c '2026-12-26-local-model-binding.md' docs/00-AI-CONTEXT.md` → at least 1; `grep -n 'Status:' docs/specs/2026-12-26-local-model-binding-design.md` → the approved line.
 
 **Steps:**
 
@@ -1907,7 +1977,7 @@ Spec: `docs/specs/2026-12-26-local-model-binding-design.md` (approved 2026-12-27
 | Routing tables | `AppConfig.resolvingLoadedModel` substitutes the active profile's model when `RoutingSnapshot` is built: at start, on reload, and for the Clients section. Backups are never touched. With no active profile the marker stays and the engine answers 404. |
 | Migration 14 | At each load, a `local/…` target model on an engine row becomes `local`, enabled rows and disabled ones alike. A row written by hand reverts at the next launch. |
 | The `local` rule | `ClaudeSetupLocalRule.sync` writes the marker; the Clients section shows `local → the loaded model (<id>) @ <vendor>` and calls a rule stale only when it carries another id or sits on another vendor. |
-| A saved selection | A running own child restarts onto the chosen profile, with "keep running" on or off. An external instance is never signalled. |
+| A saved selection | A running own child restarts onto the chosen profile, with "keep running" on or off. An external instance is never signalled. Any other save (the toggle, a port edit, a deleted profile) reloads nothing with "keep running" off, as before. |
 | Choosing a model | `SplashTabModel.select` is the one way: the tab's picker records and restarts; the popover's menu also starts an engine that is off or crashed. Choosing the model an own child already runs does nothing. |
 | The popover's menu | The Splash chip is a menu: one item per model (the first profile of a model stands for it), disabled with its reason (`not downloaded`, or the advisor's), a checkmark on the model being loaded or running, `Manage models…`, and — while the `local` id is on — a line about the window in Settings → Clients. The menu is closed while the engine starts or stops. |
 | The window question | Before a switch that shrinks a known window: "<Chosen> holds <W> tokens; <loaded> holds <L>. A session above <W> tokens fails on local until it is compacted or you switch back." plus the largest recent local request when the traffic ring holds one. Buttons: Switch anyway, Cancel. |
