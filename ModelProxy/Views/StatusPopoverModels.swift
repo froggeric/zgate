@@ -306,12 +306,19 @@ enum LocalModelMenu {
     }
 
     /// The checkmark sits on the model the engine is starting or running;
-    /// on nothing while the engine is off.
-    nonisolated static func isChecked(_ state: SplashState, profile: SplashProfile) -> Bool {
+    /// on nothing while the engine is off. It comes back as the key
+    /// `entries` keys by: the engine names a profile, and that profile
+    /// stands for its whole model, so a renamed twin running still checks
+    /// the first profile's entry. Nil also when no profile carries the name.
+    nonisolated static func checkedModelKey(
+        _ state: SplashState, in profiles: [SplashProfile]
+    ) -> String? {
+        let running: String
         switch state {
-        case .starting(let name), .running(let name, _, _): return name == profile.name
-        case .stopping, .stopped, .crashed: return false
+        case .starting(let name), .running(let name, _, _): running = name
+        case .stopping, .stopped, .crashed: return nil
         }
+        return profiles.first { $0.name == running }.map { modelKey($0) }
     }
 
     /// The question asked before a switch that shrinks the window (spec
@@ -349,11 +356,17 @@ enum LocalModelMenu {
         return text
     }
 
-    /// The largest request the traffic ring shows as served by the engine
-    /// (a `local/…` target), in tokens.
-    nonisolated static func largestLocalRequest(in entries: [TrafficEntry]) -> Int? {
-        entries.compactMap { entry -> Int? in
-            guard case .mapped(let target) = entry.routeType, target.hasPrefix("local/"),
+    /// The largest request the traffic ring shows as served by the engine,
+    /// in tokens: a target under the marker, or the `--model` of the loaded
+    /// custom profile (`servedModel`), which the engine serves under that
+    /// free-text id. Nil for `servedModel` when no profile is loaded.
+    nonisolated static func largestLocalRequest(
+        in entries: [TrafficEntry], servedModel: String?
+    ) -> Int? {
+        let prefix = AppConfig.loadedModelMarker + "/"
+        return entries.compactMap { entry -> Int? in
+            guard case .mapped(let target) = entry.routeType,
+                  target.hasPrefix(prefix) || target == servedModel,
                   let tokens = entry.inputTokens else { return nil }
             return tokens
         }.max()

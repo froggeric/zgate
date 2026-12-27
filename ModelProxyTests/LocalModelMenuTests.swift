@@ -37,11 +37,25 @@ import Testing
     @Test func theCheckmarkFollowsTheEngineState() {
         let q4 = preset("qwen4-35b-a3b", "UD-Q8_K_XL")
         let muse = preset("muse-glimmer-1.5-30b", "UD-Q8_K_XL")
-        #expect(LocalModelMenu.isChecked(.starting(profile: q4.name), profile: q4))
-        #expect(LocalModelMenu.isChecked(.running(profile: q4.name, since: t0, adopted: true), profile: q4))
-        #expect(!LocalModelMenu.isChecked(.running(profile: q4.name, since: t0, adopted: false), profile: muse))
+        let profiles = [q4, muse]
+        #expect(LocalModelMenu.checkedModelKey(.starting(profile: q4.name), in: profiles) == LocalModelMenu.modelKey(q4))
+        #expect(LocalModelMenu.checkedModelKey(.running(profile: q4.name, since: t0, adopted: true), in: profiles)
+            == LocalModelMenu.modelKey(q4))
+        #expect(LocalModelMenu.checkedModelKey(.running(profile: q4.name, since: t0, adopted: false), in: profiles)
+            != LocalModelMenu.modelKey(muse))
+        #expect(LocalModelMenu.checkedModelKey(.running(profile: "gone", since: t0, adopted: true), in: profiles) == nil)
         let off: [SplashState] = [.stopped, .stopping, .crashed(profile: q4.name, lastExit: 1, nextRetry: nil)]
-        for state in off { #expect(!LocalModelMenu.isChecked(state, profile: q4)) }
+        for state in off { #expect(LocalModelMenu.checkedModelKey(state, in: profiles) == nil) }
+    }
+
+    @Test func aRenamedTwinRunningChecksTheFirstProfile() {
+        let first = preset("qwen4-35b-a3b", "UD-Q8_K_XL")
+        var twin = preset("qwen4-35b-a3b", "UD-Q8_K_XL")
+        twin.name = "spare"                                    // the same model under another name
+        let profiles = [first, twin]
+        #expect(LocalModelMenu.entries(profiles: profiles) { _ in nil }.map(\.id) == [first.id])
+        let running = SplashState.running(profile: twin.name, since: t0, adopted: false)
+        #expect(LocalModelMenu.checkedModelKey(running, in: profiles) == LocalModelMenu.modelKey(first))
     }
 
     @Test func theActionAndTheAvailabilityFollowTheEngineState() {
@@ -87,13 +101,16 @@ import Testing
                 requestKind: .generation, httpStatus: 200, inputTokens: tokens)
         }
         let entries = [
-            entry("local/qwen4-35b-a3b", 120_000), entry("local/qwen4-35b-a3b", 90_000),
+            entry("\(AppConfig.loadedModelMarker)/qwen4-35b-a3b", 120_000),
+            entry("\(AppConfig.loadedModelMarker)/qwen4-35b-a3b", 90_000),
             entry("GLM-5.3-Flash", 400_000),                     // the relay backup served this one
-            entry("local/qwen4-35b-a3b", nil), entry(nil, 50_000),
+            entry("\(AppConfig.loadedModelMarker)/qwen4-35b-a3b", nil), entry(nil, 50_000),
+            entry("/models/mine.gguf", 900_000),                 // a custom profile's --model
         ]
-        #expect(LocalModelMenu.largestLocalRequest(in: entries) == 120_000)
-        #expect(LocalModelMenu.largestLocalRequest(in: []) == nil)
-        #expect(LocalModelMenu.largestLocalRequest(in: [entry("GLM-5.3-Flash", 400_000)]) == nil)
+        #expect(LocalModelMenu.largestLocalRequest(in: entries, servedModel: nil) == 120_000)
+        #expect(LocalModelMenu.largestLocalRequest(in: entries, servedModel: "/models/mine.gguf") == 900_000)
+        #expect(LocalModelMenu.largestLocalRequest(in: [], servedModel: nil) == nil)
+        #expect(LocalModelMenu.largestLocalRequest(in: [entry("GLM-5.3-Flash", 400_000)], servedModel: nil) == nil)
     }
 
     @Test func theLoadedWindowPrefersWhatTheEngineReports() {
