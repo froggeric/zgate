@@ -161,7 +161,8 @@ enum LocalTarget {
         httpClient: HTTPClient,
         requestID: String,
         health: LocalHealthMonitor? = nil,
-        relayContext: RelayTarget.Context? = nil
+        relayContext: RelayTarget.Context? = nil,
+        swapInProgress: @escaping @Sendable () -> Bool = { false }
     ) async -> FallbackOutcome {
         guard let primary = targets.first else {
             return .unreachable("no routing targets")
@@ -187,6 +188,13 @@ enum LocalTarget {
             primaryErrorResponse = rewrapped
         case .transportFailed(let reason):
             unreachableReason = reason
+        }
+
+        // A swap ZGate started is in progress (spec 2026-12-26 §4.7): the
+        // backups stay untouched, so no other model answers under the local
+        // route and no relay tokens are spent while the engine loads.
+        if swapInProgress() {
+            return .unreachable("the local model is switching")
         }
 
         for backup in targets.dropFirst() {

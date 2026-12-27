@@ -102,4 +102,41 @@ import Testing
             bodyData: Data(#"{"model":"local","max_tokens":8}"#.utf8), target: target)) as? [String: Any])
         #expect(sent["model"] as? String == loaded)
     }
+
+    /// Spec 2026-12-26 §4.7: a class row that points at the engine is not
+    /// dropped for a stale health probe while a swap runs — the request
+    /// reaches the local ladder and fails there, as it does for the exact row.
+    @Test func aClassRowToTheEngineStaysEligibleWhileASwapRuns() throws {
+        let (config, relay, splash, client) = fixture(mappings: [])
+        // The rows name the fixture's vendors, so they are set once it has
+        // returned them.
+        config.modelMappings = [
+            ModelMapping(
+                sourceModel: "auto", targetModel: AppConfig.loadedModelMarker,
+                targetVendorID: splash.id, matchClass: .auto),
+            ModelMapping(
+                sourceModel: "auto (relay)", targetModel: "GLM-5.4",
+                targetVendorID: relay.id, matchClass: .auto),
+        ]
+        loadMuse(into: config)
+        let table = RoutingSnapshot(from: config, for: client).ruleTable
+        let stale = StaleHealth(engineID: splash.id)
+        let now = Date()
+        // Engine down and no swap: the stale probe rules the row out, as today.
+        #expect(table.firstMatch(model: "default", context: ConditionContext(now: now, health: stale))?
+            .targets.first?.targetModel == "GLM-5.4")
+        // During a swap the row stays: the ladder answers 502, not the relay.
+        #expect(table.firstMatch(
+            model: "default", context: ConditionContext(now: now, health: stale, swapInProgress: true))?
+            .targets.first?.targetModel == loaded)
+    }
+}
+
+/// A health seam whose engine entry was last successful at the epoch.
+private final class StaleHealth: TargetHealthProviding {
+    let engineID: UUID
+    init(engineID: UUID) { self.engineID = engineID }
+    func lastSuccess(forVendor id: UUID) -> Date? {
+        id == engineID ? Date(timeIntervalSince1970: 0) : nil
+    }
 }

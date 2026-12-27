@@ -36,6 +36,7 @@ final class ProxyChannelHandler: ChannelInboundHandler, @unchecked Sendable {
     /// monitor's cached `isWindowOpen` read gates routed off-peak dispatch.
     /// nil (monitor not wired — Task 5) keeps the window gate closed.
     private let offPeakMonitor: (any OffPeakAvailabilityMonitoring)?
+    private let swapInProgress: @Sendable () -> Bool
 
     // Accumulated state for the current request.
     private var requestHead: HTTPRequestHead?
@@ -55,7 +56,8 @@ final class ProxyChannelHandler: ChannelInboundHandler, @unchecked Sendable {
         relayContext: RelayTarget.Context? = nil,
         localHealth: LocalHealthMonitor? = nil,
         offPeak: OffPeakTarget.Context? = nil,
-        offPeakMonitor: (any OffPeakAvailabilityMonitoring)? = nil
+        offPeakMonitor: (any OffPeakAvailabilityMonitoring)? = nil,
+        swapInProgress: @escaping @Sendable () -> Bool = { false }
     ) {
         self.clientName = clientName
         self.router = router
@@ -71,6 +73,7 @@ final class ProxyChannelHandler: ChannelInboundHandler, @unchecked Sendable {
         self.localHealth = localHealth
         self.offPeak = offPeak
         self.offPeakMonitor = offPeakMonitor
+        self.swapInProgress = swapInProgress
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -109,6 +112,7 @@ final class ProxyChannelHandler: ChannelInboundHandler, @unchecked Sendable {
             let localHealth = self.localHealth
             let offPeak = self.offPeak
             let offPeakMonitor = self.offPeakMonitor
+            let swapInProgress = self.swapInProgress
 
             // Off-peak async surface (relay fidelity Task 10): the `/async/`
             // family is intercepted BEFORE normal forwarding. Disabled or
@@ -148,7 +152,8 @@ final class ProxyChannelHandler: ChannelInboundHandler, @unchecked Sendable {
                     relayContext: relayContext,
                     localHealth: localHealth,
                     offPeakContext: offPeak,
-                    offPeakMonitor: offPeakMonitor
+                    offPeakMonitor: offPeakMonitor,
+                    swapInProgress: swapInProgress
                 )
             }
 

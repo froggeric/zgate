@@ -72,6 +72,15 @@ private final class WeakSplashManager: @unchecked Sendable {
     init(_ manager: SplashManager?) { self.manager = manager }
 }
 
+/// The swap flag's storage: written on the main actor, read from the proxy's
+/// threads, so it sits outside the actor (the test target's `LockedBox` idiom).
+private nonisolated final class SwapFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var raised = false
+    var isRaised: Bool { lock.withLock { raised } }
+    func set(_ value: Bool) { lock.withLock { raised = value } }
+}
+
 @MainActor
 @Observable
 final class SplashManager {
@@ -82,6 +91,12 @@ final class SplashManager {
     /// Consecutive-failure counter feeding SplashBackoff. Visible for the
     /// accumulation pinning test (and future UI).
     private(set) var crashAttempts = 0
+    /// True while a swap ZGate started is in progress (spec 2026-12-26
+    /// §4.7): from the moment a start displaces an own child until the state
+    /// leaves `.starting`. The proxy's threads read it, so it lives outside
+    /// the main actor.
+    nonisolated var isSwapping: Bool { swapFlag.isRaised }
+    private let swapFlag = SwapFlag()
 
     /// Kill a starting engine after this much SILENCE: every new stdout/stderr
     /// line slides the deadline forward (a first start can print calibration
@@ -266,6 +281,10 @@ final class SplashManager {
         if applyPendingUpdate, let gate = preStartUpdateGate {
             _ = await gate()
         }
+        // A start that displaces an own child is a swap (spec 2026-12-26
+        // §4.7): raised before the child is signalled, so no request of the
+        // stop grace window walks to a relay backup.
+        if child != nil { swapFlag.set(true) }
         await stopChildIfAny()   // restart semantics: never two children
         beginStart(profile: profile)
         // Direct starts resolve readiness inline; detached starts (configure,
@@ -275,6 +294,7 @@ final class SplashManager {
 
     func stop() async {
         suppressingRelaunch = true
+        swapFlag.set(false)   // a deliberate stop ends the swap: the backup serves again
         // Captured BEFORE the grace window: a stop of an adopted/external
         // instance (no child) must never fire the update hook.
         let hadOwnedChild = child != nil
@@ -298,6 +318,7 @@ final class SplashManager {
     /// App-quit path (spec §3.1): stop owned child, never relaunch.
     func terminateFromApp() async {
         suppressingRelaunch = true
+        swapFlag.set(false)
         await stopChildIfAny()
         adoptedTask?.cancel(); adoptedTask = nil
         state = .stopped
@@ -339,6 +360,7 @@ final class SplashManager {
             readinessTask?.cancel(); readinessTask = nil
             log.append("cannot start \(profile.name): \(missing.count) preset file(s) missing — download in Settings → Splash")
             state = .stopped
+            swapFlag.set(false)                     // the swap ended: nothing is loading
             return
         }
         // Fresh lifecycle: stability has not accrued yet. Without this, a
@@ -374,6 +396,7 @@ final class SplashManager {
             readinessTask?.cancel(); readinessTask = nil
             log.append("launch failed: \(error.localizedDescription)")
             state = .crashed(profile: profile.name, lastExit: -1, nextRetry: nil)
+            swapFlag.set(false)                     // the swap ended: the launch failed
         }
     }
 
@@ -432,6 +455,7 @@ final class SplashManager {
                   case .starting(profile.name) = self.state else { return }
             self.killChild()
             self.state = .crashed(profile: profile.name, lastExit: -1, nextRetry: nil)
+            swapFlag.set(false)   // the swap ended: the new child never answered
         }
     }
 
@@ -443,6 +467,7 @@ final class SplashManager {
     }
 
     private func becameRunning(profile: SplashProfile, adopted: Bool) {
+        swapFlag.set(false)   // the swap ended: the new model is up
         crashAttempts = 0
         stableSince = clock.now()
         state = .running(profile: profile.name, since: clock.now(), adopted: adopted)
@@ -469,6 +494,7 @@ final class SplashManager {
     private func handleChildExit(_ p: Process, profile: SplashProfile) async {
         guard p === child else { return }   // stopped-then-replaced: ignore
         child = nil
+        if case .starting = state { swapFlag.set(false) }   // the new child died while loading
         let keepRunning = settings?.keepRunning ?? false
         guard !suppressingRelaunch, keepRunning else {
             if state != .stopped { state = .stopped }

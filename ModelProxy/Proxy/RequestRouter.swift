@@ -12,15 +12,19 @@ actor RequestRouter {
     /// fail-open (see RouterExtensions).
     private let healthProvider: (any TargetHealthProviding)?
     private let quotaProvider: (any QuotaSnapshotProviding)?
+    /// Spec 2026-12-26 §4.7: true while a swap ZGate started is in progress.
+    private let swapInProgress: @Sendable () -> Bool
 
     init(
         snapshot: RoutingSnapshot,
         healthProvider: (any TargetHealthProviding)? = nil,
-        quotaProvider: (any QuotaSnapshotProviding)? = nil
+        quotaProvider: (any QuotaSnapshotProviding)? = nil,
+        swapInProgress: @escaping @Sendable () -> Bool = { false }
     ) {
         self.snapshot = snapshot
         self.healthProvider = healthProvider
         self.quotaProvider = quotaProvider
+        self.swapInProgress = swapInProgress
     }
 
     /// Atomically replace the routing table. In-flight requests keep the old snapshot.
@@ -69,7 +73,9 @@ actor RequestRouter {
     }
 
     private func currentConditions() -> ConditionContext {
-        ConditionContext(now: Date(), health: healthProvider, quota: quotaProvider)
+        ConditionContext(
+            now: Date(), health: healthProvider, quota: quotaProvider,
+            swapInProgress: swapInProgress())
     }
 }
 

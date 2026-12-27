@@ -119,6 +119,11 @@ final class ProxyServer {
     var offPeakProbeOverride: (@Sendable () async throws -> OffPeakAvailability)?
     var offPeakSleepOverride: (@Sendable (TimeInterval) async throws -> Void)?
 
+    /// Spec 2026-12-26 §4.7: true while ZGate swaps the loaded model. The
+    /// local ladder then fails requests instead of walking to a backup.
+    @ObservationIgnored
+    var swapInProgress: @Sendable () -> Bool = { false }
+
     // MARK: - Init
 
     init(
@@ -395,10 +400,12 @@ final class ProxyServer {
         // configured `splash.port` (same synced array the health probe uses).
         for clientCfg in config.clients {
             let snapshot = RoutingSnapshot(from: config, for: clientCfg, vendors: vendors)
+            let swapInProgress = self.swapInProgress
             let router = RequestRouter(
                 snapshot: snapshot,
                 healthProvider: healthProvider,
-                quotaProvider: quotaProvider)
+                quotaProvider: quotaProvider,
+                swapInProgress: swapInProgress)
 
             let bootstrap = ServerBootstrap(group: group)
                 .serverChannelOption(ChannelOptions.backlog, value: 256)
@@ -420,7 +427,8 @@ final class ProxyServer {
                                 relayContext: relayContext,
                                 localHealth: self.localHealthMonitor,
                                 offPeak: offPeakContext,
-                                offPeakMonitor: self.offPeakMonitor
+                                offPeakMonitor: self.offPeakMonitor,
+                                swapInProgress: swapInProgress
                             )
                         )
                     }

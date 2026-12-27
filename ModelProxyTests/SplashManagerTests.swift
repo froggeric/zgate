@@ -240,6 +240,54 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
         #expect(m.child == nil)
     }
 
+    /// Spec 2026-12-26 §4.7: a start that displaces an own child raises the
+    /// swap flag before the child is signalled; it drops when the state
+    /// leaves `.starting`. A first start displaces nothing and raises nothing.
+    @Test func swapFlagSpansAStartThatDisplacesAnOwnedChild() async throws {
+        let clock = GatedSplashClock()
+        let ignoreTerm = LockedBox(value: true)
+        let m = SplashManager(
+            binaryPathProvider: { try! writeSplashStub(ignoreTerm: ignoreTerm.load()) },
+            clock: clock, probe: { _ in true })
+        try await m.start(profile: SplashProfile(name: "a", model: "m"))
+        try await waitForStubStdout(m)   // A executing; TERM trap armed
+        #expect(!m.isSwapping)
+
+        ignoreTerm.store(false)          // A now obeys TERM
+        let swap = Task { await m.start(profile: SplashProfile(name: "b", model: "m")) }
+        // The restart parks in its stop-grace window (the gated first sleep).
+        let parkedBy = Date().addingTimeInterval(5)
+        while !clock.gateParked, Date() < parkedBy {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(clock.gateParked)
+        #expect(m.state == .stopping)
+        #expect(m.isSwapping)            // raised before the old child was signalled
+        clock.openGate()
+        await swap.value
+        #expect(m.state == .running(profile: "b", since: m.stateRunningSince!, adopted: false))
+        #expect(!m.isSwapping)           // dropped: the state left `.starting`
+        try await m.stop()
+    }
+
+    /// Spec 2026-12-26 §4.7: the flag also drops when the readiness watch
+    /// itself kills the new child — that exit is only observed once `child`
+    /// was cleared, so no exit handler can end the swap.
+    @Test func swapFlagDropsWhenTheNewChildNeverAnswers() async throws {
+        let clock = ManualClock()
+        let answering = LockedBox(value: true)
+        let m = SplashManager(
+            binaryPathProvider: { try! writeSplashStub() },
+            clock: clock, probe: { _ in answering.load() })
+        try await m.start(profile: SplashProfile(name: "a", model: "m"))
+        #expect(m.child != nil)          // A runs: the next start displaces it
+
+        answering.store(false)          // the port goes dark: B never answers
+        try await m.start(profile: SplashProfile(name: "b", model: "m"))
+        #expect(m.state == .crashed(profile: "b", lastExit: -1, nextRetry: nil))
+        #expect(!m.isSwapping)          // dropped: the readiness timeout ended the swap
+    }
+
     @Test func unexpectedExitRelaunchesWithBackoff() async throws {
         let clock = ManualClock()
         let stubURL = FileManager.default.temporaryDirectory

@@ -59,6 +59,11 @@ struct ModelProxyApp: App {
         _credentialModel = State(initialValue: credentialModel)
         let splashManager = SplashManager()
         _splashManager = State(initialValue: splashManager)
+
+        // The swap window (spec 2026-12-26 §4.7): the proxy fails local
+        // requests while ZGate swaps the loaded model instead of walking to
+        // a rule's backup.
+        server.swapInProgress = { splashManager.isSwapping }
         // Update subsystem (spec §3.4/§3.5): ONE AppUpdateService shared by
         // the center's ZGate check and the popover's explicit Install
         // action (stage() needs the check's lastCheckedRelease), so both

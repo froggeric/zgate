@@ -84,15 +84,19 @@ struct ConditionContext: Sendable {
     var now: Date
     var health: (any TargetHealthProviding)?
     var quota: (any QuotaSnapshotProviding)?
+    /// True while a swap ZGate started is in progress (spec 2026-12-26 §4.7).
+    var swapInProgress: Bool = false
 
     init(
         now: Date = Date(),
         health: (any TargetHealthProviding)? = nil,
-        quota: (any QuotaSnapshotProviding)? = nil
+        quota: (any QuotaSnapshotProviding)? = nil,
+        swapInProgress: Bool = false
     ) {
         self.now = now
         self.health = health
         self.quota = quota
+        self.swapInProgress = swapInProgress
     }
 }
 
@@ -270,6 +274,11 @@ struct ClassRuleTable: Sendable {
     private func isKnownUnhealthy(
         _ target: RoutingSnapshot.RouteTarget, context: ConditionContext
     ) -> Bool {
+        // A swap ZGate started is in progress (spec 2026-12-26 §4.7): the
+        // engine's class rule stays eligible, so the request reaches the
+        // local ladder and fails there, as it does for the exact row — it
+        // never falls to the next rule and is answered on the relay.
+        if context.swapInProgress, LocalTarget.isLocalTarget(target) { return false }
         guard let health = context.health,
               let vendorID = target.vendorID,
               let lastSuccess = health.lastSuccess(forVendor: vendorID) else {

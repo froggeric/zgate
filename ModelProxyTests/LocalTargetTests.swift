@@ -599,6 +599,31 @@ import Testing
         #expect(backup.requests.count == 1)
     }
 
+    /// Spec 2026-12-26 §4.7: while a swap ZGate started is in progress the
+    /// backups are skipped and the request fails.
+    @Test func swapInProgressSkipsTheBackup() async throws {
+        let gone = MockSplashServer(scripts: [])
+        let splashPort = try await gone.start()
+        await gone.shutdown()
+        let backup = MockSplashServer(scripts: [.json(["servedBy": "backup-marker"])])
+        let backupPort = try await backup.start()
+        defer { Task { await backup.shutdown() } }
+        let httpClient = makeHTTPClient()
+        defer { Task { try? await httpClient.shutdown() } }
+        let fixture = try makeFallbackFixture(splashPort: splashPort, backupPort: backupPort)
+
+        let outcome = await LocalTarget.executeWithFallback(
+            head: postHead(), bodyData: Data(passthroughBody().utf8),
+            targets: fixture.targets, httpClient: httpClient, requestID: "t-swap",
+            swapInProgress: { true })
+        guard case .unreachable(let reason) = outcome else {
+            Issue.record("expected unreachable, got \(outcome)")
+            return
+        }
+        #expect(reason.contains("switching"))
+        #expect(backup.requests.isEmpty)
+    }
+
     // MARK: - Stream cut mid-response
 
     @Test func streamCutMidResponseYieldsCleanErrorEventNotHang() async throws {
@@ -725,7 +750,8 @@ import Testing
     private func forward(
         _ fixture: ForwardFixture, httpClient: HTTPClient, channel: any Channel,
         bodyText: String, localHealth: LocalHealthMonitor? = nil,
-        webSearchProvider: (any WebSearchBridgeProviding)? = nil
+        webSearchProvider: (any WebSearchBridgeProviding)? = nil,
+        swapInProgress: @escaping @Sendable () -> Bool = { false }
     ) async -> Void {
         var body = ByteBufferAllocator().buffer(capacity: 0)
         body.writeData(Data(bodyText.utf8))
@@ -744,7 +770,8 @@ import Testing
             webSearchProvider: webSearchProvider,
             webSearchForwardAsIs: false,
             relayContext: nil,
-            localHealth: localHealth)
+            localHealth: localHealth,
+            swapInProgress: swapInProgress)
     }
 
     @Test func forwardLocal5xxFallsBackToRuleBackup() async throws {
@@ -776,6 +803,52 @@ import Testing
         let sent = try #require(
             try JSONSerialization.jsonObject(with: backup.requests[0].body) as? [String: Any])
         #expect(sent["model"] as? String == "glm-4.7")
+        finishChannel(client)
+    }
+
+    /// Spec 2026-12-26 §4.7: during a swap the backup never answers, and the
+    /// failures do not count toward the ten-failure flip — after twelve of
+    /// them the route still begins with the engine, and once the swap is over
+    /// (engine still down) the backup serves again as before.
+    @Test func forwardLocalSwapFailuresNeitherServeTheBackupNorFlipTheRoute() async throws {
+        let gone = MockSplashServer(scripts: [])
+        let splashPort = try await gone.start()
+        await gone.shutdown()
+        let backup = MockSplashServer(scripts: [.json(["servedBy": "backup-marker"])])
+        let backupPort = try await backup.start()
+        defer { Task { await backup.shutdown() } }
+        let fixture = try makeForwardFixture(splashPort: splashPort, backupPort: backupPort)
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let httpClient = makeHTTPClient()
+        defer { Task { try? await httpClient.shutdown() } }
+
+        for _ in 0..<12 {
+            let client = EmbeddedChannel()
+            await forward(fixture, httpClient: httpClient, channel: client, bodyText: passthroughBody(),
+                          swapInProgress: { true })
+            let (head, _, sawEnd) = try drainClientResponse(client)
+            #expect(head.status == .badGateway)
+            #expect(sawEnd)
+            finishChannel(client)
+        }
+        #expect(backup.requests.isEmpty)
+
+        // The route still begins with the engine.
+        var body = ByteBufferAllocator().buffer(capacity: 0)
+        body.writeData(Data(passthroughBody().utf8))
+        let resolved = try await fixture.router.resolve(bodyBytes: body, originalAPIKey: "probe")
+        guard case .routed(let target) = resolved.result else {
+            Issue.record("not routed")
+            return
+        }
+        #expect(target.vendorID == fixture.splashVendorID)
+
+        // The swap over, the engine still down: today's behaviour — the backup serves.
+        let client = EmbeddedChannel()
+        await forward(fixture, httpClient: httpClient, channel: client, bodyText: passthroughBody())
+        let (head, responseBody, _) = try drainClientResponse(client)
+        #expect(head.status == .ok)
+        #expect(String(data: responseBody, encoding: .utf8)?.contains("backup-marker") == true)
         finishChannel(client)
     }
 

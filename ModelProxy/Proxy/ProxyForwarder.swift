@@ -40,7 +40,8 @@ enum ProxyForwarder {
         relayContext: RelayTarget.Context? = nil,
         localHealth: LocalHealthMonitor? = nil,
         offPeakContext: OffPeakTarget.Context? = nil,
-        offPeakMonitor: (any OffPeakAvailabilityMonitoring)? = nil
+        offPeakMonitor: (any OffPeakAvailabilityMonitoring)? = nil,
+        swapInProgress: @escaping @Sendable () -> Bool = { false }
     ) async {
         let requestID = String(UUID().uuidString.prefix(8))
         let startTime = Date.now
@@ -534,7 +535,8 @@ enum ProxyForwarder {
                 routeState: &routeState,
                 requestID: requestID,
                 health: localHealth,
-                relayContext: relayContext
+                relayContext: relayContext,
+                swapInProgress: swapInProgress
             )
             streamsViaLocalRelay = upstreamResponse != nil
         } else {
@@ -1358,7 +1360,8 @@ enum ProxyForwarder {
         routeState: inout RoutingSnapshot.RouteState,
         requestID: String,
         health: LocalHealthMonitor?,
-        relayContext: RelayTarget.Context?
+        relayContext: RelayTarget.Context?,
+        swapInProgress: @escaping @Sendable () -> Bool
     ) async -> (HTTPClientResponse?, RoutingSnapshot.RouteTarget?, RelayTarget.UpstreamTerminal?) {
         let targets = await router.targets(for: model) ?? [primaryTarget]
         switch await LocalTarget.executeWithFallback(
@@ -1368,7 +1371,8 @@ enum ProxyForwarder {
             httpClient: httpClient,
             requestID: requestID,
             health: health,
-            relayContext: relayContext)
+            relayContext: relayContext,
+            swapInProgress: swapInProgress)
         {
         case .served(let response, let target):
             if Int(response.status.code) < 400 { routeState.failCount = 0 }
@@ -1381,10 +1385,16 @@ enum ProxyForwarder {
             }
             return (response, target, nil)
         case .unreachable(let reason):
-            routeState.failCount += 1
-            if routeState.failCount >= 10 {
-                routeState.activeTarget = (routeState.activeTarget == .primary) ? .backup : .primary
-                routeState.failCount = 0
+            // A swap's failures are expected and short-lived: they do not
+            // count toward the backup flip, or ten retries during one long
+            // load would leave the route on the relay once the engine is back
+            // (spec 2026-12-26 §4.7).
+            if !swapInProgress() {
+                routeState.failCount += 1
+                if routeState.failCount >= 10 {
+                    routeState.activeTarget = (routeState.activeTarget == .primary) ? .backup : .primary
+                    routeState.failCount = 0
+                }
             }
             return (nil, nil, RelayTarget.UpstreamTerminal(
                 status: 502, anthropicType: "api_error",
