@@ -4,13 +4,13 @@
     {
       "id": 0,
       "subject": "Task 1: The loaded model is substituted when the routing table is built",
-      "status": "pending",
+      "status": "completed",
       "description": "\n**Goal:** Add the marker and `AppConfig.resolvingLoadedModel`, and make `RoutingSnapshot.init` read the resolved mappings.\n\n**Files:**\n- Modify: `ModelProxy/Models/AppConfig.swift:460-462`\n- Modify: `ModelProxy/Proxy/RoutingSnapshot.swift:143-146, 207-208`\n- Test: `ModelProxyTests/LoadedModelResolutionTests.swift` (new)\n\n**Acceptance Criteria:**\n- [ ] A target model of `local` on a row whose target vendor is the splash vendor becomes the active profile's model: on an exact row, a class row and a disabled row.\n- [ ] Backup targets, a pinned id, a row on another loopback vendor, and the marker with no active profile are untouched.\n- [ ] Through `RequestRouter.resolve` and `LocalTarget.wireBody`, a request for `local` names the loaded model on the wire.\n\n**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/LoadedModelResolutionTests 2>&1 | tail -15` → the four tests of the new suite pass; `** TEST SUCCEEDED **`.\n\n```json:metadata\n{\"files\": [\"ModelProxy/Models/AppConfig.swift\", \"ModelProxy/Proxy/RoutingSnapshot.swift\", \"ModelProxyTests/LoadedModelResolutionTests.swift\"], \"verifyCommand\": \"xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/LoadedModelResolutionTests 2>&1 | tail -15\", \"acceptanceCriteria\": [\"marker resolved on exact, class and disabled engine rows\", \"backups, pinned ids, other loopback vendors and no-profile case untouched\", \"router resolve and wireBody name the loaded model\"], \"modelTier\": \"standard\"}\n```"
     },
     {
       "id": 1,
       "subject": "Task 2: Migration 14 and the `local` rule helpers",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         0
       ],
@@ -19,7 +19,7 @@
     {
       "id": 2,
       "subject": "Task 3: The Clients section and the configurator's context",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         0,
         1
@@ -29,7 +29,7 @@
     {
       "id": 3,
       "subject": "Task 4: A running engine follows the selection, and one way to choose a model",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         0,
         1
@@ -39,7 +39,7 @@
     {
       "id": 4,
       "subject": "Task 5: The swap window",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         0
       ],
@@ -48,13 +48,13 @@
     {
       "id": 5,
       "subject": "Task 6: `LocalModelMenu`, the pure derivations",
-      "status": "pending",
+      "status": "completed",
       "description": "\n**Goal:** Hold everything the popover's menu decides: entries per model with their reason when disabled, the checkmark, the action per engine state, and the window question.\n\n**Files:**\n- Modify: `ModelProxy/Views/StatusPopoverModels.swift` (append at the end)\n- Test: `ModelProxyTests/LocalModelMenuTests.swift` (new)\n- Depends on: nothing.\n\n**Acceptance Criteria:**\n- [ ] One entry per model, standing for the first profile of that model; a disabled entry carries its reason.\n- [ ] The checkmark, the action and the availability follow spec §4.5's table.\n- [ ] The window question appears only for a known shrink, uses what the engine reports for the loaded model, and its text is the spec's.\n\n**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/LocalModelMenuTests 2>&1 | tail -15` → the eight tests pass; `** TEST SUCCEEDED **`.\n\n```json:metadata\n{\"files\": [\"ModelProxy/Views/StatusPopoverModels.swift\", \"ModelProxyTests/LocalModelMenuTests.swift\"], \"verifyCommand\": \"xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/LocalModelMenuTests 2>&1 | tail -15\", \"acceptanceCriteria\": [\"one entry per model, first profile stands for it, reason when disabled\", \"checkmark, action and availability follow the table\", \"window question only for a known shrink, engine report wins, spec text\"], \"modelTier\": \"standard\"}\n```"
     },
     {
       "id": 6,
       "subject": "Task 7: The popover menu and the label during a load",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         3,
         5
@@ -64,7 +64,7 @@
     {
       "id": 7,
       "subject": "Task 8: Documentation",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         0,
         1,
@@ -79,7 +79,7 @@
     {
       "id": 8,
       "subject": "Task 9: One verification script for the whole plan",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         0,
         1,
@@ -93,5 +93,5 @@
       "description": "\n**Goal:** Run every suite the plan touches once, one tally line each.\n\n**Files:**\n- Create (outside the repository): `/tmp/zgate-local-model-binding-verify.sh`\n- Depends on: Tasks 1-8.\n\n**Acceptance Criteria:**\n- [ ] The script prints one line per suite and a tally; every suite passes, or a failure is fixed in its owning task before the plan is called done.\n\n**Verify:** `sh /tmp/zgate-local-model-binding-verify.sh` → ten `PASS` lines and `TALLY TOTAL: 10 suites, 0 failed`.\n\n```json:metadata\n{\"files\": [], \"verifyCommand\": \"sh /tmp/zgate-local-model-binding-verify.sh\", \"acceptanceCriteria\": [\"ten PASS lines and TALLY TOTAL: 10 suites, 0 failed\"], \"modelTier\": \"mechanical\"}\n```"
     }
   ],
-  "lastUpdated": "2026-12-27T00:43:48+00:00"
+  "lastUpdated": "2026-12-27T06:45:43+00:00"
 }
