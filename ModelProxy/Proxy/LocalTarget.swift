@@ -168,6 +168,16 @@ enum LocalTarget {
             return .unreachable("no routing targets")
         }
 
+        // A swap ZGate started is in progress (spec 2026-12-26 §4.7): the
+        // request is not forwarded at all. The new engine listens before
+        // its model is up and holds what it takes, so a forward would wait
+        // and be answered by whichever model is up when it is let through.
+        // The flag is read again below, for a swap that begins while the
+        // primary is tried.
+        if swapInProgress() {
+            return .unreachable("the local model is switching")
+        }
+
         let primaryOutcome = await execute(
             head: head, bodyData: bodyData, target: primary,
             httpClient: httpClient, requestID: requestID, health: health)

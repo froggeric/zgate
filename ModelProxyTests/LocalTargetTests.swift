@@ -624,6 +624,36 @@ import Testing
         #expect(backup.requests.isEmpty)
     }
 
+    /// Spec 2026-12-26 §4.7, read again after the first live run: the new
+    /// engine listens before its model is up and holds what it takes, so a
+    /// primary that answers proves nothing. The flag is read before anything
+    /// is sent: the request fails and neither target sees it.
+    @Test func swapInProgressSendsNothingToAnAnsweringPrimary() async throws {
+        let splash = MockSplashServer(scripts: [.json(["servedBy": "splash-marker"])])
+        let backup = MockSplashServer(scripts: [.json(["servedBy": "backup-marker"])])
+        let splashPort = try await splash.start()
+        let backupPort = try await backup.start()
+        defer {
+            Task { await splash.shutdown() }
+            Task { await backup.shutdown() }
+        }
+        let httpClient = makeHTTPClient()
+        defer { Task { try? await httpClient.shutdown() } }
+        let fixture = try makeFallbackFixture(splashPort: splashPort, backupPort: backupPort)
+
+        let outcome = await LocalTarget.executeWithFallback(
+            head: postHead(), bodyData: Data(passthroughBody().utf8),
+            targets: fixture.targets, httpClient: httpClient, requestID: "t-swap-answering",
+            swapInProgress: { true })
+        guard case .unreachable(let reason) = outcome else {
+            Issue.record("expected unreachable, got \(outcome)")
+            return
+        }
+        #expect(reason == "the local model is switching")
+        #expect(splash.requests.isEmpty)
+        #expect(backup.requests.isEmpty)
+    }
+
     // MARK: - Stream cut mid-response
 
     @Test func streamCutMidResponseYieldsCleanErrorEventNotHang() async throws {
@@ -849,6 +879,35 @@ import Testing
         let (head, responseBody, _) = try drainClientResponse(client)
         #expect(head.status == .ok)
         #expect(String(data: responseBody, encoding: .utf8)?.contains("backup-marker") == true)
+        finishChannel(client)
+    }
+
+    /// The same through the forward path, with an engine that listens and
+    /// answers: the client gets the 502 naming the switch, and neither the
+    /// engine nor the backup is sent the request.
+    @Test func forwardDuringASwapIsAnswered502ThoughTheEngineListens() async throws {
+        let splash = MockSplashServer(scripts: [.json(["id": "msg_local", "role": "assistant"])])
+        let backup = MockSplashServer(scripts: [.json(["servedBy": "backup-marker"])])
+        let splashPort = try await splash.start()
+        let backupPort = try await backup.start()
+        defer {
+            Task { await splash.shutdown() }
+            Task { await backup.shutdown() }
+        }
+        let fixture = try makeForwardFixture(splashPort: splashPort, backupPort: backupPort)
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let httpClient = makeHTTPClient()
+        defer { Task { try? await httpClient.shutdown() } }
+
+        let client = EmbeddedChannel()
+        await forward(fixture, httpClient: httpClient, channel: client, bodyText: passthroughBody(),
+                      swapInProgress: { true })
+        let (head, body, sawEnd) = try drainClientResponse(client)
+        #expect(head.status == .badGateway)
+        #expect(sawEnd)
+        #expect(String(data: body, encoding: .utf8)?.contains("the local model is switching") == true)
+        #expect(splash.requests.isEmpty)
+        #expect(backup.requests.isEmpty)
         finishChannel(client)
     }
 
