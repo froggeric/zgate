@@ -240,10 +240,17 @@ final class SplashManager {
     /// are never ours to signal. `beginStart` re-clears the suppression on
     /// the next deliberate start.
     func applySettings(_ newSettings: SplashSettings?) {
+        let turnedOff = settings?.keepRunning == true && newSettings?.keepRunning != true
         settings = newSettings
         guard newSettings?.keepRunning == true else {
             suppressingRelaunch = true
-            readinessTask?.cancel(); readinessTask = nil
+            // The readiness watch is stood down when the toggle TURNS off,
+            // not on every save that carries it off: with the toggle off a
+            // deliberate start still leaves a loading child to that watch,
+            // the only way it leaves `.starting`.
+            if turnedOff {
+                readinessTask?.cancel(); readinessTask = nil
+            }
             adoptedTask?.cancel(); adoptedTask = nil
             if child == nil { state = .stopped }
             return

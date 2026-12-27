@@ -464,9 +464,9 @@ import Testing
         #expect(persisted.count == 4 && manager.launchCount == 1 && manager.state == .stopped)   // and no save undoes it
     }
 
-    /// The preset sheet's add activates the new profile and starts its
-    /// download. A save never restarts an engine onto a profile that cannot
-    /// start: the record moves, and the engine is left as it is.
+    /// The preset sheet's add starts the new profile's download. A profile
+    /// that cannot start is added non-active: the record stays where it is,
+    /// and a running own child is not signalled.
     @Test func addingAPresetThatCannotStartLeavesARunningOwnChildAlone() async {
         for keepRunning in [false, true] {   // with the toggle on, every other save relaunches
             let manager = stubManager()
@@ -480,7 +480,8 @@ import Testing
             let preset = SplashProfile.fromPreset(SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL"))!
 
             await saveProfile(model, preset, activateWhenNew: true)
-            #expect(persisted.last?.activeProfileID == preset.id)   // the record moves, as before this plan
+            #expect(persisted.count == 1 && persisted.last?.activeProfileID == a.id)   // added, non-active
+            #expect(persisted.last?.profiles.contains { $0.id == preset.id } == true)
             #expect(manager.launchCount == 1)
             #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
             await manager.stop()
@@ -547,9 +548,9 @@ import Testing
             chip: nil, wiredLimitMB: 0, fileSizeAt: { _ in nil })
     }
 
-    /// The popover's menu asks for a start as well as the choice. An own
-    /// child serving the previous model is still not signalled, whatever the
-    /// toggle, and the record moves.
+    /// The popover's menu asks for a start as well as the choice. While an
+    /// own child serves the previous model, a choice onto a profile that
+    /// cannot start is neither recorded nor signalled, whatever the toggle.
     @Test func selectingOntoAPresetThatCannotStartSparesARunningOwnChild() async {
         let preset = SplashProfile.fromPreset(SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL"))!
         for keepRunning in [false, true] {
@@ -563,11 +564,163 @@ import Testing
             await manager.start(profile: a)
 
             await select(model, preset.id, startIfOff: true)
-            #expect(persisted.last?.activeProfileID == preset.id)   // the record moves
+            #expect(persisted.isEmpty && model.settings().activeProfileID == a.id)   // nothing is saved
             #expect(manager.launchCount == 1)
             #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
             await manager.stop()
         }
+    }
+
+    // MARK: A loading own child keeps its readiness watch; the record stays off a profile that cannot start (fix round 4 on Task 4)
+
+    /// A manager whose children are the stub process, held in `.starting` by
+    /// a probe the test switches on.
+    private func loadingManager(_ probe: SplashProbeSwitch) -> SplashManager {
+        SplashManager(
+            binaryPathProvider: { try writeSplashStub() }, clock: ManualSplashClock(),
+            probe: { _ in await probe.answers() })
+    }
+
+    /// The preset no test downloads: no file answers the tab's size lookup,
+    /// so the tab says it cannot start.
+    private func noFilePreset() -> SplashProfile {
+        SplashProfile.fromPreset(SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL"))!
+    }
+
+    /// With "keep running" off, a choice onto a profile that cannot start is
+    /// neither recorded nor signalled while an own child is still loading.
+    @Test func selectingOntoAPresetThatCannotStartSparesALoadingOwnChild() async {
+        let probe = SplashProbeSwitch()
+        let manager = loadingManager(probe)
+        let preset = noFilePreset()
+        let (a, _) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, preset]),
+            persist: { persisted.append($0) })
+
+        let loading = Task { await manager.start(profile: a) }
+        while manager.state == .stopped { await Task.yield() }   // launched, not answering yet
+        await select(model, preset.id, startIfOff: true)
+        #expect(persisted.isEmpty && model.settings().activeProfileID == a.id)   // nothing is saved
+        #expect(manager.launchCount == 1 && manager.state == .starting(profile: "a"))   // nothing is signalled
+
+        await probe.startAnswering()
+        await loading.value
+        if case .running(profile: "a", _, adopted: false) = manager.state {} else {
+            Issue.record("expected the child to come up running a, got \(manager.state)")
+        }
+        await manager.stop()
+    }
+
+    /// The preset sheet's add lands while an own child is still loading: the
+    /// preset is persisted non-active, and the child is left to come up.
+    @Test func addingAPresetThatCannotStartSparesALoadingOwnChild() async {
+        let probe = SplashProbeSwitch()
+        let manager = loadingManager(probe)
+        let preset = noFilePreset()
+        let (a, _) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a]),
+            persist: { persisted.append($0) })
+
+        let loading = Task { await manager.start(profile: a) }
+        while manager.state == .stopped { await Task.yield() }   // launched, not answering yet
+        await saveProfile(model, preset, activateWhenNew: true)
+        #expect(persisted.count == 1 && persisted.last?.activeProfileID == a.id)   // persisted, non-active
+        #expect(persisted.last?.profiles.contains { $0.id == preset.id } == true)
+        #expect(manager.launchCount == 1 && manager.state == .starting(profile: "a"))
+
+        await probe.startAnswering()
+        await loading.value
+        if case .running(profile: "a", _, adopted: false) = manager.state {} else {
+            Issue.record("expected the child to come up running a, got \(manager.state)")
+        }
+        await manager.stop()
+    }
+
+    /// A save that keeps the record where it is still reaches the manager
+    /// with the toggle off. That must not stand a loading child's readiness
+    /// watch down — only the toggle turning off does — or nothing would ever
+    /// notice the engine coming up.
+    @Test func aProfileSaveThatKeepsTheRecordSparesALoadingOwnChildsWatch() async {
+        let probe = SplashProbeSwitch()
+        let manager = loadingManager(probe)
+        let (a, _) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a]),
+            persist: { persisted.append($0) })
+
+        let loading = Task { await manager.start(profile: a) }
+        while manager.state == .stopped { await Task.yield() }   // launched, not answering yet
+        var renamed = a
+        renamed.name = "renamed"
+        await saveProfile(model, renamed, activateWhenNew: false)
+        #expect(persisted.count == 1 && manager.launchCount == 1)
+        #expect(manager.state == .starting(profile: "a"))   // still loading: neither stopped nor relaunched
+
+        await probe.startAnswering()
+        await loading.value
+        if case .running(profile: "a", _, adopted: false) = manager.state {} else {
+            Issue.record("expected the child to come up running a, got \(manager.state)")
+        }
+        await manager.stop()
+    }
+
+    /// With the engine off, a choice onto a profile that cannot start is
+    /// recorded like any other, and the popover's menu still asks for the
+    /// start. `modelDir` set keeps the manager's own missing-files guard
+    /// quiet, so the stub launches; the tab's verdict comes from an
+    /// installed Splash older than the preset needs.
+    @Test func selectingOntoAProfileThatCannotStartStillStartsAnOffEngine() async {
+        var blocked = SplashProfile.fromPreset(SplashPresetBinding(presetID: "qwen4-35b-a3b", quant: "UD-Q8_K_XL"))!
+        blocked.modelDir = "/tmp/any.gguf"
+        let manager = stubManager()
+        let (a, _) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, blocked]),
+            persist: { persisted.append($0) })
+        #expect(model.startBlocker(
+            for: blocked, installedVersion: "1.7.3-m1", chip: nil, wiredLimitMB: 0) != nil)
+
+        await model.select(
+            profileID: blocked.id, startIfOff: true, installedVersion: "1.7.3-m1",
+            chip: nil, wiredLimitMB: 0)
+        #expect(persisted.count == 1 && persisted.last?.activeProfileID == blocked.id)   // recorded, as before
+        #expect(manager.launchCount == 1)   // and the start attempted
+        await manager.stop()
+    }
+
+    /// Deleting the active profile empties the record while an own child
+    /// keeps running. A preset added then cannot start, so it does not
+    /// become the active one either.
+    @Test func addingAPresetThatCannotStartStaysNonActiveWithNoRecordOverARunningOwnChild() async {
+        let manager = stubManager()
+        let a = SplashProfile(name: "a", model: "local/a")
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a]),
+            persist: { persisted.append($0) })
+        await manager.start(profile: a)
+        model.deleteProfile(id: a.id)
+        let preset = noFilePreset()
+
+        await saveProfile(model, preset, activateWhenNew: false)   // added where no profile is active
+        #expect(persisted.count == 1 && persisted.last?.activeProfileID == nil)   // the record stays empty
+        #expect(persisted.last?.profiles.contains { $0.id == preset.id } == true)
+        #expect(manager.launchCount == 1)
+        if case .running(profile: "a", _, adopted: false) = manager.state {} else {
+            Issue.record("expected the child to come up running a, got \(manager.state)")
+        }
+        await manager.stop()
     }
 
     // MARK: Profile delete (spec §5.2)

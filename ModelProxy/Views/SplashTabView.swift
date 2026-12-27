@@ -70,7 +70,8 @@ final class SplashTabModel {
         await relaunch(followingSelection: followingSelection)
     }
 
-    /// The step `saveAndApply` and `saveProfile` share: persist, and refresh
+    /// The step every save on the tab shares — `saveAndApply`, `select` and
+    /// `saveProfile`: persist, and refresh
     /// the manager's settings.
     private func persistAndApply() {
         let s = settings()
@@ -109,11 +110,12 @@ final class SplashTabModel {
     /// picker does not, and with "keep running" on the save itself already
     /// restarts such an engine, so the menu adds no second start. Choosing
     /// the profile an own child already runs, or is still loading, does
-    /// nothing — no save, no reload. An own child that is running or loading
-    /// is never stopped for a start onto a profile that cannot start: the
-    /// choice is still recorded, and with the engine off or crashed the start
-    /// is attempted as for any selection, and the engine says why it cannot.
-    /// nothing — no save, no reload.
+    /// nothing — no save, no reload. Neither does a choice onto a profile
+    /// that cannot start (`startBlocker`) while an own child is running or
+    /// loading: the record stays on the model the child serves, and the
+    /// child is not signalled. With the engine off, crashed, stopping or
+    /// external, such a choice is recorded like any other, and where a
+    /// start is asked for, the engine says why it cannot.
     func select(
         profileID: UUID,
         startIfOff: Bool,
@@ -125,13 +127,13 @@ final class SplashTabModel {
         guard portIsValid, let chosen = profiles.first(where: { $0.id == profileID }) else { return }
         if activeProfileID == profileID, manager.child != nil,
            Self.ownChildServes(manager.state) { return }
-        let spareTheChild = Self.ownChildServes(manager.state)
-            && !canStart(
-                chosen, installedVersion: installedVersion, chip: chip,
-                wiredLimitMB: wiredLimitMB, fileSizeAt: fileSizeAt)
+        if Self.ownChildServes(manager.state),
+           !canStart(
+               chosen, installedVersion: installedVersion, chip: chip,
+               wiredLimitMB: wiredLimitMB, fileSizeAt: fileSizeAt) { return }
         activeProfileID = profileID
         persistAndApply()   // the record moves: persisted, the routing rebuilt
-        if !spareTheChild { await relaunch(followingSelection: true) }
+        await relaunch(followingSelection: true)
         guard startIfOff, !keepRunning, let p = settings().activeProfile else { return }
         switch manager.state {
         case .stopped, .crashed: await manager.start(profile: p)
@@ -139,9 +141,9 @@ final class SplashTabModel {
         }
     }
 
-    /// Whether `profile` can be started from the tab — the guard a profile
-    /// save and a selection share: neither stops an own child that is
-    /// running or loading for a start onto a profile that cannot start.
+    /// Whether `profile` can be started from the tab — the verdict a
+    /// selection and a profile save share; each keeps to its own rule for a
+    /// profile that cannot start (see `select` and `saveProfile`).
     private func canStart(
         _ profile: SplashProfile,
         installedVersion: String?,
@@ -179,13 +181,17 @@ final class SplashTabModel {
     /// running own child then restarts onto the new loaded profile, whatever
     /// the toggle; an external instance is never signalled; off or crashed,
     /// only the toggle starts anything. Two saves leave the engine as it
-    /// is: one that keeps the record where it is (a profile that stays
-    /// non-active, the active profile's name or a flag), and one that moves
-    /// it onto a profile that cannot start (`startBlocker`), as a preset
-    /// whose download has just begun — the record still moves.
+    /// is: one that keeps the record where it is — a profile that stays
+    /// non-active, the active profile's name or a flag — and one that moves
+    /// it onto a profile that cannot start (`startBlocker`). A preset whose
+    /// download has just begun cannot start, so it is added non-active, like
+    /// the first kind; an edit of the active profile whose model changes
+    /// onto files that are missing is the second kind — the record still
+    /// moves.
     /// `activateWhenNew` makes an added profile the active one (a preset
-    /// from the catalog); without it, an added profile becomes active only
-    /// when none is.
+    /// from the catalog) when it can start; without it, an added profile
+    /// becomes active only when none is. While an own child is running or
+    /// loading, a profile that cannot start never becomes the active one.
     func saveProfile(
         _ saved: SplashProfile,
         activateWhenNew: Bool,
@@ -196,8 +202,13 @@ final class SplashTabModel {
     ) async {
         let before = settings().activeProfile
         let isNew = !profiles.contains(where: { $0.id == saved.id })
-        upsertProfile(saved)
-        if isNew && activateWhenNew { activeProfileID = saved.id }
+        let canBeStarted = canStart(
+            saved, installedVersion: installedVersion, chip: chip,
+            wiredLimitMB: wiredLimitMB, fileSizeAt: fileSizeAt)
+        // An added profile that cannot start is added non-active — with no
+        // profile active it would otherwise become the active one.
+        upsertProfile(saved, selectIfNoneActive: canBeStarted || !Self.ownChildServes(manager.state))
+        if isNew && activateWhenNew, canBeStarted { activeProfileID = saved.id }
         let after = settings().activeProfile
         let selectionMoved = before?.id != after?.id || before?.model != after?.model
         persistAndApply()
