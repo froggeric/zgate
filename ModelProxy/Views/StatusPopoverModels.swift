@@ -203,8 +203,9 @@ enum SplashLifecycleChip: Equatable, Sendable {
                 symbolName: "circle.fill",
                 text: "splash · \(profile)" + (adopted ? " · external" : ""),
                 color: .green)
-        case .starting:
-            return .init(symbolName: "circle.lefthalf.filled", text: "splash · starting", color: .secondary)
+        case .starting(let profile):
+            return .init(
+                symbolName: "circle.lefthalf.filled", text: "splash · starting · \(profile)", color: .secondary)
         case .crashed(_, _, let nextRetry):
             var text = "splash"
             if let next = nextRetry {

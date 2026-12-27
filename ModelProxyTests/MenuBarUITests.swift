@@ -334,7 +334,7 @@ struct MenuBarUITests {
             == .init(symbolName: "circle.fill", text: "splash · p · external", color: .green))
         #expect(SplashLifecycleChip.face(
             for: .starting(profile: "p"), now: t0)
-            == .init(symbolName: "circle.lefthalf.filled", text: "splash · starting", color: .secondary))
+            == .init(symbolName: "circle.lefthalf.filled", text: "splash · starting · p", color: .secondary))
         #expect(SplashLifecycleChip.face(
             for: .stopping, now: t0)
             == .init(symbolName: "circle.lefthalf.filled", text: "splash · stopping", color: .secondary))

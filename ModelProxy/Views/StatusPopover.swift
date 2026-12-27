@@ -26,6 +26,15 @@ struct StatusPopover: View {
     @State private var splashApplying: Bool = false
     /// Slow tick so the splash chip and quota caption age without traffic.
     @State private var tick: Date = .now
+    /// The model menu's inputs and its pending question (spec 2026-12-26 §4.5-4.6).
+    /// The installed version and the wired limit are kept because a choice
+    /// hands them to `select`, the Splash tab's one way a model is chosen.
+    @State private var menuEntries: [LocalModelMenu.Entry] = []
+    @State private var engineModels: [SplashModelInfo] = []
+    @State private var installedVersion: String?
+    @State private var wiredLimitMB: Int = 0
+    @State private var windowShrink: LocalModelMenu.WindowShrink?
+    @State private var showWindowShrink = false
 
     private let slowTick = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
@@ -427,16 +436,66 @@ struct StatusPopover: View {
 
     // MARK: - Splash lifecycle
 
-    /// Only the splash chip remains in this row (2026-11-23): the rules
-    /// summary that shared it truncated after two lines and repeated
-    /// Settings → Rules. The chip stays — it is the one place the popover
-    /// shows splash's lifecycle.
+    /// The Splash chip is the label of a menu of models (spec 2026-12-26
+    /// §4.5). The slow tick and the manager's state keep it current.
     @ViewBuilder
     private var splashSection: some View {
         HStack {
             Spacer(minLength: 0)
+            splashMenu
+        }
+        .task(id: splashManager.state) { await refreshModelMenu() }
+        .alert(
+            "A smaller context window", isPresented: $showWindowShrink, presenting: windowShrink
+        ) { shrink in
+            Button("Switch anyway") { Task { await applyChoice(shrink.profileID) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { shrink in
+            Text(LocalModelMenu.windowShrinkMessage(
+                shrink, largestLocalRequest: LocalModelMenu.largestLocalRequest(
+                    in: trafficLog.entries,
+                    servedModel: configStore.config.splash?.activeProfile?.model)))
+        }
+    }
+
+    private var splashMenu: some View {
+        let profiles = configStore.config.splash?.profiles ?? []
+        return Menu {
+            ForEach(menuEntries) { entry in
+                Button {
+                    choose(entry)
+                } label: {
+                    HStack(spacing: 6) {
+                        ZStack {
+                            Color.clear.frame(width: 12, height: 1)
+                            if let profile = profiles.first(where: { $0.id == entry.id }),
+                               LocalModelMenu.checkedModelKey(splashManager.state, in: profiles)
+                                   == LocalModelMenu.modelKey(profile) {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                        Text(entry.title)
+                        if let reason = entry.disabledReason {
+                            Text(reason).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .disabled(!entry.isEnabled)
+                .help(entry.help)
+            }
+            Divider()
+            Button("Manage models…") { openSettingsWindow() }
+            if configStore.config.claudeSetup?.localIDEnabled == true {
+                Button("Claude Code's window for local is set in Settings → Clients") { openSettingsWindow() }
+            }
+        } label: {
             splashChip(splashManager.state)
         }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(!LocalModelMenu.isAvailable(splashManager.state))
+        .help("Choose the local model")
     }
 
     /// Lifecycle chip driven by the manager's process state (spec §5); the
@@ -454,6 +513,61 @@ struct StatusPopover: View {
                 .foregroundStyle(.secondary)
         }
         .help("Splash lifecycle managed by ZGate (Settings → Splash)")
+    }
+
+    /// The menu's inputs: the Splash tab's own verdict on each saved profile
+    /// — files present, the advisor's blocking issue — with the installed
+    /// version, chip and wired limit that tab reads, and what the engine
+    /// reports (the loaded model's window). The version and the limit stay
+    /// in state: a choice hands `select` the values its entry was judged by.
+    private func refreshModelMenu() async {
+        let settings = configStore.config.splash
+        let binary = SplashManager.resolvedBinaryPath(override: settings?.binaryPathOverride)
+        let installed = await SplashInstaller.installedVersion(binaryPath: binary)
+            .flatMap(SplashTabView.versionToken)
+        let verdicts = SplashTabModel(manager: splashManager, settings: settings, persist: { _ in })
+        installedVersion = installed
+        wiredLimitMB = WiredLimitService.liveWiredLimitMB()
+        menuEntries = LocalModelMenu.entries(profiles: settings?.profiles ?? []) { profile in
+            verdicts.startBlocker(
+                for: profile, installedVersion: installed, chip: SplashChip.current,
+                wiredLimitMB: wiredLimitMB)
+        }
+        engineModels = await SplashModelsClient().models(
+            baseURL: SplashModelsClient.endpoint(port: settings?.port ?? 8123))
+    }
+
+    /// Choosing a model: the window question first when the switch shrinks a
+    /// known window (spec §4.6), else the shared step at once.
+    private func choose(_ entry: LocalModelMenu.Entry) {
+        guard let chosen = configStore.config.splash?.profiles.first(where: { $0.id == entry.id }) else { return }
+        let loaded = configStore.config.splash?.activeProfile
+        if let loaded,
+           let shrink = LocalModelMenu.windowShrink(
+               chosen: chosen, loaded: loaded,
+               loadedWindow: LocalModelMenu.loadedWindow(profile: loaded, engineModels: engineModels)) {
+            windowShrink = shrink
+            showWindowShrink = true
+            return
+        }
+        Task { await applyChoice(entry.id) }
+    }
+
+    /// The shared step (spec §4.4-4.5) on a copy of the saved settings: the
+    /// choice is recorded, a running own child restarts onto it, and an
+    /// engine that is off or crashed starts.
+    private func applyChoice(_ profileID: UUID) async {
+        let chooser = SplashTabModel(
+            manager: splashManager, settings: configStore.config.splash,
+            persist: SplashTabModel.standardPersist(configStore: configStore, proxyServer: proxyServer))
+        await chooser.select(
+            profileID: profileID, startIfOff: true,
+            installedVersion: installedVersion, chip: SplashChip.current, wiredLimitMB: wiredLimitMB)
+    }
+
+    /// Settings from the popover: the panel closes first (the gear's step).
+    private func openSettingsWindow() {
+        SettingsPresenter.shared.present(dismiss: { dismiss() }, open: { openSettings() })
     }
 
     // MARK: - Control Row
@@ -496,7 +610,7 @@ struct StatusPopover: View {
                 // SettingsPresenter brings Settings front. Why it has to
                 // switch the activation policy: its header comment.
                 Button {
-                    SettingsPresenter.shared.present(dismiss: { dismiss() }, open: { openSettings() })
+                    openSettingsWindow()
                 } label: {
                     Image(systemName: "gear")
                 }
