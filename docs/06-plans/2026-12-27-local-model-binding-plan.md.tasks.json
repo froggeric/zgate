@@ -1,0 +1,97 @@
+{
+  "planPath": "docs/06-plans/2026-12-27-local-model-binding-plan.md",
+  "tasks": [
+    {
+      "id": 0,
+      "subject": "Task 1: The loaded model is substituted when the routing table is built",
+      "status": "pending",
+      "description": "\n**Goal:** Add the marker and `AppConfig.resolvingLoadedModel`, and make `RoutingSnapshot.init` read the resolved mappings.\n\n**Files:**\n- Modify: `ModelProxy/Models/AppConfig.swift:460-462`\n- Modify: `ModelProxy/Proxy/RoutingSnapshot.swift:143-146, 207-208`\n- Test: `ModelProxyTests/LoadedModelResolutionTests.swift` (new)\n\n**Acceptance Criteria:**\n- [ ] A target model of `local` on a row whose target vendor is the splash vendor becomes the active profile's model: on an exact row, a class row and a disabled row.\n- [ ] Backup targets, a pinned id, a row on another loopback vendor, and the marker with no active profile are untouched.\n- [ ] Through `RequestRouter.resolve` and `LocalTarget.wireBody`, a request for `local` names the loaded model on the wire.\n\n**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/LoadedModelResolutionTests 2>&1 | tail -15` → the five tests of the new suite pass; `** TEST SUCCEEDED **`.\n\n```json:metadata\n{\"files\": [\"ModelProxy/Models/AppConfig.swift\", \"ModelProxy/Proxy/RoutingSnapshot.swift\", \"ModelProxyTests/LoadedModelResolutionTests.swift\"], \"verifyCommand\": \"xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/LoadedModelResolutionTests 2>&1 | tail -15\", \"acceptanceCriteria\": [\"marker resolved on exact, class and disabled engine rows\", \"backups, pinned ids, other loopback vendors and no-profile case untouched\", \"router resolve and wireBody name the loaded model\"], \"modelTier\": \"standard\"}\n```"
+    },
+    {
+      "id": 1,
+      "subject": "Task 2: Migration 14 and the `local` rule helpers",
+      "status": "pending",
+      "blockedBy": [
+        0
+      ],
+      "description": "\n**Goal:** Rewrite hand-written `local/…` ids on engine rows to the marker at each load, and make `ClaudeSetupLocalRule` write and judge the marker.\n\n**Files:**\n- Modify: `ModelProxy/Services/ConfigStore.swift:346-347`\n- Modify: `ModelProxy/Services/ClaudeSetupModel.swift:149-150, 166-170, 172-208`\n- Test: `ModelProxyTests/ConfigMigrationTests.swift:408-456` (two tests updated, three added)\n- Test: `ModelProxyTests/ClaudeSetupMigrationTests.swift:21, 47-57, 79-91, 104-114`\n- Depends on: Task 1 (`AppConfig.loadedModelMarker`).\n\n**Acceptance Criteria:**\n- [ ] Migration 14 rewrites `local/…` to the marker on every engine row, enabled or disabled, at each load; it is idempotent; other vendors, backups and a row on another loopback vendor keep their text.\n- [ ] `sync` writes the marker; `isStale` is true for a rule that carries another id or sits on another vendor, and false for a synced rule.\n- [ ] The route, not the row, follows the active profile.\n\n**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/ConfigMigrationTests -only-testing:ZGateTests/ClaudeSetupMigrationTests 2>&1 | tail -15` → both suites pass, including `migration14NamesEveryEngineRowLocal`, `migration14LeavesOtherLoopbackVendorsAlone`, `migration14IsIdempotentAndRevertsAHandWrittenId`, `aChangedProfileMovesTheRouteAndLeavesTheRuleAlone`, `aPinnedRuleIsStaleUntilSynced`, `aRuleOnAnotherVendorIsStale`; `** TEST SUCCEEDED **`.\n\n```json:metadata\n{\"files\": [\"ModelProxy/Services/ConfigStore.swift\", \"ModelProxy/Services/ClaudeSetupModel.swift\", \"ModelProxyTests/ConfigMigrationTests.swift\", \"ModelProxyTests/ClaudeSetupMigrationTests.swift\"], \"verifyCommand\": \"xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/ConfigMigrationTests -only-testing:ZGateTests/ClaudeSetupMigrationTests 2>&1 | tail -15\", \"acceptanceCriteria\": [\"migration 14 rewrites every engine row at each load and is idempotent\", \"sync writes the marker; isStale covers a written id and another vendor\", \"the route, not the row, follows the active profile\"], \"modelTier\": \"standard\"}\n```"
+    },
+    {
+      "id": 2,
+      "subject": "Task 3: The Clients section and the configurator's context",
+      "status": "pending",
+      "blockedBy": [
+        0,
+        1
+      ],
+      "description": "\n**Goal:** Show the loaded model behind the rule, name a stale rule as one that points at another id, and pin that the `local` window follows the route.\n\n**Files:**\n- Modify: `ModelProxy/Views/ClaudeSetupSection.swift:259, 262-268`\n- Test: `ModelProxyTests/ClaudeSetupRecommendationTests.swift` (one test, inserted before line 100)\n- Depends on: Tasks 1 and 2.\n\n**Acceptance Criteria:**\n- [ ] The rule line reads `local → the loaded model (<id>) @ <vendor>`.\n- [ ] The stale text says the rule points at a written id; its button says \"Point the rule at the loaded model\".\n- [ ] `ClaudeSetupModel.Context.from(config:boundPorts:)` names the loaded model for `local`, whichever profile is active, while the row keeps the marker.\n\n**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/ClaudeSetupRecommendationTests 2>&1 | tail -15` → the suite passes, including `theLocalContextFollowsTheLoadedModelNotTheRow`; `** TEST SUCCEEDED **`.\n\n```json:metadata\n{\"files\": [\"ModelProxy/Views/ClaudeSetupSection.swift\", \"ModelProxyTests/ClaudeSetupRecommendationTests.swift\"], \"verifyCommand\": \"xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/ClaudeSetupRecommendationTests 2>&1 | tail -15\", \"acceptanceCriteria\": [\"rule line names the loaded model\", \"stale text and button speak of the loaded model\", \"the configurator's context follows the route\"], \"modelTier\": \"standard\"}\n```"
+    },
+    {
+      "id": 3,
+      "subject": "Task 4: A running engine follows the selection, and one way to choose a model",
+      "status": "pending",
+      "blockedBy": [
+        0,
+        1
+      ],
+      "description": "\n**Goal:** Make a saved selection reach an engine that is ZGate's own child, gather the recording in `SplashTabModel.select`, share one persist step that rebuilds the proxy's routing, and expose the tab's start verdict per profile.\n\n**Files:**\n- Modify: `ModelProxy/Views/SplashTabView.swift:57-73` (`saveAndApply`), `130-142` (`canStartActiveProfile`), `299-307` (persist closure), `311-313` (anchor), `477` (picker), `729` (`versionToken`)\n- Test: `ModelProxyTests/SplashTabModelTests.swift` (nine tests, inserted before line 124)\n- Depends on: Tasks 1 and 2.\n\n**Acceptance Criteria:**\n- [ ] With \"keep running\" off, a running own child restarts onto the chosen profile; an external instance is never signalled; with the engine off the tab records only and the menu starts.\n- [ ] Choosing the model an own child already runs saves nothing and restarts nothing; an unknown profile and a mid-edit port change nothing.\n- [ ] `standardPersist` rebuilds the proxy's routing when the loaded model changed; `follow` moves only the active profile.\n- [ ] `startBlocker` returns `not downloaded` for a profile whose files are missing and nil for one that can start.\n\n**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/SplashTabModelTests 2>&1 | tail -15` → the suite passes, including the nine new tests; `** TEST SUCCEEDED **`.\n\n```json:metadata\n{\"files\": [\"ModelProxy/Views/SplashTabView.swift\", \"ModelProxyTests/SplashTabModelTests.swift\"], \"verifyCommand\": \"xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/SplashTabModelTests 2>&1 | tail -15\", \"acceptanceCriteria\": [\"own child follows the selection; external never signalled; off records only, menu starts\", \"loaded model chosen again restarts nothing; unknown profile and mid-edit port change nothing\", \"routing rebuilt when the loaded model changes; follow moves only the active profile\", \"startBlocker names the reason\"], \"modelTier\": \"standard\"}\n```"
+    },
+    {
+      "id": 4,
+      "subject": "Task 5: The swap window",
+      "status": "pending",
+      "blockedBy": [
+        0
+      ],
+      "description": "\n**Goal:** Raise a thread-safe flag in `SplashManager` while a swap runs, make the local ladder skip the backups then without counting toward the backup flip, keep an engine class rule eligible during a swap, and wire the flag from the app to the proxy.\n\n**Files:**\n- Modify: `ModelProxy/Services/SplashManager.swift` (after line 73, after line 84, lines 255-263, 269-270, 292-293, 333-334, 369, 438-439, 463-464)\n- Modify: `ModelProxy/Proxy/LocalTarget.swift:157-168, 192`\n- Modify: `ModelProxy/Proxy/ProxyForwarder.swift:42-44, 536-538, 1360-1371, 1383-1387`\n- Modify: `ModelProxy/Proxy/ProxyChannelHandler.swift` (after line 38, line 58, after line 73, after line 151)\n- Modify: `ModelProxy/Proxy/ProxyServer.swift` (after line 120, lines 398-401, after line 421)\n- Modify: `ModelProxy/Proxy/RequestRouter.swift:13-24, 72`\n- Modify: `ModelProxy/Proxy/RouterExtensions.swift` (lines 86, 91-95, before line 273)\n- Modify: `ModelProxy/App/ModelProxyApp.swift` (after line 61)\n- Test: `ModelProxyTests/SplashManagerTests.swift` (before line 243), `ModelProxyTests/LocalTargetTests.swift` (lines 725-729, 746-747; before lines 602 and 782), `ModelProxyTests/LoadedModelResolutionTests.swift` (append)\n- Depends on: Task 1 (the test file it appends to).\n\n**Acceptance Criteria:**\n- [ ] A start that displaces an own child raises the flag before the child is signalled and drops it when the state leaves `.starting`; a first start raises nothing.\n- [ ] While the flag is raised, the ladder returns `.unreachable` without touching the backups; the forwarder answers 502, does not count the failure toward the flip, and the backup serves again once the flag drops.\n- [ ] A class row that points at the engine stays eligible during a swap despite a stale health probe.\n- [ ] The app hands the proxy one closure, `splashManager.isSwapping`; no other path starts an engine or touches the GPU.\n\n**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/LoadedModelResolutionTests -only-testing:ZGateTests/LocalTargetTests -only-testing:ZGateTests/SplashManagerTests 2>&1 | tail -15` → the three suites pass, including `swapFlagSpansAStartThatDisplacesAnOwnedChild`, `swapInProgressSkipsTheBackup`, `forwardLocalSwapFailuresNeitherServeTheBackupNorFlipTheRoute`, `aClassRowToTheEngineStaysEligibleWhileASwapRuns`; `** TEST SUCCEEDED **`.\n\n```json:metadata\n{\"files\": [\"ModelProxy/Services/SplashManager.swift\", \"ModelProxy/Proxy/LocalTarget.swift\", \"ModelProxy/Proxy/ProxyForwarder.swift\", \"ModelProxy/Proxy/ProxyChannelHandler.swift\", \"ModelProxy/Proxy/ProxyServer.swift\", \"ModelProxy/Proxy/RequestRouter.swift\", \"ModelProxy/Proxy/RouterExtensions.swift\", \"ModelProxy/App/ModelProxyApp.swift\", \"ModelProxyTests/SplashManagerTests.swift\", \"ModelProxyTests/LocalTargetTests.swift\", \"ModelProxyTests/LoadedModelResolutionTests.swift\"], \"verifyCommand\": \"xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/LoadedModelResolutionTests -only-testing:ZGateTests/LocalTargetTests -only-testing:ZGateTests/SplashManagerTests 2>&1 | tail -15\", \"acceptanceCriteria\": [\"flag raised before the old child is signalled and dropped when the state leaves starting\", \"ladder and forwarder fail during a swap without counting toward the flip\", \"engine class rule stays eligible during a swap\", \"the app wires one closure\"], \"modelTier\": \"standard\"}\n```"
+    },
+    {
+      "id": 5,
+      "subject": "Task 6: `LocalModelMenu`, the pure derivations",
+      "status": "pending",
+      "description": "\n**Goal:** Hold everything the popover's menu decides: entries per model with their reason when disabled, the checkmark, the action per engine state, and the window question.\n\n**Files:**\n- Modify: `ModelProxy/Views/StatusPopoverModels.swift` (append at the end)\n- Test: `ModelProxyTests/LocalModelMenuTests.swift` (new)\n- Depends on: nothing.\n\n**Acceptance Criteria:**\n- [ ] One entry per model, standing for the first profile of that model; a disabled entry carries its reason.\n- [ ] The checkmark, the action and the availability follow spec §4.5's table.\n- [ ] The window question appears only for a known shrink, uses what the engine reports for the loaded model, and its text is the spec's.\n\n**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/LocalModelMenuTests 2>&1 | tail -15` → the seven tests pass; `** TEST SUCCEEDED **`.\n\n```json:metadata\n{\"files\": [\"ModelProxy/Views/StatusPopoverModels.swift\", \"ModelProxyTests/LocalModelMenuTests.swift\"], \"verifyCommand\": \"xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/LocalModelMenuTests 2>&1 | tail -15\", \"acceptanceCriteria\": [\"one entry per model, first profile stands for it, reason when disabled\", \"checkmark, action and availability follow the table\", \"window question only for a known shrink, engine report wins, spec text\"], \"modelTier\": \"standard\"}\n```"
+    },
+    {
+      "id": 6,
+      "subject": "Task 7: The popover menu and the label during a load",
+      "status": "pending",
+      "blockedBy": [
+        3,
+        5
+      ],
+      "description": "\n**Goal:** Make the Splash chip the label of a menu of models, ask the window question, open Settings from the menu's two lines, and name the profile while it loads.\n\n**Files:**\n- Modify: `ModelProxy/Views/StatusPopover.swift` (after line 28; lines 430-440; after line 457; line 499)\n- Modify: `ModelProxy/Views/StatusPopoverModels.swift:206-207`\n- Test: `ModelProxyTests/MenuBarUITests.swift:335-337`\n- Depends on: Tasks 4 and 6.\n\n**Acceptance Criteria:**\n- [ ] The chip is a menu: one item per model with a checkmark on the loaded one, a disabled item names its reason, and two lines open Settings (the second only while the `local` id is on).\n- [ ] A choice that shrinks a known window raises a question with **Switch anyway** and **Cancel**; any other choice applies at once.\n- [ ] The menu is disabled while the engine starts or stops; the chip reads `splash · starting · <profile>` while it loads.\n\n**Verify:** `xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/MenuBarUITests 2>&1 | tail -15` → `lifecycleChipFaces` passes with the new text; the build of `StatusPopover.swift` succeeds; `** TEST SUCCEEDED **`.\n\n```json:metadata\n{\"files\": [\"ModelProxy/Views/StatusPopover.swift\", \"ModelProxy/Views/StatusPopoverModels.swift\", \"ModelProxyTests/MenuBarUITests.swift\"], \"verifyCommand\": \"xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/MenuBarUITests 2>&1 | tail -15\", \"acceptanceCriteria\": [\"chip is a menu: per-model items with checkmark and reasons, two Settings lines\", \"window question on a known shrink with Switch anyway and Cancel\", \"menu disabled while starting or stopping; chip names the profile while loading\"], \"modelTier\": \"standard\"}\n```"
+    },
+    {
+      "id": 7,
+      "subject": "Task 8: Documentation",
+      "status": "pending",
+      "blockedBy": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "description": "\n**Goal:** Record the feature page, the README and spec pointers, and mark the spec approved.\n\n**Files:**\n- Create: `docs/05-features/2026-12-26-local-model-binding.md`\n- Modify: `docs/specs/2026-12-26-local-model-binding-design.md:4, 198`; `README.md:34` and before line 283; `docs/specs/2026-11-16-splash-lifecycle-design.md` (before line 198); `docs/specs/2026-11-23-claude-settings-configurator-design.md` (before line 231); `docs/00-AI-CONTEXT.md` (after line 146)\n- Depends on: Tasks 1-7.\n\n**Acceptance Criteria:**\n- [ ] The feature page states the behaviour, the boundary cases and the tests; the README and both older specs say what changed; the AI context points at the page.\n- [ ] The spec's status line says it is approved (2026-12-27, three §9 defaults kept) and its Change History has the row.\n\n**Verify:** `grep -n 'loaded model' docs/05-features/2026-12-26-local-model-binding.md README.md docs/00-AI-CONTEXT.md | wc -l` → at least 8; `grep -n 'Status:' docs/specs/2026-12-26-local-model-binding-design.md` → the approved line.\n\n```json:metadata\n{\"files\": [\"docs/05-features/2026-12-26-local-model-binding.md\", \"docs/specs/2026-12-26-local-model-binding-design.md\", \"docs/specs/2026-11-16-splash-lifecycle-design.md\", \"docs/specs/2026-11-23-claude-settings-configurator-design.md\", \"docs/00-AI-CONTEXT.md\", \"README.md\"], \"verifyCommand\": \"grep -n 'loaded model' docs/05-features/2026-12-26-local-model-binding.md README.md docs/00-AI-CONTEXT.md | wc -l\", \"acceptanceCriteria\": [\"feature page, README, both older specs and the AI context updated\", \"spec marked approved with its Change History row\"], \"modelTier\": \"mechanical\"}\n```"
+    },
+    {
+      "id": 8,
+      "subject": "Task 9: One verification script for the whole plan",
+      "status": "pending",
+      "blockedBy": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "description": "\n**Goal:** Run every suite the plan touches once, one tally line each.\n\n**Files:**\n- Create (outside the repository): `/tmp/zgate-local-model-binding-verify.sh`\n- Depends on: Tasks 1-8.\n\n**Acceptance Criteria:**\n- [ ] The script prints one line per suite and a tally; every suite passes, or a failure is fixed in its owning task before the plan is called done.\n\n**Verify:** `sh /tmp/zgate-local-model-binding-verify.sh` → ten `PASS` lines and `TALLY TOTAL: 10 suites, 0 failed`.\n\n```json:metadata\n{\"files\": [], \"verifyCommand\": \"sh /tmp/zgate-local-model-binding-verify.sh\", \"acceptanceCriteria\": [\"ten PASS lines and TALLY TOTAL: 10 suites, 0 failed\"], \"modelTier\": \"mechanical\"}\n```"
+    }
+  ],
+  "lastUpdated": "2026-12-26T23:47:41+00:00"
+}
