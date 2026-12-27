@@ -279,6 +279,16 @@ final class SplashTabModel {
         await relaunch(followingSelection: true)
     }
 
+    /// The words a row of a download leads with when the download is not the
+    /// active profile's — its model and quant — so that it is never read as
+    /// one of the active profile's rows. Empty for the active profile's own
+    /// download.
+    static func downloadLead(_ binding: SplashPresetBinding, of active: SplashProfile?) -> String {
+        guard active?.preset != binding else { return "" }
+        let name = SplashPreset.find(id: binding.presetID)?.name ?? binding.presetID
+        return "\(name) (\(binding.quant)): "
+    }
+
     /// The save step every surface shares — the Splash tab and the popover's
     /// menu: the settings land in the config, the `local` rule stays on the
     /// marker, and the proxy's routing is rebuilt whenever a rule moved or
@@ -663,7 +673,11 @@ struct SplashTabView: View {
         } message: {
             if let profile = deletingProfile, let m = model {
                 if m.activeProfileID == profile.id {
-                    Text("Deleting the active profile also clears the active selection — splash won't start until you pick another.")
+                    if m.profiles.contains(where: { $0.id != profile.id }) {
+                        Text("Deleting the active profile moves the active selection to the first profile left. An engine ZGate started switches to it, unless it serves that model already.")
+                    } else {
+                        Text("Deleting the last profile clears the active selection — splash won't start until you pick another.")
+                    }
                 } else {
                     Text("Remove \"\(profile.name)\"? This cannot be undone.")
                 }
@@ -869,9 +883,14 @@ struct SplashTabView: View {
             }
 
             // The active profile's files. A download in progress has its own
-            // rows (`downloadStatusRows`).
+            // rows (`downloadStatusRows`), with one exception: a download of
+            // another profile's that sits paused or failed shows beside this
+            // row, which stays — hidden, its Resume and Retry acted on a
+            // model the tab did not name.
             switch downloader.state {
-            case .idle, .completed:
+            case .idle, .completed,
+                 .paused where downloader.binding != binding,
+                 .failed where downloader.binding != binding:
                 if !missing.isEmpty {
                     let missingBytes = missing.reduce(Int64(0)) { $0 + $1.sizeBytes }
                     let hasDir = !(m.storage?.modelsDirectory?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
@@ -905,10 +924,13 @@ struct SplashTabView: View {
     /// profile: a preset added while the engine runs is added without
     /// becoming active, and its download still needs its progress, and its
     /// Pause, Cancel, Resume and Retry. Pause and Cancel act on the
-    /// downloader; Resume and Retry on the binding it keeps.
+    /// downloader; Resume and Retry on the binding it keeps. A download that
+    /// is not the active profile's renders under that profile's rows, so
+    /// each of its rows leads with the model it is for (`downloadLead`).
     @ViewBuilder
     private func downloadStatusRows(_ m: SplashTabModel) -> some View {
         if let binding = downloader.binding {
+            let lead = SplashTabModel.downloadLead(binding, of: m.settings().activeProfile)
             switch downloader.state {
             case .preparing(let name):
                 HStack(spacing: 8) {
@@ -927,7 +949,7 @@ struct SplashTabView: View {
                         let speedStr = prog.speedBytesPerSec > 0
                             ? " · \(Self.byteString(Int64(prog.speedBytesPerSec)))/s"
                             : ""
-                        Text("File \(prog.fileIndex)/\(prog.totalFiles): \(prog.currentFileName) — \(doneStr) of \(totalStr)\(speedStr)")
+                        Text("\(lead)File \(prog.fileIndex)/\(prog.totalFiles): \(prog.currentFileName) — \(doneStr) of \(totalStr)\(speedStr)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -940,12 +962,12 @@ struct SplashTabView: View {
             case .verifying(let fileName, let idx, let total):
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Verifying SHA-256 (\(idx)/\(total)): \(fileName)…")
+                    Text("\(lead)Verifying SHA-256 (\(idx)/\(total)): \(fileName)…")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             case .paused(_, let done, let total):
                 HStack {
-                    Text("Download paused (\(Self.byteString(done)) of \(Self.byteString(total)) saved on disk).")
+                    Text("\(lead)Download paused (\(Self.byteString(done)) of \(Self.byteString(total)) saved on disk).")
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("Resume Download") {
@@ -954,7 +976,7 @@ struct SplashTabView: View {
                 }
             case .failed(let message):
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(message).font(.caption).foregroundStyle(.red)
+                    Text(lead + message).font(.caption).foregroundStyle(.red)
                     Button("Retry Download") {
                         startInlineDownload(m: m, binding: binding)
                     }

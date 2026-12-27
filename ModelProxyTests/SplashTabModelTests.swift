@@ -1172,6 +1172,20 @@ import Testing
         await manager.stop()
     }
 
+    /// A download that is not the active profile's renders under that
+    /// profile's rows: each of its rows leads with its model and quant, so
+    /// it is never read as one of theirs. The active profile's own download
+    /// keeps its wording.
+    @Test func aDownloadThatIsNotTheActiveProfilesLeadsItsRowsWithItsModel() {
+        let binding = SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL")
+        let name = SplashPreset.find(id: binding.presetID)?.name ?? binding.presetID
+        let lead = "\(name) (UD-Q8_K_XL): "
+        #expect(SplashTabModel.downloadLead(binding, of: nil) == lead)   // no active profile
+        #expect(SplashTabModel.downloadLead(binding, of: SplashProfile(name: "a", model: "local/a")) == lead)
+        #expect(SplashTabModel.downloadLead(binding, of: SplashProfile.fromPreset(binding)!) == "")
+    }
+
+
     // MARK: Profile delete (spec §5.2)
 
     private func tabModel(_ settings: SplashSettings) -> SplashTabModel {

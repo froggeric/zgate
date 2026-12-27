@@ -39,3 +39,4 @@ The table states three of the spec's ten boundary cases; the other seven are in 
 
 - 2026-12-27 — first version, with the implementation.
 - 2026-12-27 — fix wave after the final review: a choice is keyed on the model served, a start in flight spans its stop and is voided by Stop and quit, deleting the served profile moves the record and the engine, a download's rows follow the download.
+- 2026-12-27 — follow-up round after the re-review: a choice is keyed on the record when the engine names a profile no save carries, and is saved over a start in flight; a preset that cannot start is added non-active through a start in flight too; a download that is not the active profile's names its model in every row, and the active profile keeps its own row beside one that sits paused or failed; the delete confirmation says where the selection goes.
