@@ -115,12 +115,7 @@ final class SplashTabModel {
     /// loading: the record stays on the model the child serves, and the
     /// child is not signalled. With the engine off, crashed, stopping or
     /// external, such a choice is recorded like any other, and where a
-    /// start is asked for, the engine says why it cannot. A start in flight
-    /// — parked in the pending-update gate, where no state says so yet —
-    /// closes the choice as `.starting` closes the popover's menu: nothing
-    /// is saved and nothing is signalled. Its restart would be refused there,
-    /// and the saved record would name a model the parked start does not
-    /// launch.
+    /// start is asked for, the engine says why it cannot.
     func select(
         profileID: UUID,
         startIfOff: Bool,
@@ -129,8 +124,7 @@ final class SplashTabModel {
         wiredLimitMB: Int,
         fileSizeAt: (String) -> Int64? = SplashPreset.defaultFileSizeAt
     ) async {
-        guard portIsValid, !manager.startInFlight,
-              let chosen = profiles.first(where: { $0.id == profileID }) else { return }
+        guard portIsValid, let chosen = profiles.first(where: { $0.id == profileID }) else { return }
         if activeProfileID == profileID, manager.child != nil,
            Self.ownChildServes(manager.state) { return }
         if Self.ownChildServes(manager.state),

@@ -624,11 +624,13 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
     }
 
     /// A start parked in the gate is in flight, and no state says so: the
-    /// old engine still runs. A second start is refused while the first is
-    /// parked. Both would wait on the same stop grace, and the second launch
-    /// would overwrite `child` while the first replacement still loaded. The
-    /// flag drops once the start has passed the gate.
-    @Test func aSecondStartIsRefusedWhileOneIsParkedInTheGate() async throws {
+    /// old engine still runs. A start that arrives then supersedes it: the
+    /// parked start launches the later profile, so one replacement is
+    /// launched and `child` tracks it. Run on its own, the second would wait
+    /// on the same stop grace and overwrite `child` while the first
+    /// replacement still loaded. The flag drops once the start has passed
+    /// the gate.
+    @Test func aSecondStartSupersedesOneParkedInTheGate() async throws {
         let m = makeManager { _ in true }
         try await m.start(profile: SplashProfile(name: "a", model: "m"))
         try await waitForStubStdout(m)
@@ -662,18 +664,19 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
         while !secondReturned.load(), Date() < returnedBy {
             try await Task.sleep(nanoseconds: 1_000_000)
         }
-        // Refused at once: it never reaches the gate, launches nothing and
-        // signals nothing.
+        // Taken at once, and nothing runs on its own: the parked start still
+        // holds the launch.
         #expect(secondReturned.load())
         #expect(gateCalls == 1)
         #expect(m.launchCount == 1)
         #expect(m.state == runningA)
+        #expect(m.startInFlight)
 
         gate.open()
         await first.value
         await second.value
-        // One replacement, launched by the start that was parked, and tracked.
-        #expect(m.state == .running(profile: "b", since: m.stateRunningSince!, adopted: false))
+        // One replacement, launched for the later request, and tracked.
+        #expect(m.state == .running(profile: "c", since: m.stateRunningSince!, adopted: false))
         #expect(m.launchCount == 2)
         #expect(m.child?.isRunning == true)
         #expect(!m.startInFlight)
