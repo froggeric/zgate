@@ -130,16 +130,21 @@ final class SplashTabModel {
     /// the model an own child already serves, or is still loading, does
     /// nothing — no save, no reload. The key is the model, as the menu's
     /// entries are: the profile the state names, or any other profile of
-    /// that model, which is what the menu's single entry stands for. The
-    /// profile id alone is no key: with the record on another model than the
-    /// one served, choosing the record's profile restarts the engine onto
-    /// it. Neither does a choice onto a profile that cannot start
-    /// (`startBlocker`) while an own child is running or loading, or while a
-    /// start is in flight over one: the record stays on the model the child
-    /// serves or the start will launch, and the child is not signalled. With
-    /// the engine off, crashed or external, such a choice is recorded like
-    /// any other, and where a start is asked for, the engine says why it
-    /// cannot.
+    /// that model, which is what the menu's single entry stands for. When no
+    /// saved profile carries the name the state carries — the served profile
+    /// was renamed or deleted since the engine loaded it — the record stands
+    /// for the model served. The profile id alone is no key: with the record
+    /// on another model than the one served, choosing the record's profile
+    /// restarts the engine onto it. None of the first two rules holds while
+    /// a start is in flight: its launch is still to come, so a choice is
+    /// saved like any other and supersedes it, re-choosing the model the old
+    /// engine serves included. A choice onto a profile that cannot start
+    /// (`startBlocker`) is not recorded while an own child is running or
+    /// loading, or while a start is in flight over one: the record stays on
+    /// the model the child serves or the start will launch, and the child is
+    /// not signalled. With the engine off, crashed or external, such a
+    /// choice is recorded like any other, and where a start is asked for,
+    /// the engine says why it cannot.
     func select(
         profileID: UUID,
         startIfOff: Bool,
@@ -149,10 +154,8 @@ final class SplashTabModel {
         fileSizeAt: (String) -> Int64? = SplashPreset.defaultFileSizeAt
     ) async {
         guard portIsValid, let chosen = profiles.first(where: { $0.id == profileID }) else { return }
-        if let serving = servedByOwnChild,
-           (serving.id == profileID
-            || LocalModelMenu.modelKey(serving) == LocalModelMenu.modelKey(chosen)) { return }
-        if (Self.ownChildServes(manager.state) || (manager.child != nil && manager.startInFlight)),
+        if !manager.startInFlight, ownChildServesModel(of: chosen) { return }
+        if ownChildHoldsTheEngine,
            !canStart(
                chosen, installedVersion: installedVersion, chip: chip,
                wiredLimitMB: wiredLimitMB, fileSizeAt: fileSizeAt) { return }
@@ -201,6 +204,26 @@ final class SplashTabModel {
         }
     }
 
+    /// Whether an engine ZGate started is running, loading or about to
+    /// relaunch — a start in flight over its child. The record never moves
+    /// onto a profile that cannot start meanwhile (see `select` and
+    /// `saveProfile`).
+    private var ownChildHoldsTheEngine: Bool {
+        Self.ownChildServes(manager.state) || (manager.child != nil && manager.startInFlight)
+    }
+
+    /// Whether an own child serves the model `chosen` names already, so that
+    /// choosing it again changes nothing: no save, no reload. The key is the
+    /// model, as the menu's entries are — the profile the state names, or
+    /// any other profile of that model. The state carries a name only: when
+    /// no saved profile carries it, the record stands for the model served.
+    private func ownChildServesModel(of chosen: SplashProfile) -> Bool {
+        let key = LocalModelMenu.modelKey(chosen)
+        if let serving = servedByOwnChild { return LocalModelMenu.modelKey(serving) == key }
+        return manager.child != nil && Self.ownChildServes(manager.state)
+            && settings().activeProfile.map { LocalModelMenu.modelKey($0) == key } == true
+    }
+
     /// A choice recorded from another surface (the popover's model menu,
     /// spec §5): the picker shows it; every other field, saved or not, is kept.
     func follow(activeProfileID: UUID?) {
@@ -220,10 +243,11 @@ final class SplashTabModel {
     /// non-active, the active profile's name or a flag — and one that moves
     /// it onto a profile that cannot start (`startBlocker`): nothing is
     /// relaunched onto such a profile. While an own child is running or
-    /// loading, a profile that cannot start is never made the active one, so
-    /// a preset whose download has just begun is added non-active. With the
-    /// engine off, crashed, stopping or external, an added profile becomes
-    /// the active one as before this plan, download or no download.
+    /// loading, or a start is in flight over one, a profile that cannot
+    /// start is never made the active one, so a preset whose download has
+    /// just begun is added non-active. With the engine off, crashed,
+    /// external — or stopping with no start in flight — an added profile
+    /// becomes the active one as before this plan, download or no download.
     /// `activateWhenNew` makes an added profile the active one (a preset
     /// from the catalog); without it, an added profile becomes active only
     /// when none is.
@@ -239,7 +263,7 @@ final class SplashTabModel {
         let isNew = !profiles.contains(where: { $0.id == saved.id })
         // With no profile active, upsertProfile makes the saved profile the
         // active one; activateWhenNew does the same for an added one.
-        let mayBecomeActive = !Self.ownChildServes(manager.state)
+        let mayBecomeActive = !ownChildHoldsTheEngine
             || canStart(
                 saved, installedVersion: installedVersion, chip: chip,
                 wiredLimitMB: wiredLimitMB, fileSizeAt: fileSizeAt)

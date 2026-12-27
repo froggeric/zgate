@@ -1018,6 +1018,160 @@ import Testing
         }
     }
 
+    // MARK: The follow-up round after the fix wave's re-review
+
+    /// The served profile was renamed after the engine loaded it: the state
+    /// still names the old name, which no saved profile carries. Choosing
+    /// the renamed profile is choosing the model the child already serves —
+    /// nothing is saved and nothing reloads, with either toggle.
+    @Test func choosingARenamedProfileAnOwnChildServesSavesNothing() async throws {
+        for keepRunning in [false, true] {
+            let manager = stubManager()
+            let (a, _) = twoProfiles()
+            var persisted: [SplashSettings] = []
+            let model = SplashTabModel(
+                manager: manager,
+                settings: SplashSettings(keepRunning: keepRunning, activeProfileID: a.id, profiles: [a]),
+                persist: { persisted.append($0) })
+            await manager.start(profile: a)
+
+            var renamed = a
+            renamed.name = "renamed"
+            await saveProfile(model, renamed, activateWhenNew: false)   // a rename reloads nothing
+            try #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
+            persisted = []
+
+            await select(model, renamed.id, startIfOff: true)
+            #expect(persisted.isEmpty && manager.launchCount == 1)   // no save, no reload
+            #expect(model.activeProfileID == renamed.id)
+            try #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
+            await manager.stop()
+        }
+    }
+
+    /// The served profile is deleted while a profile of its model remains:
+    /// the record falls to that one and the engine keeps running, so the
+    /// state still names the deleted profile. Choosing the twin is choosing
+    /// the model the child already serves — nothing is saved and nothing
+    /// reloads, with either toggle.
+    @Test func choosingTheTwinOfADeletedServedProfileSavesNothing() async throws {
+        for keepRunning in [false, true] {
+            let manager = stubManager()
+            let first = SplashProfile(name: "first", model: "local/one")
+            let second = SplashProfile(name: "second", model: "local/one")
+            var persisted: [SplashSettings] = []
+            let model = SplashTabModel(
+                manager: manager,
+                settings: SplashSettings(keepRunning: keepRunning, activeProfileID: second.id, profiles: [first, second]),
+                persist: { persisted.append($0) })
+            await manager.start(profile: second)
+
+            await model.deleteAndApply(second)
+            #expect(manager.launchCount == 1)   // the twin is the record; nothing reloaded
+            #expect(model.settings().activeProfile?.id == first.id)
+            try #expect(manager.state == .running(profile: "second", since: manager.stateRunningSince!, adopted: false))
+            persisted = []
+
+            await select(model, first.id, startIfOff: true)
+            #expect(persisted.isEmpty && manager.launchCount == 1)   // no save, no reload
+            try #expect(manager.state == .running(profile: "second", since: manager.stateRunningSince!, adopted: false))
+            await manager.stop()
+        }
+    }
+
+    /// A start in flight for another model: the record is on b, its start is
+    /// parked in the update gate, and the old engine still serves a. Choosing
+    /// a again is not "the model already served" — that start would still
+    /// launch b. The choice is saved and supersedes it, so the record and
+    /// the engine end together on the latest choice.
+    @Test func rechoosingTheServedModelDuringAStartInFlightIsSavedAndSupersedesIt() async throws {
+        let manager = stubManager()
+        let (a, b) = twoProfiles()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
+            persist: { persisted.append($0) })
+        await manager.start(profile: a)
+        let runningA = SplashState.running(profile: "a", since: manager.stateRunningSince!, adopted: false)
+
+        // The gate parks the first choice's start only: a second one that
+        // entered it would have to be released for this test to end.
+        let gate = OneShotGate()
+        var gateCalls = 0
+        manager.preStartUpdateGate = {
+            gateCalls += 1
+            if gateCalls == 1 { await gate.park() }
+            return true
+        }
+        let first = Task { await self.select(model, b.id, startIfOff: false) }
+        let parkedBy = Date().addingTimeInterval(5)
+        while !gate.parked, Date() < parkedBy {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(gate.parked)
+        #expect(manager.startInFlight)
+        #expect(model.activeProfileID == b.id)   // the record moved; the old engine still runs
+        #expect(manager.state == runningA)
+
+        await select(model, a.id, startIfOff: false)
+        #expect(persisted.count == 2 && persisted.last?.activeProfileID == a.id)   // saved: it supersedes the parked start
+        #expect(manager.launchCount == 1)
+        #expect(manager.state == runningA)
+
+        gate.open()
+        await first.value
+        // One replacement, launched for the later choice.
+        try #expect(manager.state == .running(profile: "a", since: manager.stateRunningSince!, adopted: false))
+        #expect(manager.launchCount == 2)
+        #expect(!manager.startInFlight)
+        await manager.stop()
+    }
+
+    /// A preset added from the catalog during the stop grace cannot start,
+    /// and a start in flight is about to launch another model. The added
+    /// preset stays non-active, as while an own child runs or loads: the
+    /// record keeps naming the model the engine ends on.
+    @Test func addingAPresetThatCannotStartStaysNonActiveThroughAStartInFlight() async throws {
+        let clock = GatedSplashClock()
+        let ignoreTerm = LockedBox(value: true)
+        let manager = SplashManager(
+            binaryPathProvider: { try! writeSplashStub(ignoreTerm: ignoreTerm.load()) },
+            clock: clock, probe: { _ in true })
+        let (a, b) = twoProfiles()
+        let preset = noFilePreset()
+        var persisted: [SplashSettings] = []
+        let model = SplashTabModel(
+            manager: manager,
+            settings: SplashSettings(keepRunning: false, activeProfileID: a.id, profiles: [a, b]),
+            persist: { persisted.append($0) })
+        await manager.start(profile: a)
+        try await waitForStubUp(manager)
+        ignoreTerm.store(false)          // the engines to come obey TERM
+
+        // The choice's start parks in its stop grace: the gated first clock
+        // sleep. The old engine ignores TERM, so it is still there.
+        let first = Task { await self.select(model, b.id, startIfOff: false) }
+        let parkedBy = Date().addingTimeInterval(5)
+        while !clock.gateParked, Date() < parkedBy {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(clock.gateParked)
+        #expect(manager.state == .stopping)
+        #expect(manager.startInFlight)
+
+        await saveProfile(model, preset, activateWhenNew: true)
+        #expect(persisted.last?.activeProfileID == b.id)   // added, non-active: the record stays on the choice
+        #expect(persisted.last?.profiles.contains { $0.id == preset.id } == true)
+
+        clock.openGate()
+        await first.value
+        try #expect(manager.state == .running(profile: "b", since: manager.stateRunningSince!, adopted: false))
+        #expect(manager.launchCount == 2)
+        #expect(model.settings().activeProfile?.id == b.id)   // the record names the model the engine ended on
+        await manager.stop()
+    }
+
     // MARK: Profile delete (spec §5.2)
 
     private func tabModel(_ settings: SplashSettings) -> SplashTabModel {
