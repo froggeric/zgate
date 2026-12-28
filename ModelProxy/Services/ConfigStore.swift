@@ -331,8 +331,10 @@ final class ConfigStore {
         }
         // Migration 13 (configurator v2, 2026-11-23): the `local` routing
         // rule behind the local model id. FIRST application only (gated by
-        // `localRuleSeeded`, the contract of migration 10): `local` → the
-        // active splash profile's model, with relay Flash as the backup (the
+        // `localRuleSeeded`, the contract of migration 10): the target `local`,
+        // the model loaded in the engine — what `ClaudeSetupLocalRule.sync`
+        // writes since 2026-12-27, the active profile's model id before — with
+        // relay Flash as the backup (the
         // levers' behaviour: splash down means the backup serves). Nobody
         // sends `local` until Claude Code is told to, so the rule changes no
         // existing route; without it a `local` request falls to the catch-all

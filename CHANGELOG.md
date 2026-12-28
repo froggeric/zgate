@@ -4,6 +4,46 @@ User-facing changes to ZGate. Dates below are authoring dates. Version
 numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 2.6, CFBundleVersion 4).
 
+## 2.15 (1)
+
+### 2026-12-28 — `local` is the model Splash has loaded, and the popover's chip switches models
+
+- **`local` follows the engine.** The `local` rule — and any class rule or
+  lever that pointed at the engine's model — now carries the target `local`,
+  and ZGate sends each request to whichever model Splash has loaded.
+- **A menu on the Splash chip.** The status popover's chip lists one entry
+  per model, with a checkmark on the loaded one. Choosing an entry loads
+  that model and `local` follows it; an entry that cannot start is disabled
+  and says why (`— not downloaded`). Settings → Splash still manages the
+  profiles and the downloads.
+- **A switch never answers with another model.** While Splash swaps models,
+  a request on `local` is answered 502 at once — "the local model is
+  switching" — instead of being held until the new model is up. Seen on a
+  real machine: 88 refusals in under 4 ms each across a 107-second switch.
+- **A smaller window asks first.** Choosing a model whose context is shorter
+  than the loaded one's raises one question before the switch.
+- **Before going back to a build older than 2.15.** The first launch of this
+  version rewrites the rows above to the target `local`. An older build
+  sends that word to Splash as a model id, so on those rows every request
+  fails with a 404. To run an older build again, first point each row back
+  at a written model id (for example `local/qwen3.8-27b`): in the Rules tab
+  of either build, or — for the `local` rule, on the older build — with its
+  Settings → Clients repair button. 2.15 writes `local` back onto such a
+  row at its next launch.
+- **Also in this build** (fixes of 2026-12-25 that 2.14.4 did not carry):
+  - **Muse Glimmer's KV figures are measured.** One real start per KV
+    format against the engine's `/status` (2026-12-25): BF16 13,312 bytes
+    per token — the figure 2.14.4 derived from the geometry was exact —
+    INT8 6,864 (derived 6,656) and 4-bit 4,160 (derived 3,744). INT8 and the
+    4-bit format adopt the measured values; 2.14.4 had shipped the
+    calibration as pending.
+  - **A 64 MiB fit tolerance on the reserve ceiling.** The measured KV term
+    put Muse Glimmer UD-Q3_K_XL 20.5 MiB past a 32 GiB Mac's 24 GiB budget
+    and dropped the advice a whole weight tier. A plan within 64 MiB of
+    "memory − reserve" now counts as fitting, so Muse at 32 GiB still
+    advises UD-Q3_K_XL with 4-bit KV; a wired limit set by hand keeps no
+    tolerance, since the engine refuses a plan past its own budget.
+
 ## 2.14 (4)
 
 ### 2026-12-25 — Muse Glimmer 1.5 30B joins the Splash catalog; a talkative first start is no longer killed

@@ -42,6 +42,21 @@ without `flash` classifies as the main model's class. Existing installs
 whose three rows still match the untouched previous layout are moved once
 at launch; a row that was edited in any way is left alone.
 
+**v2.15.1 `local` is the model Splash has loaded; the popover's chip switches models (2026-12-28):**
+A rule's target `local` — the `local` rule, a class rule or a lever that
+pointed at the engine's model — now means **the model Splash has loaded**,
+and the status popover's Splash chip is a menu: one entry per model, a
+checkmark on the loaded one, an entry that cannot start disabled with its
+reason. Choosing a model loads it and `local` follows; a model with a
+shorter context asks one question first. During the switch a local request
+is answered `502` at once, never by another model. The build also carries
+the two Splash fixes of 2026-12-25 that 2.14.4 did not: Muse Glimmer's KV
+figures, now measured against the engine, and a 64 MiB fit tolerance on the
+reserve ceiling. Before going back to a build older than 2.15, read the
+upgrade note in [`CHANGELOG.md`](CHANGELOG.md): this version rewrites the
+engine's rows to the target `local`, which an older build sends to Splash
+as a model id.
+
 **v2.14 build 2 — auto mode works again behind ZGate (2026-12-22):**
 Claude Code 2.1.352 refuses every auto-mode action that needs a safety
 check when its server-side check gives no verdict, and behind ZGate's relay
@@ -358,6 +373,12 @@ swapped `current` symlink (previous version kept; the remote install
 script is never executed). Both repos require macOS 26.4+ — below that
 the actions disable with an explanation. The Log section tails the
 server's last 500 output lines.
+
+Since 2.15, `local` in a rule is **the model Splash has loaded**: the
+popover's Splash chip is a menu of the models on disk — choosing one
+loads it and `local` follows; during the switch a local request is
+answered `502` at once, never by another model. Details: [The local model
+behind `local`](#the-local-model-behind-local).
 
 Available splash updates badge the menu-bar icon; with **Update splash
 automatically when stopped** on (General tab) they apply whenever the

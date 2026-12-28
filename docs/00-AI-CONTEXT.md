@@ -68,8 +68,12 @@ routes through ZCode's Off-Peak ticket queue. Feature doc:
 Manages vendors, model mappings, routing rules, and client-specific settings
 (Claude Code / Codex). Default routing is v2.2 (2026-11-23): `auto`, `sonnet`
 and `opus` → relay `GLM-5.4`, `haiku` → `GLM-5.3-Flash`, catch-all → flash
-backed by the api.z.ai fallback edge. Launch migrations 1–12 live in
-`ConfigStore.applyMigrations` (shape-gated, run once).
+backed by the api.z.ai fallback edge. Launch migrations 1–14 live in
+`ConfigStore.applyMigrations` (idempotent — running twice changes nothing):
+1–13 apply once, each behind its own gate (a seeded flag or the config's
+shape); 14 (2026-12-27) is value-gated and runs at each load, writing the
+target `local` over a `local/…` id on every row that points at the local
+engine.
 
 **Key Files:**
 - `ModelProxy/Models/AppConfig.swift` - top-level config model, default routing
@@ -110,7 +114,8 @@ on — with `[1m]` and no window, Claude Code skips it (2.1.323). The global
 cap `CLAUDE_CODE_MAX_CONTEXT_TOKENS` is recommended at the largest window
 among the ids without `[1m]` (the local model's): `[1m]` ids ignore it.
 Migration 13
-seeds the `local` routing rule once. Feature notes:
+seeds the `local` routing rule once — since 2.15 with the target `local`, the model
+loaded in the engine (migration 14 writes that marker back at each load). Feature notes:
 `docs/05-features/2026-11-24-claude-settings-configurator.md`.
 
 **Key Files:**
@@ -152,6 +157,24 @@ The local model behind `local`, the popover's model menu and the swap window: `d
 - `ModelProxy/Services/SplashModelDownloader.swift` - resumable HF downloader with LFS SHA-256 verification
 - `ModelProxy/Services/WiredLimitService.swift` - `iogpu.wired_limit_mb` sysctl + LaunchDaemon persistence
 - `ModelProxy/Views/SplashPresetSheet.swift`, `SplashWiredLimitSection.swift` - preset configurator & VRAM UI
+
+### The loaded local model and the popover switcher (2026-12-28)
+
+A target model of `local` on a row that points at the local engine — the `local`
+rule, a class rule or a lever — is **the model loaded in the engine**: migration 14
+writes the marker over a `local/…` id at each load, and the routing snapshot gets
+the active profile's model in its place. The popover's Splash chip is a menu with
+one entry per model: choosing one records it, restarts an engine ZGate started onto
+it, and asks first when its window is the shorter; during that swap a local request
+is answered `502` and reaches neither the engine nor the rule's backups. Feature
+doc: `docs/05-features/2026-12-26-local-model-binding.md`.
+
+**Key Files:**
+- `ModelProxy/Models/AppConfig.swift` - `loadedModelMarker`, `resolvingLoadedModel(in:vendors:loadedModel:)`
+- `ModelProxy/Proxy/RoutingSnapshot.swift` - reads the resolved mappings, at start, on reload and for the Clients section
+- `ModelProxy/Services/ConfigStore.swift` - migration 14; `ModelProxy/Services/ClaudeSetupModel.swift` - `ClaudeSetupLocalRule` (stale check, repair)
+- `ModelProxy/Views/SplashTabView.swift` - `SplashTabModel.select`; `ModelProxy/Views/StatusPopoverModels.swift` - `LocalModelMenu`; `ModelProxy/Views/StatusPopover.swift` - the menu
+- `ModelProxy/Services/SplashManager.swift` - `isSwapping`, the swap flag; `ModelProxy/Proxy/LocalTarget.swift`, `ProxyForwarder.swift`, `RouterExtensions.swift` - the swap window
 
 ## Tech Stack
 

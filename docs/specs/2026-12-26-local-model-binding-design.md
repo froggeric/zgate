@@ -135,7 +135,7 @@ A swap stops the old engine and loads the new one, a minute or more for the mode
 
 This release makes a swap one click, so the first point is decided here: **while a swap that ZGate started is in progress, the request is not forwarded — to the engine no more than to the backups — and fails with the existing `502` `Local target unreachable`.** The new engine listens before its model is up and holds what it takes, so a forward would wait and be answered by whichever model is up when it is let through. Claude Code retries and succeeds once the engine is up; the user sees an error if the load outlasts the retries. No relay tokens are spent and no other model answers under `local`. A crash or a stop keeps today's behaviour: the backup serves.
 
-`LocalTarget.executeWithFallback` (`ModelProxy/Proxy/LocalTarget.swift:157-203`) takes one more argument, `swapInProgress: @Sendable () -> Bool`, which the forwarder fills from the manager (`ModelProxy/Proxy/ProxyForwarder.swift:1364`). The manager holds the flag from the moment a deliberate restart stops a running child until the state leaves `.starting`.
+`LocalTarget.executeWithFallback` (`ModelProxy/Proxy/LocalTarget.swift:157-239`) takes one more argument, `swapInProgress: @Sendable () -> Bool`, which the forwarder fills from the manager (`ModelProxy/Proxy/ProxyForwarder.swift:1364`). The manager holds the flag from the moment a deliberate restart stops a running child until the state leaves `.starting`.
 
 §9, question 1 holds this for the owner's word.
 
