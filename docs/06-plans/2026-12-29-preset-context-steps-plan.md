@@ -1360,6 +1360,8 @@ Init: after `_kvCache = State(initialValue: binding.kvCache)` (line 55) add `_ma
 
 `currentBinding` (line 94): `kvCache: kvCache),` becomes `kvCache: kvCache, maxContextTokens: .storedStep(maxContextTokens, preset: currentPreset)),`.
 
+(Since a84a4b8 this base binding is the sheet's `pickerBinding`, and `currentBinding` is `judgedBinding(base: pickerBinding, extraArgs:)`.)
+
 Family picker (after `kvCache = rec.kvCache`, line 200): `maxContextTokens = rec.binding.maxContextTokens ?? p.contextLength`.
 
 Recommended line (215): `Text("Recommended for this Mac: \(recommendation.binding.quant)\(Self.contextSuffix(preset: currentPreset, binding: recommendation.binding))")`.
@@ -1491,6 +1493,8 @@ Static helpers — `kvOptions` gains a third parameter and sizes at the window:
 ```
 
 `commitSave` (472-485) needs no change: it saves `currentBinding`, which carries the step.
+
+(Superseded by a84a4b8, the final review's minor 8: the save writes `savedBinding(onScreen: pickerBinding, extraArgs:)` — the binding the sheet judges, with the step of the pickers. A `--max-context` pinned in Extra args is judged and served, never stored, so it does not outlive its removal; `SplashPresetSheetTests.swift` pins it.)
 
 - [ ] **Step 4: Run, expect green.** The plan's command; the app target must build.
 - [ ] **Step 5: Commit** (on the owner's word): `git add ModelProxy/Views/SplashPresetSheet.swift ModelProxyTests/SplashPresetSheetTests.swift && git commit -m "feat(splash): a Max context menu in the preset sheet — every step of the grid, the recommended one marked, a step the plan cannot hold disabled with the tier it needs"`
