@@ -393,8 +393,8 @@ final class SplashTabModel {
         guard let active = settings().activeProfile,
               let stored = active.preset,
               let preset = SplashPreset.find(id: stored.presetID) else { return [] }
-        // A `--kv-format` pinned in extra args wins at the engine; judge that format.
-        let binding = stored.applyingKVOverride(from: active.extraArgs)
+        // A --kv-format or --max-context pinned in extra args wins at the engine; judge that binding.
+        let binding = stored.applyingOverrides(from: active.extraArgs)
         return SplashVRAMAdvisor.compatibilityIssues(
             preset: preset,
             binding: binding,
@@ -439,7 +439,7 @@ final class SplashTabModel {
         }
         guard let stored = profile.preset,
               let preset = SplashPreset.find(id: stored.presetID) else { return nil }
-        let binding = stored.applyingKVOverride(from: profile.extraArgs)
+        let binding = stored.applyingOverrides(from: profile.extraArgs)
         return SplashVRAMAdvisor.compatibilityIssues(
             preset: preset,
             binding: binding,

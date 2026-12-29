@@ -497,6 +497,17 @@ import Testing
         #expect(SplashPreset.qwen4_35B_A3B.contextLabel == "1M ctx")
     }
 
+    @Test func loadedWindowFollowsTheStepWhenTheEngineListsNothing() throws {
+        var profile = try #require(SplashProfile.fromPreset(
+            SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL", maxContextTokens: 200_000)))
+        #expect(LocalModelMenu.loadedWindow(profile: profile, engineModels: []) == 200_000)
+        profile.extraArgs = ["--max-context=131072"]
+        #expect(LocalModelMenu.loadedWindow(profile: profile, engineModels: []) == 131_072)
+        // What the engine reports still wins.
+        let served = SplashModelInfo(id: profile.model, contextLength: 262_144, vision: true, reasoningEfforts: [])
+        #expect(LocalModelMenu.loadedWindow(profile: profile, engineModels: [served]) == 262_144)
+    }
+
     // MARK: - Missing files & alternate mmproj detection
 
     @Test func missingFilesSharesVisionAndDFlashAcrossQuants() {

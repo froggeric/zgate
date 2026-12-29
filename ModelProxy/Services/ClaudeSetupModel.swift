@@ -28,8 +28,7 @@ final class ClaudeSetupModel {
                 configuredPort: client?.port ?? 8787,
                 boundPort: client.flatMap { boundPorts[$0.clientName] },
                 splashPort: config.splash?.port ?? 8123,
-                splashPresetContextLength: config.splash?.activeProfile?.preset
-                    .flatMap { SplashPreset.find(id: $0.presetID)?.contextLength })
+                splashPresetContextLength: config.splash?.activeProfile?.windowInForce)
             guard let client else { return context }
             let vendors = AppConfig.syncingSplashVendor(config.vendors, splashPort: config.splash?.port)
             let snapshot = RoutingSnapshot(from: config, for: client, vendors: vendors)

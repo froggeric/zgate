@@ -280,7 +280,7 @@ enum LocalModelMenu {
     }
 
     nonisolated static func window(_ profile: SplashProfile) -> Int? {
-        profile.preset.flatMap { SplashPreset.find(id: $0.presetID)?.contextLength }
+        profile.windowInForce
     }
 
     /// One entry per model, in profile order; the first profile of a model

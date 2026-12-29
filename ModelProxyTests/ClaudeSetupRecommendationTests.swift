@@ -162,6 +162,17 @@ import Testing
                                preset: SplashPresetBinding(presetID: "qwen4-35b-a3b", quant: "UD-Q8_K_XL"))
         config.splash = SplashSettings(activeProfileID: q4.id, profiles: [q4])
         #expect(length() == 1_000_000)
+
+        // The window in force (spec 2026-12-29 §3.1): the step saved on the
+        // binding; a `--max-context` pinned in Extra args replaces it.
+        let stepped = SplashProfile(name: "stepped", model: "local/qwen3.8-27b",
+                                    preset: SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL",
+                                                                maxContextTokens: 200_000))
+        config.splash = SplashSettings(activeProfileID: stepped.id, profiles: [stepped])
+        #expect(length() == 200_000)
+
+        config.splash?.profiles[0].extraArgs = ["--max-context", "100000"]
+        #expect(length() == 100_000)
     }
 
     @Test func aSmallModelIsRaisedToTheSmallestWindowClaudeCodeAccepts() {
