@@ -247,6 +247,10 @@ nonisolated struct SplashPreset: Equatable, Sendable, Identifiable {
     /// against `/status` (spec §4.7).
     let kvBytesPerToken: [SplashKVFormat: Double]
     let supportsEngram: Bool
+    /// Vision gives way before the quant tier (owner 2026-12-29, Mistral 5
+    /// Nano only; spec 2026-12-29 §2.3). False everywhere else: the ruling of
+    /// 2026-12-16 stands, Vision goes only in the floor.
+    let tierOutranksVision: Bool
     /// Minimum Splash semver (`[1, 7, 6]` for Qwen 4); nil when all supported Splash builds run it.
     let minimumSplashVersion: [Int]?
     let quants: [SplashQuantOption]
@@ -259,7 +263,7 @@ nonisolated struct SplashPreset: Equatable, Sendable, Identifiable {
     let dflash2RuntimeBytes: Int64
     let mtpSummary: String
 
-    static let catalog: [SplashPreset] = [.qwen38_27B, .qwen4_35B_A3B, .museGlimmer_15_30B]
+    static let catalog: [SplashPreset] = [.qwen38_27B, .qwen4_35B_A3B, .museGlimmer_15_30B, .mistral5Nano]
 
     static func find(id: String) -> SplashPreset? {
         catalog.first { $0.id == id }
@@ -413,6 +417,7 @@ nonisolated extension SplashPreset {
         kvFormats: [.bf16, .int8],
         kvBytesPerToken: [.bf16: 65_536, .int8: 33_280],
         supportsEngram: false,
+        tierOutranksVision: false,
         minimumSplashVersion: nil,
         quants: [
             SplashQuantOption(
@@ -571,6 +576,7 @@ nonisolated extension SplashPreset {
         kvFormats: [.nvfp4, .bf16, .int8],
         kvBytesPerToken: [.nvfp4: 7_040, .bf16: 21_760, .int8: 11_680],
         supportsEngram: true,
+        tierOutranksVision: false,
         minimumSplashVersion: [1, 7, 6],
         // shard 1 digests re-pinned 2026-12-16 from the Hub's LFS metadata at revision 3260a77d
         // (Unsloth's MTP re-release of 2026-12-07; sizes unchanged); not re-hashed locally
@@ -708,6 +714,7 @@ nonisolated extension SplashPreset {
         kvFormats: [.bf16, .int8, .q4_gs32_zpf16],
         kvBytesPerToken: [.bf16: 13_312, .int8: 6_864, .q4_gs32_zpf16: 4_160],
         supportsEngram: false,
+        tierOutranksVision: false,
         minimumSplashVersion: [1, 9, 1],   // Meta's INT4 draft needs 1.9.1
         quants: [
             SplashQuantOption(
@@ -848,5 +855,118 @@ nonisolated extension SplashPreset {
         dflash2RelativeDir: "DFlash2",
         dflash2RuntimeBytes: 2_147_483_648, // ~2.0 GiB (INT4 drafter + buffers)
         mtpSummary: "Meta's INT4 assistant drafter (1.75 GB, supported since Splash 1.9.1) verifies 8 tokens per step in parallel through Splash's DFlash 2 pipeline; upstream's default BF16 draft costs 5.6 GB more RAM."
+    )
+
+    private static let nanoRepo = "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF"
+    private static let nanoDraftRepo = "tlwu/NemoChonk-Nano-95B-A7B-DFlash2"
+
+    /// Mistral 5 Nano (family NemoChonk-Nano-95B-A7B) — Splash 1.9.3
+    /// (2026-12-28); the -m1 fork's port has no release yet. Manifest from
+    /// the Hub's LFS metadata, 2026-12-29; not re-hashed locally. KV and the
+    /// vision runtime are derived, pending /status calibration (spec
+    /// 2026-12-29 §4.2). Tiers: the owner ruled Unsloth for every one.
+    static let mistral5Nano = SplashPreset(
+        id: "mistral-5-nano",
+        name: "Mistral 5 Nano 95B A7B",
+        servedModelID: "local/mistral-5-nano",
+        folderName: "Mistral-5-Nano-95B-A7B",
+        architectureSummary: "MoE 95B total · 6.7B active (512 experts, 10 active) · 32 linear-attention + 8 sparse-attention layers · text and images · 1M context · Preview weights under the Mistral 5 Ecosystem Open-Weight License (a MaaS business or $1B of revenue needs an agreement)",
+        contextLength: 1_000_000,
+        // Mistral keeps its KV in FP8 by design — Splash's INT8 slot. BF16 would
+        // be an upcast of it at twice the bytes, so it is not offered.
+        kvFormats: [.int8],
+        // 8 layers × (256 K + 256 V + 128 indexer + 5 scales).
+        kvBytesPerToken: [.int8: 5_160],
+        supportsEngram: false,
+        tierOutranksVision: true,
+        minimumSplashVersion: [1, 9, 3],
+        quants: [
+            SplashQuantOption(
+                id: "UD-IQ2_XXS", label: "UD-IQ2_XXS · Dynamic 2-bit XXS",
+                summary: "Smallest — 36 GB Macs, text only",
+                backboneBytes: 26_760_020_512, engramBytes: 0,
+                files: [SplashPresetFile(
+                    repo: nanoRepo, remotePath: "NemoChonk-Nano-95B-A7B-Preview-UD-IQ2_XXS.gguf",
+                    localRelativePath: "NemoChonk-Nano-95B-A7B-Preview-UD-IQ2_XXS.gguf",
+                    sizeBytes: 26_760_020_512,
+                    sha256: "72a642e0b534291b6af359d08813d31d674d33cd0c5312ee035c0dc081b55839")]),
+            SplashQuantOption(
+                id: "UD-Q2_K_XL", label: "UD-Q2_K_XL · Dynamic 2-bit XL",
+                summary: "2-bit XL — 48 GB Macs, text only",
+                backboneBytes: 38_325_811_744, engramBytes: 0,
+                files: [SplashPresetFile(
+                    repo: nanoRepo, remotePath: "NemoChonk-Nano-95B-A7B-Preview-UD-Q2_K_XL.gguf",
+                    localRelativePath: "NemoChonk-Nano-95B-A7B-Preview-UD-Q2_K_XL.gguf",
+                    sizeBytes: 38_325_811_744,
+                    sha256: "fd09188dc98e3e33729367362be9d7287440c0c5a727de7b8f621d54efbad329")]),
+            SplashQuantOption(
+                id: "UD-IQ3_XXS", label: "UD-IQ3_XXS · Dynamic 3-bit XXS",
+                summary: "Compact 3-bit",
+                backboneBytes: 41_400_149_536, engramBytes: 0,
+                files: [SplashPresetFile(
+                    repo: nanoRepo, remotePath: "NemoChonk-Nano-95B-A7B-Preview-UD-IQ3_XXS.gguf",
+                    localRelativePath: "NemoChonk-Nano-95B-A7B-Preview-UD-IQ3_XXS.gguf",
+                    sizeBytes: 41_400_149_536,
+                    sha256: "188ff74867fc4e4658269c961164232537bb8a7bc1666b6d91a780c1a5861e29")]),
+            SplashQuantOption(
+                id: "UD-Q3_K_XL", label: "UD-Q3_K_XL · Dynamic 3-bit XL",
+                summary: "3-bit XL",
+                backboneBytes: 49_906_151_968, engramBytes: 0,
+                files: [SplashPresetFile(
+                    repo: nanoRepo, remotePath: "NemoChonk-Nano-95B-A7B-Preview-UD-Q3_K_XL.gguf",
+                    localRelativePath: "NemoChonk-Nano-95B-A7B-Preview-UD-Q3_K_XL.gguf",
+                    sizeBytes: 49_906_151_968,
+                    sha256: "47fc2bff47fa9bfa7298aac15229bb436e843fd4d1340b29928a1d7f48687821")]),
+            SplashQuantOption(
+                id: "UD-Q4_K_XL", label: "UD-Q4_K_XL · Dynamic 4-bit XL",
+                summary: "4-bit XL — 64 GB Macs, text only",
+                backboneBytes: 53_382_844_864, engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: nanoRepo, remotePath: "UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf",
+                        localRelativePath: "UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf",
+                        sizeBytes: 49_524_185_280,
+                        sha256: "acaa1922b5c5ec587179a7781ae1d144a985b7929406e9a21c4d59dc0a594c8d"),
+                    SplashPresetFile(
+                        repo: nanoRepo, remotePath: "UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00002-of-00002.gguf",
+                        localRelativePath: "UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00002-of-00002.gguf",
+                        sizeBytes: 3_858_659_584,
+                        sha256: "c874ab8b2eac25887ac94889ef1bf966f91945e35f107f020d1f1b84b94ff5c4"),
+                ]),
+            SplashQuantOption(
+                id: "UD-Q8_K_XL", label: "UD-Q8_K_XL · Dynamic 8-bit XL",
+                summary: "Lossless — 96 GB Macs, with images",
+                backboneBytes: 58_024_759_744, engramBytes: 0,
+                files: [
+                    SplashPresetFile(
+                        repo: nanoRepo, remotePath: "UD-Q8_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q8_K_XL-00001-of-00002.gguf",
+                        localRelativePath: "UD-Q8_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q8_K_XL-00001-of-00002.gguf",
+                        sizeBytes: 49_963_182_176,
+                        sha256: "6ec65a7884ab65aa334d30bdfd8f918a779ee9d35745221f1950abf883701392"),
+                    SplashPresetFile(
+                        repo: nanoRepo, remotePath: "UD-Q8_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q8_K_XL-00002-of-00002.gguf",
+                        localRelativePath: "UD-Q8_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q8_K_XL-00002-of-00002.gguf",
+                        sizeBytes: 8_061_577_568,
+                        sha256: "9186494fce5b6b12c1dd8a3dfc8ce05d28cc10bd8b6d5e82c95be21d1b286c26"),
+                ]),
+        ],
+        visionFile: SplashPresetFile(
+            repo: nanoRepo, remotePath: "mmproj-BF16.gguf", localRelativePath: "mmproj-BF16.gguf",
+            sizeBytes: 3_375_479_264,
+            sha256: "6bbdcc3e5c69bc909d19fbd9f7eaaf35096018354398ec723198d932b0b1087b"),
+        alternateVisionRelativePaths: [],
+        visionRuntimeBytes: 4_080_218_931, // ~3.8 GiB (3.14 GiB mmproj weights + encoder buffers); derived
+        dflash2Files: [
+            SplashPresetFile(
+                repo: nanoDraftRepo, remotePath: "config.json", localRelativePath: "DFlash2/config.json",
+                sizeBytes: 1_234, sha256: nil),
+            SplashPresetFile(
+                repo: nanoDraftRepo, remotePath: "model.safetensors", localRelativePath: "DFlash2/model.safetensors",
+                sizeBytes: 1_119_685_744,
+                sha256: "928390b772c95b052c76b27d497ac7e5ba568f4556c11dc439517a38f58bcf53"),
+        ],
+        dflash2RelativeDir: "DFlash2",
+        dflash2RuntimeBytes: 2_147_483_648, // ~2.0 GiB (1.04 GiB drafter + buffers)
+        mtpSummary: "The model's own MTP head is not loaded; tlwu's DFlash 2 draft — the one upstream names for Mistral 5 Nano — verifies 8 tokens per step in parallel through Splash's DFlash 2 pipeline."
     )
 }

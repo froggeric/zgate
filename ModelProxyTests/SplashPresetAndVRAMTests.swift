@@ -8,7 +8,7 @@ import Testing
     // MARK: - Catalog integrity
 
     @Test func catalogIncludesQwen38AndQwen4WithVerifiedDigests() {
-        #expect(SplashPreset.catalog.map(\.id) == ["qwen3.8-27b", "qwen4-35b-a3b", "muse-glimmer-1.5-30b"])
+        #expect(SplashPreset.catalog.map(\.id) == ["qwen3.8-27b", "qwen4-35b-a3b", "muse-glimmer-1.5-30b", "mistral-5-nano"])
 
         let q38 = SplashPreset.qwen38_27B
         #expect(q38.contextLength == 262_144)
@@ -223,6 +223,88 @@ import Testing
             return false
         })
         #expect(old.contains { $0.blocksStart })
+    }
+
+    @Test func mistralNanoPresetWithVerifiedManifestAndNativeFP8KV() throws {
+        let nano = try #require(SplashPreset.find(id: "mistral-5-nano"))
+        #expect(SplashPreset.catalog.last?.id == "mistral-5-nano")
+        #expect(nano.name == "Mistral 5 Nano 95B A7B")
+        #expect(nano.servedModelID == "local/mistral-5-nano")
+        #expect(nano.folderName == "Mistral-5-Nano-95B-A7B")
+        #expect(nano.contextLength == 1_000_000)
+        // Mistral keeps its KV in FP8 by design — Splash's INT8 slot. Upstream's
+        // documentation says "5.2 KB a token"; the figure is derived, not yet
+        // calibrated against /status (spec 2026-12-29 §4.2).
+        #expect(nano.kvFormats == [.int8])
+        #expect(nano.kvBytesPerToken[.int8] == 5_160)
+        #expect(nano.kvBytes(for: .int8) == 5_160_000_000)
+        #expect(nano.smallestKVFormat == .int8)
+        #expect(!nano.supportsEngram)
+        #expect(nano.minimumSplashVersion == [1, 9, 3])
+        #expect(nano.tierOutranksVision)
+        #expect(!SplashPreset.qwen38_27B.tierOutranksVision)
+        #expect(!SplashPreset.qwen4_35B_A3B.tierOutranksVision)
+        #expect(!SplashPreset.museGlimmer_15_30B.tierOutranksVision)
+
+        // Unsloth's ladder, smallest first; the two largest come in two shards
+        // inside a folder of their name.
+        #expect(nano.quants.map(\.id) == [
+            "UD-IQ2_XXS", "UD-Q2_K_XL", "UD-IQ3_XXS", "UD-Q3_K_XL", "UD-Q4_K_XL", "UD-Q8_K_XL",
+        ])
+        let root = "NemoChonk-Nano-95B-A7B-Preview-"
+        let manifest: [String: (Int64, Int, [String])] = [
+            "UD-IQ2_XXS": (26_760_020_512, 1, ["72a642e0b534291b6af359d08813d31d674d33cd0c5312ee035c0dc081b55839"]),
+            "UD-Q2_K_XL": (38_325_811_744, 1, ["fd09188dc98e3e33729367362be9d7287440c0c5a727de7b8f621d54efbad329"]),
+            "UD-IQ3_XXS": (41_400_149_536, 1, ["188ff74867fc4e4658269c961164232537bb8a7bc1666b6d91a780c1a5861e29"]),
+            "UD-Q3_K_XL": (49_906_151_968, 1, ["47fc2bff47fa9bfa7298aac15229bb436e843fd4d1340b29928a1d7f48687821"]),
+            "UD-Q4_K_XL": (53_382_844_864, 2, ["acaa1922b5c5ec587179a7781ae1d144a985b7929406e9a21c4d59dc0a594c8d",
+                                             "c874ab8b2eac25887ac94889ef1bf966f91945e35f107f020d1f1b84b94ff5c4"]),
+            "UD-Q8_K_XL": (58_024_759_744, 2, ["6ec65a7884ab65aa334d30bdfd8f918a779ee9d35745221f1950abf883701392",
+                                             "9186494fce5b6b12c1dd8a3dfc8ce05d28cc10bd8b6d5e82c95be21d1b286c26"]),
+        ]
+        for (id, want) in manifest {
+            let q = try #require(nano.quantOption(id: id))
+            #expect(q.files.count == want.1 && q.engramBytes == 0, "\(id)")
+            #expect(q.backboneBytes == want.0 && q.totalDiskBytes == want.0, "\(id)")
+            #expect(q.files.map { $0.sha256 ?? "" } == want.2, "\(id)")
+            for (i, file) in q.files.enumerated() {
+                let folder = want.1 == 1 ? "" : "\(id)/"
+                let shard = want.1 == 1 ? "" : String(format: "-%05d-of-%05d", i + 1, want.1)
+                let path = folder + root + id + shard + ".gguf"
+                #expect(file.repo == "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF", "\(id)")
+                #expect(file.remotePath == path && file.localRelativePath == path, "\(id)")
+            }
+        }
+        #expect(nano.quantOption(id: "UD-Q4_K_XL")?.primaryLocalRelativePath
+            == "UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf")
+
+        // Vision and the draft upstream names for the model.
+        #expect(nano.visionFile.remotePath == "mmproj-BF16.gguf")
+        #expect(nano.visionFile.sizeBytes == 3_375_479_264)
+        #expect(nano.visionFile.sha256 == "6bbdcc3e5c69bc909d19fbd9f7eaaf35096018354398ec723198d932b0b1087b")
+        #expect(nano.visionRuntimeBytes == 4_080_218_931)
+        #expect(nano.dflash2Files.map(\.repo) == ["tlwu/NemoChonk-Nano-95B-A7B-DFlash2", "tlwu/NemoChonk-Nano-95B-A7B-DFlash2"])
+        #expect(nano.dflash2Files.map(\.localRelativePath) == ["DFlash2/config.json", "DFlash2/model.safetensors"])
+        #expect(nano.dflash2Files.map(\.sizeBytes) == [1_234, 1_119_685_744])
+        #expect(nano.dflash2Files.map(\.sha256) == [nil, "928390b772c95b052c76b27d497ac7e5ba568f4556c11dc439517a38f58bcf53"])
+        #expect(nano.dflash2RelativeDir == "DFlash2" && nano.dflash2RuntimeBytes == 2_147_483_648)
+
+        // The fork is at 1.9.2-m1.1: an M1/M2 Mac can download, not serve.
+        let binding = SplashPresetBinding(presetID: nano.id, quant: "UD-Q8_K_XL")
+        let fork = SplashVRAMAdvisor.compatibilityIssues(
+            preset: nano, binding: binding, physicalRAMBytes: 96 * gib, wiredLimitMB: 0,
+            chip: .forkM1M2, installedSplashVersion: "1.9.2-m1.1")
+        #expect(fork.contains {
+            if case .splashVersionTooOld(let req, let inst, let isFork) = $0 {
+                return req == "1.9.3" && inst == "1.9.2-m1.1" && isFork
+            }
+            return false
+        })
+        #expect(fork.contains { $0.blocksStart })
+        let current = SplashVRAMAdvisor.compatibilityIssues(
+            preset: nano, binding: binding, physicalRAMBytes: 96 * gib, wiredLimitMB: 0,
+            chip: .officialM3Plus, installedSplashVersion: "1.9.3")
+        #expect(!current.contains { if case .splashVersionTooOld = $0 { return true }; return false })
     }
 
     // MARK: - CLI flag composition & custom SSD paths
