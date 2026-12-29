@@ -4,7 +4,7 @@
     {
       "id": 1,
       "subject": "Task 1: Mistral 5 Nano in the catalog",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [],
       "description": "**Goal:**A fourth preset family with the six Unsloth tiers, gated on Splash 1.9.3, and the per-preset flag `tierOutranksVision`.\n\n**Files:**\n- Modify: `ModelProxy/Models/SplashPreset.swift:249` (new stored property), `:262` (catalog), `:415`, `:573`, `:710` (the flag on the three entries), after `:851` (the entry)\n- Test: `ModelProxyTests/SplashPresetAndVRAMTests.swift:11`, and a new test after line 226\n\n**Acceptance Criteria:**\n- [ ] `SplashPreset.catalog.map(\\.id) == [\"qwen3.8-27b\", \"qwen4-35b-a3b\", \"muse-glimmer-1.5-30b\", \"mistral-5-nano\"]`\n- [ ] Every Mistral file carries its size and a 64-hex SHA-256, except the draft's `config.json`; the sharded tiers total 53,382,844,864 and 58,024,759,744 B\n- [ ] `kvFormats == [.int8]`, `kvBytesPerToken[.int8] == 5_160`, `supportsEngram == false`, `minimumSplashVersion == [1, 9, 3]`, `tierOutranksVision == true` (false on the other three)\n\n**Verify:** the plan's command → `SplashPresetAndVRAMTests` passed",
       "metadata": {
@@ -19,12 +19,13 @@
           "`kvFormats == [.int8]`, `kvBytesPerToken[.int8] == 5_160`, `supportsEngram == false`, `minimumSplashVersion == [1, 9, 3]`, `tierOutranksVision == true` (false on the other three)"
         ],
         "modelTier": "standard"
-      }
+      },
+      "lastUpdated": "2026-12-29T04:08:33Z"
     },
     {
       "id": 2,
       "subject": "Task 2: The step on the binding, the grid, the overrides",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         1
       ],
@@ -42,12 +43,13 @@
           "A step above the window, zero or negative is served as the window"
         ],
         "modelTier": "standard"
-      }
+      },
+      "lastUpdated": "2026-12-29T04:47:29Z"
     },
     {
       "id": 3,
       "subject": "Task 3: The recommender's rule",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         2
       ],
@@ -65,12 +67,13 @@
           "The tier marker keeps its three cases and says what a fit cost"
         ],
         "modelTier": "standard"
-      }
+      },
+      "lastUpdated": "2026-12-29T05:41:44Z"
     },
     {
       "id": 4,
       "subject": "Task 4: The advisory, the message, the step options",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         3
       ],
@@ -87,12 +90,13 @@
           "`contextOptions` on Qwen 3.8, `UD-Q4_K_M`, 32 GiB: `[fits, needs UD-Q3_K_XL, needs UD-Q3_K_XL]`; on `UD-Q3_K_XL`, 24 GiB: no step fits at any tier; a format chosen on purpose is the one judged"
         ],
         "modelTier": "standard"
-      }
+      },
+      "lastUpdated": "2026-12-29T10:43:09Z"
     },
     {
       "id": 5,
       "subject": "Task 5: The spawn passes the window in force",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         4
       ],
@@ -108,12 +112,13 @@
           "`--max-context 131072` in Extra args is emitted once and wins over the step"
         ],
         "modelTier": "standard"
-      }
+      },
+      "lastUpdated": "2026-12-29T11:07:39Z"
     },
     {
       "id": 6,
       "subject": "Task 6: Claude Code's window, the popover's window, the tab's verdict",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         5
       ],
@@ -130,12 +135,13 @@
           "The tab's issues and Start verdict judge a binding with both pins"
         ],
         "modelTier": "standard"
-      }
+      },
+      "lastUpdated": "2026-12-29T11:25:50Z"
     },
     {
       "id": 7,
       "subject": "Task 7: The sheet's Max context menu",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         6
       ],
@@ -153,12 +159,13 @@
           "The app target builds with the menu in place"
         ],
         "modelTier": "standard"
-      }
+      },
+      "lastUpdated": "2026-12-29T11:49:44Z"
     },
     {
       "id": 8,
       "subject": "Task 8: Documents",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         7
       ],
@@ -174,12 +181,13 @@
           "Both feature documents carry the new rows and a change-history line; `00-AI-CONTEXT.md` points at the spec"
         ],
         "modelTier": "standard"
-      }
+      },
+      "lastUpdated": "2026-12-29T12:43:45Z"
     },
     {
       "id": 9,
       "subject": "Task 9: Whole verification",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         8
       ],
@@ -194,8 +202,9 @@
           "`git diff --stat a5e0b48` lists only: `SplashPreset.swift`, `SplashVRAMAdvisor.swift`, `SplashManager.swift`, `ClaudeSetupModel.swift`, `StatusPopoverModels.swift`, `SplashTabView.swift`, `SplashPresetSheet.swift`, the five test files, the five documents, the spec and this plan (with its `.tasks.json`)"
         ],
         "modelTier": "standard"
-      }
+      },
+      "lastUpdated": "2026-12-29T12:45:38Z"
     }
   ],
-  "lastUpdated": "2026-12-29T03:07:01.061375+00:00"
+  "lastUpdated": "2026-12-29T12:45:38Z"
 }
