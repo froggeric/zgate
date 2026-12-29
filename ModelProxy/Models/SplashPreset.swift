@@ -106,12 +106,7 @@ nonisolated enum SplashKVChoice: String, Codable, CaseIterable, Equatable, Senda
     /// The format `extraArgs` pins, in the `--flag X` or `--flag=X` form
     /// (the last one wins, as at the engine); nil when `extraArgs` name none.
     init?(overrideIn extraArgs: [String]) {
-        var raw: String?
-        for (i, arg) in extraArgs.enumerated() {
-            if arg == "--kv-format", i + 1 < extraArgs.count { raw = extraArgs[i + 1] }
-            if arg.hasPrefix("--kv-format=") { raw = String(arg.dropFirst("--kv-format=".count)) }
-        }
-        guard let value = raw?.trimmingCharacters(in: .whitespaces),
+        guard let value = SplashProfile.pinnedRawValue("--kv-format", in: extraArgs),
               value.lowercased() != "auto",
               let choice = SplashKVChoice(rawValue: value.lowercased()) else { return nil }
         self = choice
@@ -161,18 +156,27 @@ nonisolated extension SplashPresetBinding {
     /// form (the last one wins, as at the engine); nil when they name none or
     /// the value is not a positive integer.
     static func contextOverride(in extraArgs: [String]) -> Int? {
-        var raw: String?
-        for (i, arg) in extraArgs.enumerated() {
-            if arg == "--max-context", i + 1 < extraArgs.count { raw = extraArgs[i + 1] }
-            if arg.hasPrefix("--max-context=") { raw = String(arg.dropFirst("--max-context=".count)) }
-        }
-        guard let value = raw?.trimmingCharacters(in: .whitespaces),
+        guard let value = SplashProfile.pinnedRawValue("--max-context", in: extraArgs),
               let tokens = Int(value), tokens > 0 else { return nil }
         return tokens
     }
 }
 
 nonisolated extension SplashProfile {
+    /// The raw value a flag is pinned to in `extraArgs`, in the `--flag X` or
+    /// `--flag=X` form: the last one wins, trimmed; nil when they name none.
+    /// The one scan behind both Extra-args pins (`--kv-format`, `--max-context`),
+    /// so they keep one grammar; the caller judges the value.
+    static func pinnedRawValue(_ flag: String, in extraArgs: [String]) -> String? {
+        var raw: String?
+        let equals = flag + "="
+        for (i, arg) in extraArgs.enumerated() {
+            if arg == flag, i + 1 < extraArgs.count { raw = extraArgs[i + 1] }
+            if arg.hasPrefix(equals) { raw = String(arg.dropFirst(equals.count)) }
+        }
+        return raw?.trimmingCharacters(in: .whitespaces)
+    }
+
     /// The window in force of a preset-backed profile (spec 2026-12-29 §3.1):
     /// a `--max-context` pinned in Extra args, else the binding's step, else
     /// the preset's window. nil for a custom profile.
