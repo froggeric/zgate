@@ -1557,7 +1557,7 @@ at 70% of the window).
 | Recommender order with the window | Memory short | Start at min(window, 500K). Per `UD-*` tier, largest first, first fit: each Engram mode, Vision (on, then off on Mistral 5 Nano only), then each KV format over the start, the step below and the step two below, never under 200K; at the smallest tier 200K then 100K; then the floor (smallest tier, Engram off, Vision on then off) in the same order; then the 6 GB level. Weights give way last. Spec: `docs/specs/2026-12-29-preset-context-steps-design.md` |
 ```
 
-In Change History add: `| 2026-12-29 | The window is a 100K step on the binding; the recommender gives up window before weights (start at 500K); Mistral 5 Nano added with INT8-only KV (its figures are derived). Spec `docs/specs/2026-12-29-preset-context-steps-design.md` |`
+In Change History add: `| 2026-12-29 | The window is a 100K step on the binding; the recommender gives up window before weights (start at 500K, or the model's window when it is lower); Mistral 5 Nano added with INT8-only KV (its figures are derived). Spec `docs/specs/2026-12-29-preset-context-steps-design.md` |`
 
 - [ ] **Step 4: `docs/05-features/2026-12-04-splash-model-presets-downloads-vram.md`.** In the `Built-in presets` row, after the Muse Glimmer item, add `and **Mistral 5 Nano 95B A7B** (`unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF` + `mmproj-BF16.gguf` + `tlwu/NemoChonk-Nano-95B-A7B-DFlash2`, 1M ctx, Splash `>= 1.9.3`, six `UD-` tiers with two sharded)`. In Change History add: `| 2026-12-29 | Mistral 5 Nano 95B A7B preset: six-tier Unsloth ladder `UD-IQ2_XXS` → `UD-Q8_K_XL`, tlwu's DFlash 2 draft, native FP8 KV (INT8 only); Vision gives way before the tier on this model only. See `2026-12-29-preset-context-steps-design.md` |`
 

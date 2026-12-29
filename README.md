@@ -42,6 +42,18 @@ without `flash` classifies as the main model's class. Existing installs
 whose three rows still match the untouched previous layout are moved once
 at launch; a row that was edited in any way is left alone.
 
+**v2.16.1 the max context is a 100K step, and Mistral 5 Nano joins the presets (2026-12-29):**
+Every preset's window is a ladder of 100K steps, from 100K to the model's
+window, with a **Max context** menu in Settings → Splash. The recommendation
+gives up window before weights — it starts at 500K or the model's window —
+so a 32 GB Mac now gets Qwen 3.8 27B as `UD-Q3_K_XL` at 200K with 8 GB left
+for macOS, where it had 6 GB. A step the chosen quant cannot hold is disabled
+and names the quant that would; under 200K ZGate advises. Profiles saved
+before keep their window until "Use Recommended" is clicked. **Mistral 5
+Nano 95B A7B** joins the presets: six Unsloth tiers, text and images, Splash
+`>= 1.9.3` (the `-m1` fork has no release for it yet); its memory figures
+are derived and wait for a calibration.
+
 **v2.15.1 `local` is the model Splash has loaded; the popover's chip switches models (2026-12-28):**
 A rule's target `local` — the `local` rule, a class rule or a lever that
 pointed at the engine's model — now means **the model Splash has loaded**,
@@ -78,7 +90,7 @@ geometry, calibration pending). A first start that keeps printing — Muse's
 readiness deadline now measures silence, not total time. Mistral Nano has
 no Splash architecture and ships no preset — until 2026-12-29: the preset ships now
 (**Mistral 5 Nano 95B A7B** under Model presets & downloads below; the
-Unreleased entry in [`CHANGELOG.md`](CHANGELOG.md)).
+2.16 (1) entry in [`CHANGELOG.md`](CHANGELOG.md)).
 
 **v2.14 KV cache fidelity, per-model context & the engine's own memory budget (2026-12-16):**
 Each preset serves its own KV cache format and context window: **BF16 at
