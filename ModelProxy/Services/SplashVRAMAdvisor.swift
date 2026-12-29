@@ -17,7 +17,7 @@ nonisolated enum SplashVRAMAdvisor {
         let kvFormat: SplashKVFormat
         /// `ceil(bytesPerToken × contextTokens)` (spec 2026-12-15 §4.3).
         let kvBytes: Int64
-        /// The window the KV cache is sized for: the preset's `contextLength`.
+        /// The window the KV cache is sized for: the window in force (spec 2026-12-29 §3.2).
         let contextTokens: Int
 
         var totalBytes: Int64 {
@@ -111,6 +111,8 @@ nonisolated enum SplashVRAMAdvisor {
         let estimate: VRAMEstimate
         let ceilingBytes: Int64
         let reason: String
+        /// How the pick was reached: a ladder candidate, the floor, or nothing that fits.
+        let outcome: PickOutcome
         /// GB left for macOS by the budget that judged the pick (owner
         /// 2026-12-16): 8 whenever a wired limit is set, else the first level
         /// of `reserveLadderGB` at which a pick that fit nowhere with 8 GB comes to fit.
@@ -249,15 +251,17 @@ nonisolated enum SplashVRAMAdvisor {
 
     /// Memory footprint of `binding` with the KV cache in `kvFormat` (spec
     /// 2026-12-15 §4.3): `backbone + engramRAM + vision + dflash2 + kvBytes`,
-    /// `kvBytes` being the cache at the preset's window. nil for an unknown
-    /// quant or a format the model does not offer.
+    /// `kvBytes` being the cache at the window in force — the binding's step,
+    /// else the preset's (spec 2026-12-29 §3.2). nil for an unknown quant or a
+    /// format the model does not offer.
     static func estimate(
         preset: SplashPreset,
         binding: SplashPresetBinding,
         kvFormat: SplashKVFormat
     ) -> VRAMEstimate? {
+        let tokens = binding.servedContextTokens(preset: preset)
         guard let q = preset.quantOption(id: binding.quant),
-              let kvBytes = preset.kvBytes(for: kvFormat) else { return nil }
+              let kvBytes = preset.kvBytes(for: kvFormat, contextTokens: tokens) else { return nil }
         let engramDisk = preset.supportsEngram ? q.engramBytes : 0
         let engramRAM = preset.supportsEngram
             ? binding.engramMode.ramFootprintBytes(fullTableBytes: q.engramBytes)
@@ -272,7 +276,7 @@ nonisolated enum SplashVRAMAdvisor {
             dflash2Bytes: dflash,
             kvFormat: kvFormat,
             kvBytes: kvBytes,
-            contextTokens: preset.contextLength)
+            contextTokens: tokens)
     }
 
     /// The format a binding serves with (spec §4.3): the user's choice when the
@@ -351,6 +355,7 @@ nonisolated enum SplashVRAMAdvisor {
             ceilingBytes: ceilingBytes(
                 physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB, reserveGB: reserveGB),
             reason: pick.reason,
+            outcome: pick.outcome,
             reserveGB: reserveGB,
             wiredLimitUpgradeHint: hint)
     }
@@ -362,26 +367,59 @@ nonisolated enum SplashVRAMAdvisor {
         preset.supportsEngram ? [.auto, .ssdCache8G, .ssdCache4G, .ssdCache2G] : [.auto]
     }
 
-    /// The first candidate of the ordered list for one quant tier that fits:
-    /// Vision on, DFlash2 on, each Engram mode with the KV formats in fidelity
-    /// order (spec §4.4).
+    /// The windows the ladder tries for one tier (spec 2026-12-29 §2.3), best
+    /// first: the start, the step below it and the step two below, none under 200K.
+    private static func ladderWindows(_ preset: SplashPreset) -> [Int] {
+        let steps = preset.contextSteps
+        let start = steps.firstIndex(of: preset.recommendedStartTokens) ?? steps.count - 1
+        return steps[max(0, start - 2)...start].reversed().filter { $0 >= preset.advisoryFloorTokens }
+    }
+
+    /// The windows under the ladder's lowest, down to 100K: where only the
+    /// smallest tier and the floor go.
+    private static func lowWindows(_ preset: SplashPreset) -> [Int] {
+        let floor = ladderWindows(preset).min() ?? preset.advisoryFloorTokens
+        return preset.contextSteps.filter { $0 < floor }.reversed()
+    }
+
+    /// The first plan that fits for one quant tier over `windows` (spec
+    /// 2026-12-29 §2.3): each Engram mode, Vision in the preset's order, then
+    /// each KV format over the windows — the KV format gives way before the
+    /// window moves. DFlash2 is on.
+    private static func fit(
+        preset: SplashPreset,
+        quant: SplashQuantOption,
+        ceilingBytes: Int64,
+        windows: [Int]
+    ) -> (binding: SplashPresetBinding, kvFormat: SplashKVFormat, estimate: VRAMEstimate)? {
+        for mode in engramCandidates(preset) {
+            for vision in preset.tierOutranksVision ? [true, false] : [true] {
+                for kv in preset.kvFormats {
+                    for window in windows {
+                        let b = SplashPresetBinding(
+                            presetID: preset.id, quant: quant.id,
+                            visionEnabled: vision, dflash2Enabled: true, engramMode: mode,
+                            maxContextTokens: SplashPresetBinding.storedStep(window, preset: preset))
+                        if let est = estimate(preset: preset, binding: b, kvFormat: kv),
+                           est.totalBytes <= ceilingBytes {
+                            return (b, kv, est)
+                        }
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    /// What one quant tier can do on this budget: the ladder windows, then the
+    /// ones under them down to 100K.
     private static func firstFit(
         preset: SplashPreset,
         quant: SplashQuantOption,
         ceilingBytes: Int64
     ) -> (binding: SplashPresetBinding, kvFormat: SplashKVFormat, estimate: VRAMEstimate)? {
-        for mode in engramCandidates(preset) {
-            let b = SplashPresetBinding(
-                presetID: preset.id, quant: quant.id,
-                visionEnabled: true, dflash2Enabled: true, engramMode: mode)
-            for kv in preset.kvFormats {
-                if let est = estimate(preset: preset, binding: b, kvFormat: kv),
-                   est.totalBytes <= ceilingBytes {
-                    return (b, kv, est)
-                }
-            }
-        }
-        return nil
+        fit(preset: preset, quant: quant, ceilingBytes: ceilingBytes, windows: ladderWindows(preset))
+            ?? fit(preset: preset, quant: quant, ceilingBytes: ceilingBytes, windows: lowWindows(preset))
     }
 
     private static func pickBest(
@@ -393,37 +431,60 @@ nonisolated enum SplashVRAMAdvisor {
         let orderedQuants = preset.quants
             .filter { $0.id.hasPrefix("UD-") }
             .reversed()
+        let ladder = ladderWindows(preset)
+        let low = lowWindows(preset)
 
-        // One ordered list (spec §4.4): weight precision gives way last.
+        // One ordered list (spec §4.4; the windows per spec 2026-12-29 §2.3):
+        // weight precision gives way last.
         for q in orderedQuants {
-            if let fit = firstFit(preset: preset, quant: q, ceilingBytes: ceilingBytes) {
-                return (fit.binding, fit.kvFormat, fit.estimate,
-                        describeChoice(preset: preset, binding: fit.binding), outcome: .list)
+            if let plan = fit(preset: preset, quant: q, ceilingBytes: ceilingBytes, windows: ladder) {
+                return (plan.binding, plan.kvFormat, plan.estimate,
+                        describeChoice(preset: preset, binding: plan.binding), outcome: .list)
             }
+        }
+        // The smallest tier only: the window goes on down, to 100K.
+        if let smallestTier = orderedQuants.last,
+           let plan = fit(preset: preset, quant: smallestTier, ceilingBytes: ceilingBytes, windows: low) {
+            return (plan.binding, plan.kvFormat, plan.estimate,
+                    describeChoice(preset: preset, binding: plan.binding), outcome: .list)
         }
 
         // Floor (spec §4.4, "as today"): the smallest quant with Engram off,
-        // Vision on then off, the best KV format that fits. When nothing fits
-        // the fewest-bytes format goes out anyway; with the window asked for
-        // explicitly, Splash 1.8.2-m1 then refuses to start (spec §4.6).
+        // Vision on then off; each Vision keeps the ladder's order — a KV format
+        // over its windows — over the ladder windows first, then the ones under
+        // them (spec 2026-12-29 §2.3). When nothing fits the fewest-bytes format
+        // goes out anyway; with the window asked for explicitly, Splash then
+        // refuses to start (spec §4.6).
         let smallest = preset.quants.first?.id ?? "UD-Q3_K_XL"
         let floorEngram: SplashEngramMode = preset.supportsEngram ? .off : .auto
+        func floorPlan(vision: Bool, windows: [Int]) -> (SplashPresetBinding, SplashKVFormat, VRAMEstimate)? {
+            for kv in preset.kvFormats {
+                for window in windows {
+                    let b = SplashPresetBinding(
+                        presetID: preset.id, quant: smallest,
+                        visionEnabled: vision, dflash2Enabled: true, engramMode: floorEngram,
+                        maxContextTokens: SplashPresetBinding.storedStep(window, preset: preset))
+                    if let est = estimate(preset: preset, binding: b, kvFormat: kv),
+                       est.totalBytes <= ceilingBytes {
+                        return (b, kv, est)
+                    }
+                }
+            }
+            return nil
+        }
         for vision in [true, false] {
-            let b = SplashPresetBinding(
-                presetID: preset.id, quant: smallest,
-                visionEnabled: vision, dflash2Enabled: true, engramMode: floorEngram)
-            let kv = resolveKVFormat(preset: preset, binding: b, ceilingBytes: ceilingBytes)
-            if let est = estimate(preset: preset, binding: b, kvFormat: kv),
-               est.totalBytes <= ceilingBytes {
+            if let plan = floorPlan(vision: vision, windows: ladder) ?? floorPlan(vision: vision, windows: low) {
                 let reason = vision
                     ? "Compact fit for tight Unified Memory"
                     : "Vision disabled (--language-only) to fit within Unified Memory"
-                return (b, kv, est, reason, outcome: .floor)
+                return (plan.0, plan.1, plan.2, reason, outcome: .floor)
             }
         }
+        // Nothing fits: the minimum goes out with the window at 100K.
         let floorBinding = SplashPresetBinding(
             presetID: preset.id, quant: smallest,
-            visionEnabled: false, dflash2Enabled: true, engramMode: floorEngram)
+            visionEnabled: false, dflash2Enabled: true, engramMode: floorEngram,
+            maxContextTokens: SplashPresetBinding.storedStep(preset.contextSteps.first ?? preset.contextLength, preset: preset))
         let floorKV = preset.smallestKVFormat
         // Every catalog format has its bytes-per-token row
         // (everyCatalogKVFormatHasItsBytesPerToken). If one ever does not, the
@@ -434,7 +495,7 @@ nonisolated enum SplashVRAMAdvisor {
                     VRAMEstimate(backboneBytes: preset.quantOption(id: smallest)?.backboneBytes ?? 0,
                                  engramRAMBytes: 0, engramDiskBytes: 0, visionBytes: 0,
                                  dflash2Bytes: preset.dflash2RuntimeBytes, kvFormat: floorKV,
-                                 kvBytes: 0, contextTokens: preset.contextLength),
+                                 kvBytes: 0, contextTokens: floorBinding.servedContextTokens(preset: preset)),
                     minimumReason, outcome: .minimumFootprint)
         }
         return (floorBinding, floorKV, floorEst, minimumReason, outcome: .minimumFootprint)
@@ -452,29 +513,72 @@ nonisolated enum SplashVRAMAdvisor {
                 parts.append("Engram \(binding.engramMode.shortLabel)")
             }
         }
+        // Spec 2026-12-29 §3.2: said when the window is under the start.
+        let window = binding.servedContextTokens(preset: preset)
+        if window < preset.recommendedStartTokens {
+            parts.append("context \(SplashPreset.shortContextLabel(window)): "
+                + "\(SplashPreset.shortContextLabel(preset.recommendedStartTokens)) does not fit")
+        }
         return parts.joined(separator: " · ")
     }
 
-    /// Whether one quant tier fits this Mac with Vision and DFlash2 on, and
-    /// with which KV format (spec §4.5): the first candidate of the ordered
-    /// list for that tier, else `.doesNotFit`.
+    /// What one quant tier costs this Mac (spec 2026-12-29 §3.2): the marker of
+    /// the tier row and what its first fit gave up.
+    struct TierFitReport: Equatable, Sendable {
+        let fit: TierFit
+        let visionEnabled: Bool
+        let contextTokens: Int
+
+        /// "Fits", "Fits with INT8 KV", "Fits without Vision", "Fits with INT8
+        /// KV at 100K ctx", "Does not fit".
+        func label(advisoryFloorTokens: Int = 200_000) -> String {
+            guard fit != .doesNotFit else { return fit.label }
+            var parts = ["Fits"]
+            if case .fitsLowerKV(let format) = fit { parts.append("with \(format.label) KV") }
+            if !visionEnabled { parts.append("without Vision") }
+            if contextTokens < advisoryFloorTokens { parts.append("at \(SplashPreset.contextLabel(contextTokens))") }
+            return parts.joined(separator: " ")
+        }
+    }
+
+    /// Whether one quant tier fits this Mac, at either reserve level, and what
+    /// the first fit cost: Vision on, DFlash2 on, each Engram mode with the KV
+    /// formats in fidelity order over the ladder windows, then the ones under
+    /// them (spec 2026-12-29 §3.2).
+    static func tierFitReport(
+        preset: SplashPreset,
+        quant: String,
+        physicalRAMBytes: UInt64,
+        wiredLimitMB: Int
+    ) -> TierFitReport {
+        guard let q = preset.quantOption(id: quant) else {
+            return TierFitReport(fit: .doesNotFit, visionEnabled: true, contextTokens: preset.contextLength)
+        }
+        // The marker is judged like the recommendation (owner 2026-12-16): at
+        // the first level at which the tier's plan fits.
+        let judged = judgingLevel(physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB) { ceiling in
+            firstFit(preset: preset, quant: q, ceilingBytes: ceiling) != nil
+        }
+        guard let plan = firstFit(preset: preset, quant: q, ceilingBytes: judged.ceilingBytes) else {
+            return TierFitReport(fit: .doesNotFit, visionEnabled: true, contextTokens: preset.contextLength)
+        }
+        let best = preset.kvFormats.first
+        return TierFitReport(
+            fit: plan.kvFormat == best ? .fitsBestKV(plan.kvFormat) : .fitsLowerKV(plan.kvFormat),
+            visionEnabled: plan.binding.visionEnabled,
+            contextTokens: plan.estimate.contextTokens)
+    }
+
+    /// The marker alone (spec 2026-12-15 §4.5).
     static func tierFit(
         preset: SplashPreset,
         quant: String,
         physicalRAMBytes: UInt64,
         wiredLimitMB: Int
     ) -> TierFit {
-        guard let q = preset.quantOption(id: quant),
-              let best = preset.kvFormats.first else { return .doesNotFit }
-        // The marker is judged like the recommendation (owner 2026-12-16): at
-        // the first level at which the tier's plan fits.
-        let judged = judgingLevel(physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB) { ceiling in
-            firstFit(preset: preset, quant: q, ceilingBytes: ceiling) != nil
-        }
-        guard let fit = firstFit(preset: preset, quant: q, ceilingBytes: judged.ceilingBytes) else {
-            return .doesNotFit
-        }
-        return fit.kvFormat == best ? .fitsBestKV(fit.kvFormat) : .fitsLowerKV(fit.kvFormat)
+        tierFitReport(
+            preset: preset, quant: quant,
+            physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB).fit
     }
 
     /// Evaluates version and memory diagnostics for a preset configuration.
