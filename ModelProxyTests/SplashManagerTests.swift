@@ -631,6 +631,17 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
         let pinned = try await spawn(presetProfile("qwen3.8-27b", extraArgs: ["--kv-format=int8"]), ceiling: 72 * gib)
         #expect(!pinned.contains("--kv-format") && pinned.contains("--kv-format=int8"))
         #expect(try value(pinned, "--max-context") == "262144")
+        // A step saved on the binding (spec 2026-12-29 §3.3) is the window that goes.
+        var stepped = try #require(SplashProfile.fromPreset(
+            SplashPresetBinding(presetID: "qwen3.8-27b", quant: "UD-Q8_K_XL", maxContextTokens: 200_000)))
+        stepped.modelDir = "/tmp/any.gguf"
+        let step = try await spawn(stepped, ceiling: 20 * gib)
+        #expect(try value(step, "--max-context") == "200000")
+        // A window pinned in extraArgs wins over the step and is not duplicated.
+        stepped.extraArgs = ["--max-context", "131072"]
+        let pinnedWindow = try await spawn(stepped, ceiling: 20 * gib)
+        #expect(pinnedWindow.filter { $0.hasPrefix("--max-context") }.count == 1)
+        #expect(try value(pinnedWindow, "--max-context") == "131072")
         // A custom profile gets neither flag, exactly as in 2.13.
         let plain = try await spawn(
             SplashProfile(name: "custom", model: "local/x", modelDir: "/tmp/x.gguf"), ceiling: 72 * gib)

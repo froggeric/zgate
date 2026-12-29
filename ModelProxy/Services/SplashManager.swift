@@ -465,20 +465,21 @@ final class SplashManager {
         }
     }
 
-    /// Spec 2026-12-15 §4.2: a preset-backed profile serves its preset's window
-    /// and KV format — the binding's choice, else the best that fits the ceiling
-    /// that judges this binding: the first reserve level its plan fits (owner
-    /// 2026-12-16), the same one the sheet and the tab use. A `--kv-format`
-    /// pinned in `extraArgs` wins at the engine, so it is resolved against.
+    /// Spec 2026-12-15 §4.2 and 2026-12-29 §3.3: a preset-backed profile serves
+    /// its window in force and KV format — a `--max-context` or `--kv-format`
+    /// pinned in `extraArgs` wins at the engine, so both are applied. The KV
+    /// format is the binding's choice, else the best that fits the ceiling that
+    /// judges this binding: the first reserve level its plan fits (owner
+    /// 2026-12-16), the same one the sheet and the tab use.
     /// Custom profiles get neither flag: their geometry is unknown, so their fit
     /// cannot be judged.
     private func launchContext(_ profile: SplashProfile) -> (kvFormat: SplashKVFormat?, maxContext: Int?) {
         guard let stored = profile.preset,
               let preset = SplashPreset.find(id: stored.presetID) else { return (nil, nil) }
-        let binding = stored.applyingKVOverride(from: profile.extraArgs)
+        let binding = stored.applyingOverrides(from: profile.extraArgs)
         return (SplashVRAMAdvisor.resolveKVFormat(
                     preset: preset, binding: binding, ceilingBytes: launchCeilingBytes(preset, binding)),
-                preset.contextLength)
+                binding.servedContextTokens(preset: preset))
     }
 
     private func effectiveBinaryPath() throws -> URL {
