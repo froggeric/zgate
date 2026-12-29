@@ -1138,4 +1138,50 @@ import Testing
         #expect(report("mistral-5-nano", "UD-IQ3_XXS", 48).label() == "Fits without Vision")
         #expect(report("qwen3.8-27b", "no-such-quant", 96).label() == "Does not fit")
     }
+
+    @Test func aWindowUnder200KRaisesAnAdvisoryThatNeverBlocks() {
+        let q38 = SplashPreset.qwen38_27B
+        let low = SplashPresetBinding(presetID: q38.id, quant: "UD-Q3_K_XL", maxContextTokens: 100_000)
+        let issues = SplashVRAMAdvisor.compatibilityIssues(
+            preset: q38, binding: low, physicalRAMBytes: 32 * gib, wiredLimitMB: 0, chip: nil)
+        #expect(issues.first == .contextBelowAdvisory(tokens: 100_000))
+        #expect(issues.first?.message == "Max context is 100K ctx: enough for the auto-mode judge (its largest packet is about 19K tokens), but Claude Code compacts at 70% of the window, so long sessions compact sooner.")
+        #expect(issues.first?.id == "context-100000" && issues.first?.blocksStart == false)
+        #expect(!issues.contains { $0.blocksStart })
+        // 200K and the window raise nothing of the kind.
+        for binding in [SplashPresetBinding(presetID: q38.id, quant: "UD-Q3_K_XL", maxContextTokens: 200_000),
+                        SplashPresetBinding(presetID: q38.id, quant: "UD-Q3_K_XL")] {
+            #expect(!SplashVRAMAdvisor.compatibilityIssues(
+                preset: q38, binding: binding, physicalRAMBytes: 32 * gib, wiredLimitMB: 0, chip: nil)
+                .contains { if case .contextBelowAdvisory = $0 { return true }; return false })
+        }
+        // The over-budget message names the window among the levers (Review
+        // Focus 4: memory shrank after the step was saved).
+        let over = SplashVRAMAdvisor.compatibilityIssues(
+            preset: q38, binding: SplashPresetBinding(presetID: q38.id, quant: "UD-Q8_K_XL"),
+            physicalRAMBytes: 32 * gib, wiredLimitMB: 0, chip: nil)
+        #expect(over.contains { $0.message.hasSuffix("turn off Vision, or lower Max context.") })
+    }
+
+    @Test func contextOptionsNameTheTierAStepNeeds() {
+        let q38 = SplashPreset.qwen38_27B
+        func options(_ quant: String, _ gigabytes: UInt64, kv: SplashKVChoice = .auto) -> [SplashVRAMAdvisor.ContextOption] {
+            SplashVRAMAdvisor.contextOptions(
+                preset: q38, binding: SplashPresetBinding(presetID: q38.id, quant: quant, kvCache: kv),
+                physicalRAMBytes: gigabytes * gib, wiredLimitMB: 0)
+        }
+        // "Holds" is judged at either reserve level, as the tier marker is. 32 GiB
+        // with UD-Q4_K_M: 100K holds, 200K and the window need UD-Q3_K_XL.
+        #expect(options("UD-Q4_K_M", 32).map(\.fits) == [true, false, false])
+        #expect(options("UD-Q4_K_M", 32).map(\.fittingQuant) == [nil, "UD-Q3_K_XL", "UD-Q3_K_XL"])
+        // 36 GiB with UD-Q4_K_M: the window holds with 6 GB left, so it is a choice.
+        #expect(options("UD-Q4_K_M", 36).map(\.fits) == [true, true, true])
+        // 24 GiB with UD-Q3_K_XL and Vision on: no step fits at any tier.
+        #expect(options("UD-Q3_K_XL", 24).map(\.fits) == [false, false, false])
+        #expect(options("UD-Q3_K_XL", 24).map(\.fittingQuant) == [nil, nil, nil])
+        // A format chosen on purpose is the one judged: BF16 at 48 GiB.
+        let bf16 = options("UD-Q6_K_XL", 48, kv: .bf16)
+        #expect(bf16.map(\.fits) == [true, true, false])
+        #expect(bf16.map(\.fittingQuant) == [nil, nil, "UD-Q5_K_XL"])
+    }
 }

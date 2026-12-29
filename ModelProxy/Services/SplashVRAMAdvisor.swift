@@ -50,6 +50,8 @@ nonisolated enum SplashVRAMAdvisor {
         /// budget on what macOS wires by default in ZGate's model (spec §4.8,
         /// item 4). Advisory.
         case wiredLimitBelowPlan(needBytes: Int64)
+        /// The window in force is under 200K (spec 2026-12-29 §2.2). Advisory.
+        case contextBelowAdvisory(tokens: Int)
 
         var id: String {
             switch self {
@@ -58,6 +60,7 @@ nonisolated enum SplashVRAMAdvisor {
             case .kvCacheBelowBest(let f, let b): return "kv-\(f.rawValue)-\(b.rawValue)"
             case .tightMemoryReserve(let reserve): return "reserve-\(reserve)"
             case .wiredLimitBelowPlan(let need): return "wired-\(need)"
+            case .contextBelowAdvisory(let tokens): return "context-\(tokens)"
             }
         }
 
@@ -76,7 +79,7 @@ nonisolated enum SplashVRAMAdvisor {
             case .exceedsVRAMCeiling(let req, let ceil):
                 let reqStr = ByteCountFormatter.string(fromByteCount: req, countStyle: .memory)
                 let ceilStr = ByteCountFormatter.string(fromByteCount: ceil, countStyle: .memory)
-                return "Estimated \(reqStr) exceeds available \(ceilStr) GPU memory — pick a smaller quant, enable Engram SSD offload, or turn off Vision."
+                return "Estimated \(reqStr) exceeds available \(ceilStr) GPU memory — pick a smaller quant, enable Engram SSD offload, turn off Vision, or lower Max context."
             case .kvCacheBelowBest(let format, let best):
                 return "KV cache runs at \(format.label) instead of \(best.label) — lower fidelity on long contexts. A lower quant tier or a higher wired limit restores \(best.label)."
             case .tightMemoryReserve(let reserve):
@@ -84,6 +87,8 @@ nonisolated enum SplashVRAMAdvisor {
             case .wiredLimitBelowPlan(let need):
                 let gb = Double(need) / Double(SplashVRAMAdvisor.gib)
                 return "This plan needs \(String(format: "%.1f GB", gb)); raise the macOS Wired VRAM limit to \(wiredLimitGB(for: need)) GB."
+            case .contextBelowAdvisory(let tokens):
+                return "Max context is \(SplashPreset.contextLabel(tokens)): enough for the auto-mode judge (its largest packet is about 19K tokens), but Claude Code compacts at 70% of the window, so long sessions compact sooner."
             }
         }
     }
@@ -593,6 +598,51 @@ nonisolated enum SplashVRAMAdvisor {
             physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB).fit
     }
 
+    /// One step of the grid as the sheet's Max context menu shows it (spec
+    /// 2026-12-29 §3.2).
+    struct ContextOption: Equatable, Sendable, Identifiable {
+        let tokens: Int
+        /// The binding's plan holds at this step, at either reserve level.
+        let fits: Bool
+        /// When it does not: the largest ladder tier that holds at this step
+        /// with the binding's other choices; nil when none does.
+        let fittingQuant: String?
+        var id: Int { tokens }
+    }
+
+    /// Every step of the preset's grid for `binding` on this Mac. "Holds" is
+    /// judged at the most generous reserve level, as the tier marker is.
+    static func contextOptions(
+        preset: SplashPreset,
+        binding: SplashPresetBinding,
+        physicalRAMBytes: UInt64,
+        wiredLimitMB: Int
+    ) -> [ContextOption] {
+        // A wired limit set ignores the reserve, so the last level is the room.
+        let room = ceilingBytes(
+            physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB,
+            reserveGB: reserveLadderGB.last ?? reserveLadderGB[0])
+        let formats = binding.kvCache.format.flatMap { preset.kvFormats.contains($0) ? $0 : nil }
+        func holds(_ b: SplashPresetBinding) -> Bool {
+            (formats.map { [$0] } ?? preset.kvFormats).contains { kv in
+                estimate(preset: preset, binding: b, kvFormat: kv).map { $0.totalBytes <= room } ?? false
+            }
+        }
+        let ladder = preset.quants.filter { $0.id.hasPrefix("UD-") }.reversed()
+        return preset.contextSteps.map { tokens in
+            var at = binding
+            at.maxContextTokens = SplashPresetBinding.storedStep(tokens, preset: preset)
+            let fits = holds(at)
+            return ContextOption(
+                tokens: tokens, fits: fits,
+                fittingQuant: fits ? nil : ladder.first { tier in
+                    var other = at
+                    other.quant = tier.id
+                    return holds(other)
+                }?.id)
+        }
+    }
+
     /// Evaluates version and memory diagnostics for a preset configuration.
     static func compatibilityIssues(
         preset: SplashPreset,
@@ -612,6 +662,12 @@ nonisolated enum SplashVRAMAdvisor {
             let reqStr = minVer.map(String.init).joined(separator: ".")
             issues.append(.splashVersionTooOld(
                 required: reqStr, installed: installedRaw, isFork: chip != .officialM3Plus))
+        }
+
+        // Spec 2026-12-29 §2.2: advised against, never refused.
+        let window = binding.servedContextTokens(preset: preset)
+        if window < preset.advisoryFloorTokens {
+            issues.append(.contextBelowAdvisory(tokens: window))
         }
 
         // One fit basis (spec §4.3) and one judging level (owner 2026-12-16):
