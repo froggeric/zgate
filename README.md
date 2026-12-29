@@ -389,7 +389,9 @@ adopted external instances are never touched.
 **Qwen 3.8 27B** (262K ctx), **Qwen 4 35B-A3B** (1M ctx, 20.5B Engram/PLE,
 requires Splash `>= 1.7.6`) and **Muse Glimmer 1.5 30B** (1M ctx, images and
 video, requires Splash `>= 1.9.1`; eight-tier ladder `UD-Q2_K_XL` → BF16,
-Meta's INT4 assistant draft), using Unsloth Dynamic GGUF (`UD-Q3_K_XL` →
+Meta's INT4 assistant draft) and **Mistral 5 Nano 95B A7B** (1M ctx, text and
+images, requires Splash `>= 1.9.3`; six-tier ladder `UD-IQ2_XXS` →
+`UD-Q8_K_XL`), using Unsloth Dynamic GGUF (`UD-Q3_K_XL` →
 `UD-Q8_K_XL`) paired with `mmproj-BF16.gguf` Vision and `DFlash2` parallel
 speculative decoding (`incoai/Qwen3.8-27B-DFlash2` and
 `incoai/Qwen4-35B-A3B-DFlash2`, Splash's default for Qwen 4, in place of
@@ -403,6 +405,12 @@ format (BF16 for Qwen 3.8 27B, NVFP4 for Qwen 4 35B-A3B, BF16 for Muse
 Glimmer 1.5 30B) and context window
 (262,144 / 1,000,000 tokens); a lower KV format is used only when memory is
 short, with a visible notice (2026-12-15).
+
+The window is a ladder of 100K steps (**Max context** in the preset sheet, from
+100K to the model's window). The recommendation starts at 500K and gives up
+window before weights, so a 32 GB Mac runs Qwen 3.8 27B as `UD-Q3_K_XL` at
+200K; a step the chosen quant cannot hold is disabled and says which quant it
+needs, and under 200K ZGate advises (Claude Code compacts at 70% of the window).
 
 **macOS GPU Memory (vRAM)** (same tab) reads and adjusts Apple Silicon's
 `iogpu.wired_limit_mb` ceiling (`(TotalGB − ReserveGB) × 1024` MB, 8 GB default

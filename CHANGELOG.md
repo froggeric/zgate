@@ -4,6 +4,24 @@ User-facing changes to ZGate. Dates below are authoring dates. Version
 numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 2.6, CFBundleVersion 4).
 
+## Unreleased
+
+### 2026-12-29 — the max context is a 100K step, and Mistral 5 Nano joins the presets
+
+- **Max context is a choice.** Every preset's window is now a ladder of 100K
+  steps, from 100K to the model's window, and the preset sheet has a
+  **Max context** menu. A smaller step lets a larger quant fit: the recommendation
+  starts at 500K (or the model's window) and gives up window before weights —
+  a 32 GB Mac now gets Qwen 3.8 27B as `UD-Q3_K_XL` at 200K with 8 GB left for
+  macOS, where it had 6 GB. A step the chosen quant cannot hold is disabled and
+  names the quant that would; under 200K ZGate advises. Profiles saved before
+  keep their window until "Use Recommended" is clicked.
+- **Mistral 5 Nano 95B A7B** (`unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF`):
+  six Unsloth Dynamic tiers, `UD-IQ2_XXS` to `UD-Q8_K_XL`; text and images;
+  requires Splash `>= 1.9.3` (the `-m1` fork has no release for it yet). On
+  36–64 GB Macs the recommendation runs it text only, as upstream's own table
+  does. Its memory figures are derived and wait for a calibration.
+
 ## 2.15 (1)
 
 ### 2026-12-28 — `local` is the model Splash has loaded, and the popover's chip switches models
