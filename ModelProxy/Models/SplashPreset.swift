@@ -127,6 +127,59 @@ nonisolated extension SplashPresetBinding {
         binding.kvCache = pinned
         return binding
     }
+
+    /// The same for the window (spec 2026-12-29 §3.1): a `--max-context` pinned
+    /// in `extraArgs`, the last one, replaces the stored step.
+    func applyingContextOverride(from extraArgs: [String]) -> SplashPresetBinding {
+        guard let pinned = SplashPresetBinding.contextOverride(in: extraArgs) else { return self }
+        var binding = self
+        binding.maxContextTokens = pinned
+        return binding
+    }
+
+    /// Both pins applied: the binding to judge and the one to serve.
+    func applyingOverrides(from extraArgs: [String]) -> SplashPresetBinding {
+        applyingKVOverride(from: extraArgs).applyingContextOverride(from: extraArgs)
+    }
+
+    /// The window in force: the binding's step, else the preset's window. A
+    /// step past the window, zero or negative is the window.
+    func servedContextTokens(preset: SplashPreset) -> Int {
+        guard let step = maxContextTokens, step > 0, step < preset.contextLength else {
+            return preset.contextLength
+        }
+        return step
+    }
+
+    /// How a step is stored: the window is nil, so a profile at the window
+    /// reads the same as one saved before the step existed.
+    static func storedStep(_ tokens: Int, preset: SplashPreset) -> Int? {
+        tokens == preset.contextLength ? nil : tokens
+    }
+
+    /// The `--max-context` `extraArgs` pin, in the `--flag X` or `--flag=X`
+    /// form (the last one wins, as at the engine); nil when they name none or
+    /// the value is not a positive integer.
+    static func contextOverride(in extraArgs: [String]) -> Int? {
+        var raw: String?
+        for (i, arg) in extraArgs.enumerated() {
+            if arg == "--max-context", i + 1 < extraArgs.count { raw = extraArgs[i + 1] }
+            if arg.hasPrefix("--max-context=") { raw = String(arg.dropFirst("--max-context=".count)) }
+        }
+        guard let value = raw?.trimmingCharacters(in: .whitespaces),
+              let tokens = Int(value), tokens > 0 else { return nil }
+        return tokens
+    }
+}
+
+nonisolated extension SplashProfile {
+    /// The window in force of a preset-backed profile (spec 2026-12-29 §3.1):
+    /// a `--max-context` pinned in Extra args, else the binding's step, else
+    /// the preset's window. nil for a custom profile.
+    var windowInForce: Int? {
+        guard let stored = preset, let p = SplashPreset.find(id: stored.presetID) else { return nil }
+        return stored.applyingOverrides(from: extraArgs).servedContextTokens(preset: p)
+    }
 }
 
 // MARK: - Persisted preset binding on SplashProfile
@@ -142,6 +195,10 @@ nonisolated struct SplashPresetBinding: Codable, Equatable, Sendable {
     var engramMode: SplashEngramMode
     /// KV cache format; `auto` follows the advisor (spec 2026-12-15 §4.2).
     var kvCache: SplashKVChoice
+    /// The max context as a step of the preset's grid (spec 2026-12-29 §3.1);
+    /// nil is the preset's window — and what a binding saved before the field
+    /// existed decodes as.
+    var maxContextTokens: Int?
 
     init(
         presetID: String,
@@ -149,7 +206,8 @@ nonisolated struct SplashPresetBinding: Codable, Equatable, Sendable {
         visionEnabled: Bool = true,
         dflash2Enabled: Bool = true,
         engramMode: SplashEngramMode = .auto,
-        kvCache: SplashKVChoice = .auto
+        kvCache: SplashKVChoice = .auto,
+        maxContextTokens: Int? = nil
     ) {
         self.presetID = presetID
         self.quant = quant
@@ -157,10 +215,11 @@ nonisolated struct SplashPresetBinding: Codable, Equatable, Sendable {
         self.dflash2Enabled = dflash2Enabled
         self.engramMode = engramMode
         self.kvCache = kvCache
+        self.maxContextTokens = maxContextTokens
     }
 
     enum CodingKeys: String, CodingKey {
-        case presetID, quant, visionEnabled, dflash2Enabled, engramMode, kvCache
+        case presetID, quant, visionEnabled, dflash2Enabled, engramMode, kvCache, maxContextTokens
     }
 
     init(from decoder: Decoder) throws {
@@ -171,6 +230,7 @@ nonisolated struct SplashPresetBinding: Codable, Equatable, Sendable {
         dflash2Enabled = (try? c.decodeIfPresent(Bool.self, forKey: .dflash2Enabled)) ?? true
         engramMode = (try? c.decodeIfPresent(SplashEngramMode.self, forKey: .engramMode)) ?? .auto
         kvCache = (try? c.decodeIfPresent(SplashKVChoice.self, forKey: .kvCache)) ?? .auto
+        maxContextTokens = (try? c.decodeIfPresent(Int.self, forKey: .maxContextTokens)) ?? nil
     }
 }
 
@@ -298,6 +358,26 @@ nonisolated struct SplashPreset: Equatable, Sendable, Identifiable {
     static func contextLabel(_ tokens: Int) -> String {
         if tokens >= 1_000_000 { return "\(tokens / 1_000_000)M ctx" }
         return "\(tokens / 1_000)K ctx"
+    }
+
+    /// The window as steps of 100K (spec 2026-12-29 §2.1): every multiple up to
+    /// the window, then the window itself when it is not one.
+    var contextSteps: [Int] {
+        var steps = Array(stride(from: 100_000, through: contextLength, by: 100_000))
+        if steps.last != contextLength { steps.append(contextLength) }
+        return steps
+    }
+
+    /// Where the recommender starts: 500K, or the window when it is shorter
+    /// (owner 2026-12-29: not past 500K even when 1M is available).
+    var recommendedStartTokens: Int { min(contextLength, 500_000) }
+
+    /// Under this window ZGate advises, never refuses (spec 2026-12-29 §2.2).
+    var advisoryFloorTokens: Int { 200_000 }
+
+    /// "262K", "200K", "1M": the window label without "ctx".
+    static func shortContextLabel(_ tokens: Int) -> String {
+        String(contextLabel(tokens).dropLast(4))
     }
 
     func presetRoot(modelsDirectory: String) -> URL {

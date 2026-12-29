@@ -307,6 +307,73 @@ import Testing
         #expect(!current.contains { if case .splashVersionTooOld = $0 { return true }; return false })
     }
 
+    @Test func everyPresetHasAStepGridFrom100K() {
+        #expect(SplashPreset.qwen38_27B.contextSteps == [100_000, 200_000, 262_144])
+        #expect(SplashPreset.museGlimmer_15_30B.contextSteps == Array(stride(from: 100_000, through: 1_000_000, by: 100_000)))
+        for preset in SplashPreset.catalog {
+            #expect(preset.contextLength >= 200_000, "\(preset.id)")
+            #expect(preset.contextSteps.first == 100_000, "\(preset.id)")
+            #expect(preset.contextSteps.last == preset.contextLength, "\(preset.id)")
+            #expect(preset.recommendedStartTokens == min(preset.contextLength, 500_000), "\(preset.id)")
+            #expect(preset.advisoryFloorTokens == 200_000, "\(preset.id)")
+        }
+        #expect(SplashPreset.shortContextLabel(262_144) == "262K")
+        #expect(SplashPreset.shortContextLabel(1_000_000) == "1M")
+    }
+
+    @Test func bindingStepDecodesRoundTripsAndStoresTheWindowAsNil() throws {
+        let q38 = SplashPreset.qwen38_27B
+        // A row saved before the step existed.
+        let old = try JSONDecoder().decode(SplashPresetBinding.self, from: Data(
+            #"{"presetID":"qwen3.8-27b","quant":"UD-Q8_K_XL","kvCache":"auto"}"#.utf8))
+        #expect(old.maxContextTokens == nil && old.servedContextTokens(preset: q38) == 262_144)
+        #expect(SplashPresetBinding(presetID: q38.id, quant: "UD-Q8_K_XL").maxContextTokens == nil)
+        // A step round-trips, on the grid or not, and is what the binding serves.
+        for step in [200_000, 150_000] {
+            let data = try JSONEncoder().encode(
+                SplashPresetBinding(presetID: q38.id, quant: "UD-Q8_K_XL", maxContextTokens: step))
+            let back = try JSONDecoder().decode(SplashPresetBinding.self, from: data)
+            #expect(back.maxContextTokens == step && back.servedContextTokens(preset: q38) == step)
+        }
+        // The window is stored as nil, and a nil step encodes without the key: the
+        // row holds the keys 2.15.1 knows and nothing more.
+        #expect(SplashPresetBinding.storedStep(262_144, preset: q38) == nil)
+        #expect(SplashPresetBinding.storedStep(200_000, preset: q38) == 200_000)
+        let data = try JSONEncoder().encode(SplashPresetBinding(presetID: q38.id, quant: "UD-Q8_K_XL"))
+        let keys = Set(try #require(JSONSerialization.jsonObject(with: data) as? [String: Any]).keys)
+        #expect(keys == ["presetID", "quant", "visionEnabled", "dflash2Enabled", "engramMode", "kvCache"])
+        #expect(SplashPresetBinding(presetID: q38.id, quant: "UD-Q8_K_XL", maxContextTokens: nil) == old)
+        // A hand-edited step past the window, zero or negative serves the window.
+        for stray in [5_000_000, 0, -1] {
+            #expect(SplashPresetBinding(presetID: q38.id, quant: "UD-Q8_K_XL", maxContextTokens: stray)
+                .servedContextTokens(preset: q38) == 262_144)
+        }
+    }
+
+    @Test func contextOverrideIsParsedInBothFormsAndApplied() {
+        #expect(SplashPresetBinding.contextOverride(in: ["--max-context", "200000"]) == 200_000)
+        #expect(SplashPresetBinding.contextOverride(in: ["--max-context=131072"]) == 131_072)
+        // The last one wins, as at the engine; a value that is not a positive integer pins nothing.
+        #expect(SplashPresetBinding.contextOverride(in: ["--max-context", "100000", "--max-context=200000"]) == 200_000)
+        #expect(SplashPresetBinding.contextOverride(in: ["--max-context", "1M"]) == nil)
+        #expect(SplashPresetBinding.contextOverride(in: ["--max-context", "0"]) == nil)
+        #expect(SplashPresetBinding.contextOverride(in: ["--max-context"]) == nil)
+        #expect(SplashPresetBinding.contextOverride(in: []) == nil)
+        let q38 = SplashPreset.qwen38_27B
+        let base = SplashPresetBinding(presetID: q38.id, quant: "UD-Q8_K_XL", kvCache: .int8, maxContextTokens: 200_000)
+        #expect(base.applyingContextOverride(from: ["--max-context=100000"]).servedContextTokens(preset: q38) == 100_000)
+        #expect(base.applyingContextOverride(from: []).servedContextTokens(preset: q38) == 200_000)
+        // Both pins: what the engine serves.
+        let both = base.applyingOverrides(from: ["--kv-format", "bf16", "--max-context", "131072"])
+        #expect(both.kvCache == .bf16 && both.servedContextTokens(preset: q38) == 131_072)
+        // A profile's window in force; nil for a custom profile.
+        var profile = SplashProfile.fromPreset(base)!
+        #expect(profile.windowInForce == 200_000)
+        profile.extraArgs = ["--max-context=100000"]
+        #expect(profile.windowInForce == 100_000)
+        #expect(SplashProfile(name: "custom", model: "local/x").windowInForce == nil)
+    }
+
     // MARK: - CLI flag composition & custom SSD paths
 
     @Test func qwen4PresetComposesShardedModelDirAndEngramFlags() throws {
