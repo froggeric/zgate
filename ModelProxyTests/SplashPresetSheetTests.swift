@@ -83,4 +83,22 @@ import Testing
             "Auto (resolves to INT8)", "BF16 · 12.2 GB at 200K ctx", "INT8 · 6.2 GB at 200K ctx ★",
         ])
     }
+
+    @Test func theSavedStepIsThePickersNeverThePinInExtraArgs() {
+        let q38 = SplashPreset.qwen38_27B
+        let atWindow = SplashPresetBinding(presetID: q38.id, quant: "UD-Q3_K_XL")
+        let stepped = SplashPresetBinding(presetID: q38.id, quant: "UD-Q3_K_XL", maxContextTokens: 200_000)
+        // No pin: the step on screen is saved as it is.
+        #expect(SplashPresetSheet.savedBinding(onScreen: atWindow, extraArgs: []).maxContextTokens == nil)
+        #expect(SplashPresetSheet.savedBinding(onScreen: stepped, extraArgs: []).maxContextTokens == 200_000)
+        // A pin equal to the window is no step: nil is saved, not the number.
+        #expect(SplashPresetSheet.savedBinding(
+            onScreen: atWindow, extraArgs: ["--max-context=262144"]).maxContextTokens == nil)
+        // An off-grid pin is judged and served, never stored (spec §3.1, §3.5):
+        // it does not outlive its removal from Extra args.
+        #expect(SplashPresetSheet.judgedBinding(
+            base: stepped, extraArgs: ["--max-context", "131072"]).maxContextTokens == 131_072)
+        #expect(SplashPresetSheet.savedBinding(
+            onScreen: stepped, extraArgs: ["--max-context", "131072"]).maxContextTokens == 200_000)
+    }
 }

@@ -84,18 +84,23 @@ struct SplashPresetSheet: View {
         SplashPreset.find(id: presetID) ?? .qwen38_27B
     }
 
+    /// The pickers' binding, its step as it is stored (spec 2026-12-29 §3.1).
+    private var pickerBinding: SplashPresetBinding {
+        SplashPresetBinding(
+            presetID: currentPreset.id,
+            quant: quant,
+            visionEnabled: visionEnabled,
+            dflash2Enabled: dflash2Enabled,
+            engramMode: currentPreset.supportsEngram ? engramMode : .auto,
+            kvCache: kvCache,
+            maxContextTokens: SplashPresetBinding.storedStep(maxContextTokens, preset: currentPreset))
+    }
+
     private var currentBinding: SplashPresetBinding {
         // The picker's choice; a `--kv-format` typed under Extra args wins at
         // the engine, so that format is judged instead.
         Self.judgedBinding(
-            base: SplashPresetBinding(
-                presetID: currentPreset.id,
-                quant: quant,
-                visionEnabled: visionEnabled,
-                dflash2Enabled: dflash2Enabled,
-                engramMode: currentPreset.supportsEngram ? engramMode : .auto,
-                kvCache: kvCache,
-                maxContextTokens: SplashPresetBinding.storedStep(maxContextTokens, preset: currentPreset)),
+            base: pickerBinding,
             extraArgs: SplashProfile.parseExtraArgs(extraArgsRaw))
     }
 
@@ -511,6 +516,7 @@ struct SplashPresetSheet: View {
 
     private func commitSave(startDownload: Bool) {
         let trimmedName = customName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let extraArgs = SplashProfile.parseExtraArgs(extraArgsRaw)
         let profile = SplashProfile(
             id: existingProfile?.id ?? UUID(),
             name: trimmedName.isEmpty ? "\(currentPreset.name) (\(quant))" : trimmedName,
@@ -518,8 +524,8 @@ struct SplashPresetSheet: View {
             modelDir: nil,
             draftModel: nil,
             mmproj: nil,
-            extraArgs: SplashProfile.parseExtraArgs(extraArgsRaw),
-            preset: currentBinding)
+            extraArgs: extraArgs,
+            preset: Self.savedBinding(onScreen: pickerBinding, extraArgs: extraArgs))
         onSave(profile, normalizedModelsDir, startDownload)
         dismiss()
     }
@@ -564,6 +570,18 @@ struct SplashPresetSheet: View {
         base: SplashPresetBinding, extraArgs: [String]
     ) -> SplashPresetBinding {
         return base.applyingOverrides(from: extraArgs)
+    }
+
+    /// The binding the save path writes (spec 2026-12-29 §3.5): the one the
+    /// sheet judges, with the step as §3.1 stores it — the Max context menu's,
+    /// never a `--max-context` pinned in Extra args. A pin is judged and
+    /// served; stored, it would outlive its removal from Extra args.
+    nonisolated static func savedBinding(
+        onScreen base: SplashPresetBinding, extraArgs: [String]
+    ) -> SplashPresetBinding {
+        var saved = judgedBinding(base: base, extraArgs: extraArgs)
+        saved.maxContextTokens = base.maxContextTokens
+        return saved
     }
 
     nonisolated static func isWindowAdvisory(_ issue: SplashVRAMAdvisor.CompatibilityIssue) -> Bool {
