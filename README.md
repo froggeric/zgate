@@ -51,7 +51,7 @@ for macOS, where it had 6 GB. A step the chosen quant cannot hold is disabled
 and names the quant that would; under 200K ZGate advises. Profiles saved
 before keep their window until "Use Recommended" is clicked. **Mistral 5
 Nano 95B A7B** joins the presets: six Unsloth tiers, text and images, Splash
-`>= 1.9.3` (the `-m1` fork has no release for it yet); its memory figures
+`>= 1.9.3` (the `-m1` fork from 1.9.3-m1); its memory figures
 are derived and wait for a calibration.
 
 **v2.15.1 `local` is the model Splash has loaded; the popover's chip switches models (2026-12-28):**

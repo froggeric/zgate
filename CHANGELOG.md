@@ -18,7 +18,7 @@ numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
   keep their window until "Use Recommended" is clicked.
 - **Mistral 5 Nano 95B A7B** (`unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF`):
   six Unsloth Dynamic tiers, `UD-IQ2_XXS` to `UD-Q8_K_XL`; text and images;
-  requires Splash `>= 1.9.3` (the `-m1` fork has no release for it yet). On
+  requires Splash `>= 1.9.3`; the `-m1` fork has it from 1.9.3-m1. On
   36–64 GB Macs the recommendation runs it text only, as upstream's own table
   does. Its memory figures are derived and wait for a calibration.
 
