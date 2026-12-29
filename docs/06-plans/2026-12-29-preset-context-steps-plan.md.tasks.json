@@ -1,0 +1,201 @@
+{
+  "planPath": "docs/06-plans/2026-12-29-preset-context-steps-plan.md",
+  "tasks": [
+    {
+      "id": 1,
+      "subject": "Task 1: Mistral 5 Nano in the catalog",
+      "status": "pending",
+      "blockedBy": [],
+      "description": "**Goal:**A fourth preset family with the six Unsloth tiers, gated on Splash 1.9.3, and the per-preset flag `tierOutranksVision`.\n\n**Files:**\n- Modify: `ModelProxy/Models/SplashPreset.swift:249` (new stored property), `:262` (catalog), `:415`, `:573`, `:710` (the flag on the three entries), after `:851` (the entry)\n- Test: `ModelProxyTests/SplashPresetAndVRAMTests.swift:11`, and a new test after line 226\n\n**Acceptance Criteria:**\n- [ ] `SplashPreset.catalog.map(\\.id) == [\"qwen3.8-27b\", \"qwen4-35b-a3b\", \"muse-glimmer-1.5-30b\", \"mistral-5-nano\"]`\n- [ ] Every Mistral file carries its size and a 64-hex SHA-256, except the draft's `config.json`; the sharded tiers total 53,382,844,864 and 58,024,759,744 B\n- [ ] `kvFormats == [.int8]`, `kvBytesPerToken[.int8] == 5_160`, `supportsEngram == false`, `minimumSplashVersion == [1, 9, 3]`, `tierOutranksVision == true` (false on the other three)\n\n**Verify:** the plan's command → `SplashPresetAndVRAMTests` passed",
+      "metadata": {
+        "files": [
+          "ModelProxy/Models/SplashPreset.swift:249",
+          "ModelProxyTests/SplashPresetAndVRAMTests.swift:11"
+        ],
+        "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/SplashPresetAndVRAMTests -only-testing:ZGateTests/SplashPresetSheetTests -only-testing:ZGateTests/SplashManagerTests -only-testing:ZGateTests/ClaudeSetupRecommendationTests -only-testing:ZGateTests/LocalModelMenuTests -only-testing:ZGateTests/ConfigMigrationTests -only-testing:ZGateTests/LoadedModelResolutionTests 2>&1 | grep -E 'Suite|Executed|passed|failed|error:|✘' | tail -30",
+        "acceptanceCriteria": [
+          "`SplashPreset.catalog.map(\\.id) == [\"qwen3.8-27b\", \"qwen4-35b-a3b\", \"muse-glimmer-1.5-30b\", \"mistral-5-nano\"]`",
+          "Every Mistral file carries its size and a 64-hex SHA-256, except the draft's `config.json`; the sharded tiers total 53,382,844,864 and 58,024,759,744 B",
+          "`kvFormats == [.int8]`, `kvBytesPerToken[.int8] == 5_160`, `supportsEngram == false`, `minimumSplashVersion == [1, 9, 3]`, `tierOutranksVision == true` (false on the other three)"
+        ],
+        "modelTier": "standard"
+      }
+    },
+    {
+      "id": 2,
+      "subject": "Task 2: The step on the binding, the grid, the overrides",
+      "status": "pending",
+      "blockedBy": [
+        1
+      ],
+      "description": "**Goal:**`SplashPresetBinding.maxContextTokens` (Codable, nil = the window), the 100K grid, the two Extra-args pins applied together, and `SplashProfile.windowInForce`.\n\n**Files:**\n- Modify: `ModelProxy/Models/SplashPreset.swift:121-175` (binding extension and struct), after `:297` (grid helpers)\n- Test: `ModelProxyTests/SplashPresetAndVRAMTests.swift` (three new tests after `mistralNanoPresetWithVerifiedManifestAndNativeFP8KV`)\n\n**Acceptance Criteria:**\n- [ ] `contextSteps` is `[100000, 200000, 262144]` for Qwen 3.8 and `[100000 … 1000000]` for the others; every preset's window is at least 200,000\n- [ ] A row without the key decodes as nil; a step round-trips on or off the grid; a nil step encodes without the key; the ceiling is stored as nil\n- [ ] `--max-context X`, `--max-context=X`, last wins, a non-positive or non-integer value pins nothing\n- [ ] A step above the window, zero or negative is served as the window\n\n**Verify:** the plan's command → `SplashPresetAndVRAMTests` passed",
+      "metadata": {
+        "files": [
+          "ModelProxy/Models/SplashPreset.swift:121-175",
+          "ModelProxyTests/SplashPresetAndVRAMTests.swift"
+        ],
+        "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/SplashPresetAndVRAMTests -only-testing:ZGateTests/SplashPresetSheetTests -only-testing:ZGateTests/SplashManagerTests -only-testing:ZGateTests/ClaudeSetupRecommendationTests -only-testing:ZGateTests/LocalModelMenuTests -only-testing:ZGateTests/ConfigMigrationTests -only-testing:ZGateTests/LoadedModelResolutionTests 2>&1 | grep -E 'Suite|Executed|passed|failed|error:|✘' | tail -30",
+        "acceptanceCriteria": [
+          "`contextSteps` is `[100000, 200000, 262144]` for Qwen 3.8 and `[100000 … 1000000]` for the others; every preset's window is at least 200,000",
+          "A row without the key decodes as nil; a step round-trips on or off the grid; a nil step encodes without the key; the ceiling is stored as nil",
+          "`--max-context X`, `--max-context=X`, last wins, a non-positive or non-integer value pins nothing",
+          "A step above the window, zero or negative is served as the window"
+        ],
+        "modelTier": "standard"
+      }
+    },
+    {
+      "id": 3,
+      "subject": "Task 3: The recommender's rule",
+      "status": "pending",
+      "blockedBy": [
+        2
+      ],
+      "description": "**Goal:**Estimates size the KV cache for the window in force, and `pickBest` searches tiers × Engram × Vision × KV format × window in the order of spec §2.3, with every cell of spec §2.4 as a test.\n\n**Files:**\n- Modify: `ModelProxy/Services/SplashVRAMAdvisor.swift:18-21` (doc), `:106-124` (`Recommendation`), `:250-276` (`estimate`), `:347-356` (`recommend` return), `:358-478` (search, `tierFit`)\n- Test: `ModelProxyTests/SplashPresetAndVRAMTests.swift` — five new tests; existing tests updated as listed in Step 3b\n\n**Acceptance Criteria:**\n- [ ] Each of the 20 rows of Step 3a gives the quant, Engram mode, Vision, KV format, step, total and outcome named\n- [ ] Qwen 3.8 on 32 GiB recommends `UD-Q3_K_XL` at 200K although `UD-Q4_K_M` fits at 100K\n- [ ] The floor keeps the ladder's order: Muse on 24 GiB is text only, INT8, 300K; Qwen 3.8 on 24 GiB is the minimum at 100K\n- [ ] The tier marker keeps its three cases and says what a fit cost\n\n**Verify:** the plan's command → `SplashPresetAndVRAMTests` passed",
+      "metadata": {
+        "files": [
+          "ModelProxy/Services/SplashVRAMAdvisor.swift:18-21",
+          "ModelProxyTests/SplashPresetAndVRAMTests.swift"
+        ],
+        "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/SplashPresetAndVRAMTests -only-testing:ZGateTests/SplashPresetSheetTests -only-testing:ZGateTests/SplashManagerTests -only-testing:ZGateTests/ClaudeSetupRecommendationTests -only-testing:ZGateTests/LocalModelMenuTests -only-testing:ZGateTests/ConfigMigrationTests -only-testing:ZGateTests/LoadedModelResolutionTests 2>&1 | grep -E 'Suite|Executed|passed|failed|error:|✘' | tail -30",
+        "acceptanceCriteria": [
+          "Each of the 20 rows of Step 3a gives the quant, Engram mode, Vision, KV format, step, total and outcome named",
+          "Qwen 3.8 on 32 GiB recommends `UD-Q3_K_XL` at 200K although `UD-Q4_K_M` fits at 100K",
+          "The floor keeps the ladder's order: Muse on 24 GiB is text only, INT8, 300K; Qwen 3.8 on 24 GiB is the minimum at 100K",
+          "The tier marker keeps its three cases and says what a fit cost"
+        ],
+        "modelTier": "standard"
+      }
+    },
+    {
+      "id": 4,
+      "subject": "Task 4: The advisory, the message, the step options",
+      "status": "pending",
+      "blockedBy": [
+        3
+      ],
+      "description": "**Goal:**A window under 200K raises one advisory that never blocks, the over-budget message names Max context, and `contextOptions` tells the sheet which steps fit and which tier the others need.\n\n**Files:**\n- Modify: `ModelProxy/Services/SplashVRAMAdvisor.swift` (`CompatibilityIssue` enum, `compatibilityIssues`, new `ContextOption`)\n- Test: `ModelProxyTests/SplashPresetAndVRAMTests.swift` (two new tests after `tierMarkerSaysWhatAFitCost`)\n\n**Acceptance Criteria:**\n- [ ] A step of 100,000 raises `contextBelowAdvisory(tokens: 100000)`, first in the list, `blocksStart == false`, id `context-100000`; 200,000 and the window raise nothing of the kind\n- [ ] The over-budget message ends \"turn off Vision, or lower Max context.\"\n- [ ] `contextOptions` on Qwen 3.8, `UD-Q4_K_M`, 32 GiB: `[fits, needs UD-Q3_K_XL, needs UD-Q3_K_XL]`; on `UD-Q3_K_XL`, 24 GiB: no step fits at any tier; a format chosen on purpose is the one judged\n\n**Verify:** the plan's command → `SplashPresetAndVRAMTests` passed",
+      "metadata": {
+        "files": [
+          "ModelProxy/Services/SplashVRAMAdvisor.swift",
+          "ModelProxyTests/SplashPresetAndVRAMTests.swift"
+        ],
+        "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/SplashPresetAndVRAMTests -only-testing:ZGateTests/SplashPresetSheetTests -only-testing:ZGateTests/SplashManagerTests -only-testing:ZGateTests/ClaudeSetupRecommendationTests -only-testing:ZGateTests/LocalModelMenuTests -only-testing:ZGateTests/ConfigMigrationTests -only-testing:ZGateTests/LoadedModelResolutionTests 2>&1 | grep -E 'Suite|Executed|passed|failed|error:|✘' | tail -30",
+        "acceptanceCriteria": [
+          "A step of 100,000 raises `contextBelowAdvisory(tokens: 100000)`, first in the list, `blocksStart == false`, id `context-100000`; 200,000 and the window raise nothing of the kind",
+          "The over-budget message ends \"turn off Vision, or lower Max context.\"",
+          "`contextOptions` on Qwen 3.8, `UD-Q4_K_M`, 32 GiB: `[fits, needs UD-Q3_K_XL, needs UD-Q3_K_XL]`; on `UD-Q3_K_XL`, 24 GiB: no step fits at any tier; a format chosen on purpose is the one judged"
+        ],
+        "modelTier": "standard"
+      }
+    },
+    {
+      "id": 5,
+      "subject": "Task 5: The spawn passes the window in force",
+      "status": "pending",
+      "blockedBy": [
+        4
+      ],
+      "description": "**Goal:**`launchContext` passes the binding's step as `--max-context`; a pin in Extra args wins and appears once.\n\n**Files:**\n- Modify: `ModelProxy/Services/SplashManager.swift:475-482`\n- Test: `ModelProxyTests/SplashManagerTests.swift` (after line 633)\n\n**Acceptance Criteria:**\n- [ ] A binding with step 200,000 emits `--max-context 200000`; no step emits the window (lines 617-633 untouched and green)\n- [ ] `--max-context 131072` in Extra args is emitted once and wins over the step\n\n**Verify:** the plan's command → `SplashManagerTests` passed",
+      "metadata": {
+        "files": [
+          "ModelProxy/Services/SplashManager.swift:475-482",
+          "ModelProxyTests/SplashManagerTests.swift"
+        ],
+        "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/SplashPresetAndVRAMTests -only-testing:ZGateTests/SplashPresetSheetTests -only-testing:ZGateTests/SplashManagerTests -only-testing:ZGateTests/ClaudeSetupRecommendationTests -only-testing:ZGateTests/LocalModelMenuTests -only-testing:ZGateTests/ConfigMigrationTests -only-testing:ZGateTests/LoadedModelResolutionTests 2>&1 | grep -E 'Suite|Executed|passed|failed|error:|✘' | tail -30",
+        "acceptanceCriteria": [
+          "A binding with step 200,000 emits `--max-context 200000`; no step emits the window (lines 617-633 untouched and green)",
+          "`--max-context 131072` in Extra args is emitted once and wins over the step"
+        ],
+        "modelTier": "standard"
+      }
+    },
+    {
+      "id": 6,
+      "subject": "Task 6: Claude Code's window, the popover's window, the tab's verdict",
+      "status": "pending",
+      "blockedBy": [
+        5
+      ],
+      "description": "**Goal:**Every reader of the window uses `windowInForce`; the tab and the sheet judge the binding with both pins.\n\n**Files:**\n- Modify: `ModelProxy/Services/ClaudeSetupModel.swift:31-32`, `ModelProxy/Views/StatusPopoverModels.swift:282-284`, `ModelProxy/Views/SplashTabView.swift:397` and `:442`\n- Test: `ModelProxyTests/ClaudeSetupRecommendationTests.swift` (after line 164), `ModelProxyTests/SplashPresetAndVRAMTests.swift` (one new test)\n\n**Acceptance Criteria:**\n- [ ] `ClaudeSetupModel.Context.from(config:)` gives 200,000 for a profile whose step is 200,000 and 100,000 when Extra args pin `--max-context 100000`\n- [ ] `LocalModelMenu.loadedWindow` gives the step when the engine lists nothing, and the engine's figure when it lists one\n- [ ] The tab's issues and Start verdict judge a binding with both pins\n\n**Verify:** the plan's command → `ClaudeSetupRecommendationTests`, `LocalModelMenuTests`, `SplashPresetAndVRAMTests` passed",
+      "metadata": {
+        "files": [
+          "ModelProxy/Services/ClaudeSetupModel.swift:31-32",
+          "ModelProxyTests/ClaudeSetupRecommendationTests.swift"
+        ],
+        "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/SplashPresetAndVRAMTests -only-testing:ZGateTests/SplashPresetSheetTests -only-testing:ZGateTests/SplashManagerTests -only-testing:ZGateTests/ClaudeSetupRecommendationTests -only-testing:ZGateTests/LocalModelMenuTests -only-testing:ZGateTests/ConfigMigrationTests -only-testing:ZGateTests/LoadedModelResolutionTests 2>&1 | grep -E 'Suite|Executed|passed|failed|error:|✘' | tail -30",
+        "acceptanceCriteria": [
+          "`ClaudeSetupModel.Context.from(config:)` gives 200,000 for a profile whose step is 200,000 and 100,000 when Extra args pin `--max-context 100000`",
+          "`LocalModelMenu.loadedWindow` gives the step when the engine lists nothing, and the engine's figure when it lists one",
+          "The tab's issues and Start verdict judge a binding with both pins"
+        ],
+        "modelTier": "standard"
+      }
+    },
+    {
+      "id": 7,
+      "subject": "Task 7: The sheet's Max context menu",
+      "status": "pending",
+      "blockedBy": [
+        6
+      ],
+      "description": "**Goal:**A Max context menu under the KV cache picker — one row per step, ★ on the recommended one, a row the plan cannot hold disabled and naming the tier that would — the step saved with the profile, taken from the recommendation for a new profile.\n\n**Files:**\n- Modify: `ModelProxy/Views/SplashPresetSheet.swift:17-27` (state), `:48-76` (init), `:84-96` (judged binding), `:215` (recommended line), `:228-236` (Use Recommended), `:196-201` (family picker), `:250-253` (tier marker), `:313-320` (KV picker, new menu), `:338` (issue list), `:505-524` (`kvOptions`, `judgedBinding`, new helpers)\n- Test: `ModelProxyTests/SplashPresetSheetTests.swift` (two new tests before the suite's closing brace)\n\n**Acceptance Criteria:**\n- [ ] Rows for Qwen 3.8, `UD-Q4_K_M`, 36 GiB, recommended step selected: `[\"100K ctx\", \"✓ 200K ctx ★\", \"262K ctx\"]`; with `UD-Q8_K_XL`, 100K selected: `[\"✓ 100K ctx — needs UD-Q5_K_XL\", \"200K ctx — needs UD-Q4_K_XL\", \"262K ctx — needs UD-Q4_K_M\"]`\n- [ ] The recommended step is unfit for the tier picked → its row carries no ★\n- [ ] `judgedBinding` carries the step and both pins; KV rows show each format's size at the window in force\n- [ ] The app target builds with the menu in place\n\n**Verify:** the plan's command → `SplashPresetSheetTests` passed (the build proves the view)",
+      "metadata": {
+        "files": [
+          "ModelProxy/Views/SplashPresetSheet.swift:17-27",
+          "ModelProxyTests/SplashPresetSheetTests.swift"
+        ],
+        "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/SplashPresetAndVRAMTests -only-testing:ZGateTests/SplashPresetSheetTests -only-testing:ZGateTests/SplashManagerTests -only-testing:ZGateTests/ClaudeSetupRecommendationTests -only-testing:ZGateTests/LocalModelMenuTests -only-testing:ZGateTests/ConfigMigrationTests -only-testing:ZGateTests/LoadedModelResolutionTests 2>&1 | grep -E 'Suite|Executed|passed|failed|error:|✘' | tail -30",
+        "acceptanceCriteria": [
+          "Rows for Qwen 3.8, `UD-Q4_K_M`, 36 GiB, recommended step selected: `[\"100K ctx\", \"✓ 200K ctx ★\", \"262K ctx\"]`; with `UD-Q8_K_XL`, 100K selected: `[\"✓ 100K ctx — needs UD-Q5_K_XL\", \"200K ctx — needs UD-Q4_K_XL\", \"262K ctx — needs UD-Q4_K_M\"]`",
+          "The recommended step is unfit for the tier picked → its row carries no ★",
+          "`judgedBinding` carries the step and both pins; KV rows show each format's size at the window in force",
+          "The app target builds with the menu in place"
+        ],
+        "modelTier": "standard"
+      }
+    },
+    {
+      "id": 8,
+      "subject": "Task 8: Documents",
+      "status": "pending",
+      "blockedBy": [
+        7
+      ],
+      "description": "**Goal:**The five documents say what shipped.\n\n**Files:**\n- Modify: `CHANGELOG.md` (after line 6), `README.md` (lines 388-390 and after 404), `docs/05-features/2026-12-15-splash-kv-cache-context.md`, `docs/05-features/2026-12-04-splash-model-presets-downloads-vram.md`, `docs/00-AI-CONTEXT.md` (after line 151)\n\n**Acceptance Criteria:**\n- [ ] `CHANGELOG.md` has an `## Unreleased` section dated 2026-12-29 with both changes\n- [ ] README's preset list names Mistral 5 Nano, and a paragraph explains Max context\n- [ ] Both feature documents carry the new rows and a change-history line; `00-AI-CONTEXT.md` points at the spec\n\n**Verify:** `grep -n \"Max context\" CHANGELOG.md README.md docs/05-features/2026-12-15-splash-kv-cache-context.md | wc -l` → at least 4",
+      "metadata": {
+        "files": [
+          "CHANGELOG.md"
+        ],
+        "verifyCommand": "grep -n \"Max context\" CHANGELOG.md README.md docs/05-features/2026-12-15-splash-kv-cache-context.md | wc -l",
+        "acceptanceCriteria": [
+          "`CHANGELOG.md` has an `## Unreleased` section dated 2026-12-29 with both changes",
+          "README's preset list names Mistral 5 Nano, and a paragraph explains Max context",
+          "Both feature documents carry the new rows and a change-history line; `00-AI-CONTEXT.md` points at the spec"
+        ],
+        "modelTier": "standard"
+      }
+    },
+    {
+      "id": 9,
+      "subject": "Task 9: Whole verification",
+      "status": "pending",
+      "blockedBy": [
+        8
+      ],
+      "description": "**Goal:**Every suite the plan touches is green in one run, and the branch holds only the plan's files.\n\n**Files:**\n- Inspect: `git status --short`, `git diff --stat a5e0b48`\n\n**Acceptance Criteria:**\n- [ ] The plan's command prints `passed` for the seven suites and no `error:`\n- [ ] `git diff --stat a5e0b48` lists only: `SplashPreset.swift`, `SplashVRAMAdvisor.swift`, `SplashManager.swift`, `ClaudeSetupModel.swift`, `StatusPopoverModels.swift`, `SplashTabView.swift`, `SplashPresetSheet.swift`, the five test files, the five documents, the spec and this plan (with its `.tasks.json`)\n\n**Verify:** the plan's command, then `git status --short && git diff --stat a5e0b48 | tail -20`",
+      "metadata": {
+        "files": [
+          "git status --short"
+        ],
+        "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/SplashPresetAndVRAMTests -only-testing:ZGateTests/SplashPresetSheetTests -only-testing:ZGateTests/SplashManagerTests -only-testing:ZGateTests/ClaudeSetupRecommendationTests -only-testing:ZGateTests/LocalModelMenuTests -only-testing:ZGateTests/ConfigMigrationTests -only-testing:ZGateTests/LoadedModelResolutionTests 2>&1 | grep -E 'Suite|Executed|passed|failed|error:|✘' | tail -30",
+        "acceptanceCriteria": [
+          "The plan's command prints `passed` for the seven suites and no `error:`",
+          "`git diff --stat a5e0b48` lists only: `SplashPreset.swift`, `SplashVRAMAdvisor.swift`, `SplashManager.swift`, `ClaudeSetupModel.swift`, `StatusPopoverModels.swift`, `SplashTabView.swift`, `SplashPresetSheet.swift`, the five test files, the five documents, the spec and this plan (with its `.tasks.json`)"
+        ],
+        "modelTier": "standard"
+      }
+    }
+  ],
+  "lastUpdated": "2026-12-29T03:07:01.061375+00:00"
+}
