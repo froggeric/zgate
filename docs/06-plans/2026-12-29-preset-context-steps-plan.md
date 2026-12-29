@@ -370,7 +370,7 @@ After line 226 (the closing brace of `museGlimmerAdvisorAndVersionGate`) add:
         #expect(SplashPresetBinding.contextOverride(in: ["--max-context"]) == nil)
         #expect(SplashPresetBinding.contextOverride(in: []) == nil)
         let q38 = SplashPreset.qwen38_27B
-        let base = SplashPresetBinding(presetID: q38.id, quant: "UD-Q8_K_XL", maxContextTokens: 200_000, kvCache: .int8)
+        let base = SplashPresetBinding(presetID: q38.id, quant: "UD-Q8_K_XL", kvCache: .int8, maxContextTokens: 200_000)
         #expect(base.applyingContextOverride(from: ["--max-context=100000"]).servedContextTokens(preset: q38) == 100_000)
         #expect(base.applyingContextOverride(from: []).servedContextTokens(preset: q38) == 200_000)
         // Both pins: what the engine serves.
@@ -403,6 +403,8 @@ In `init`, a last parameter `maxContextTokens: Int? = nil` and `self.maxContextT
 ```
 
 The synthesized `encode` leaves a nil out. Replace the extension at lines 121-130 by:
+
+(Superseded by 074e9b7: the two parsers no longer scan Extra args on their own — both pins read through the one scan, `SplashProfile.pinnedRawValue(_:in:)` at `SplashPreset.swift:170`, so they keep one grammar.)
 
 ```swift
 nonisolated extension SplashPresetBinding {
@@ -559,10 +561,10 @@ In `SplashPreset`, after `static func contextLabel(_ tokens: Int) -> String { �
             ("mistral-5-nano", 36, "UD-IQ2_XXS", .auto, false, .int8, 200_000, 29_939_504_160, .list),
             ("mistral-5-nano", 48, "UD-Q2_K_XL", .auto, false, .int8, 400_000, 42_537_295_392, .list),
             ("mistral-5-nano", 64, "UD-Q4_K_XL", .auto, false, .int8, 500_000, 58_110_328_512, .list),
-            ("mistral-5-nano", 96, "UD-Q8_K_XL", .auto, true, .int8, 500_000, 67_832_462_323, .list),
+            ("mistral-5-nano", 96, "UD-Q8_K_XL", .auto, true, .int8, 500_000, 66_832_462_323, .list),
         ]
         for row in rows {
-            let name = "\(row.preset) on \(row.gib) GiB"
+            let name = Comment(rawValue: "\(row.preset) on \(row.gib) GiB")
             let preset = try #require(SplashPreset.find(id: row.preset))
             let rec = SplashVRAMAdvisor.recommend(
                 preset: preset, physicalRAMBytes: row.gib * gib, wiredLimitMB: 0, chip: nil)
@@ -625,7 +627,7 @@ In `SplashPreset`, after `static func contextLabel(_ tokens: Int) -> String { �
         let textOnly = report("mistral-5-nano", "UD-Q2_K_XL", 48)
         #expect(textOnly.fit == .fitsBestKV(.int8) && textOnly.label() == "Fits without Vision")
         #expect(!textOnly.visionEnabled && textOnly.contextTokens == 400_000)
-        #expect(report("mistral-5-nano", "UD-IQ3_XXS", 48).label() == "Does not fit")
+        #expect(report("mistral-5-nano", "UD-IQ3_XXS", 48).label() == "Fits without Vision")
         #expect(report("qwen3.8-27b", "no-such-quant", 96).label() == "Does not fit")
     }
 ```
@@ -657,6 +659,8 @@ and in `recommend`'s return (line 353): `reason: pick.reason,` is followed by `o
 ```
 
 Replace lines 358-478 (from the doc comment of `engramCandidates` through the end of `tierFit`) by:
+
+(Superseded in part: 8aac0af gives the scan its own helper, `fittingPlan`, and the floor calls `fit` with one Engram mode and one Vision flag — `floorPlan` goes; 481f2ea adds `ladderTiers` and `holds`.)
 
 ```swift
     /// Engram modes the ordered list tries (spec §4.4): a RAM row cache of at
@@ -831,7 +835,7 @@ Replace lines 358-478 (from the doc comment of `engramCandidates` through the en
         /// "Fits", "Fits with INT8 KV", "Fits without Vision", "Fits with INT8
         /// KV at 100K ctx", "Does not fit".
         func label(advisoryFloorTokens: Int = 200_000) -> String {
-            guard case .doesNotFit = fit else { return fit.label }
+            guard fit != .doesNotFit else { return fit.label }
             var parts = ["Fits"]
             if case .fitsLowerKV(let format) = fit { parts.append("with \(format.label) KV") }
             if !visionEnabled { parts.append("without Vision") }
@@ -903,7 +907,7 @@ Replace lines 358-478 (from the doc comment of `engramCandidates` through the en
 | 677 | `29_353_533_536` | `29_860_065_376` |
 | 679 | `"This plan needs 27.3 GB; raise the macOS Wired VRAM limit to 29 GB."` | `"This plan needs 27.8 GB; raise the macOS Wired VRAM limit to 29 GB."` |
 | 680 | `"wired-29353533536"` | `"wired-29860065376"` |
-| 682-684 | `…the engine's` / `…margin leaves the plan 362,504,384 B short…` | the same three lines with `869,036,128 B` |
+| 682-684 | `…the engine's` / `…margin leaves the plan 362,504,288 B short…` | the same three lines with `869,036,128 B` |
 | 688 | `requiredBytes: 29_353_533_536, ceilingBytes: 28_991_029_248` | `requiredBytes: 29_860_065_376, ceilingBytes: 28_991_029_248` |
 
 The test `recommendRetriesTheSixGigabyteLevelOnlyWhenNothingFits` (lines 603-644) and `floorTriesEngramOffThenVisionOffAtTheSmallestQuant` (798-834) are replaced whole:
@@ -1115,6 +1119,8 @@ In `compatibilityIssues`, after the version-gate block (`issues.append(.splashVe
 
 Before `compatibilityIssues`' doc comment add:
 
+(Superseded by 481f2ea: the nested `holds` and the inline ladder are the advisor's own — `holds` at `SplashVRAMAdvisor.swift:241`, `ladderTiers` at `:405`.)
+
 ```swift
     /// One step of the grid as the sheet's Max context menu shows it (spec
     /// 2026-12-29 §3.2).
@@ -1203,6 +1209,8 @@ Before `compatibilityIssues`' doc comment add:
 - [ ] **Step 2: Run, expect red:** `xcodebuild test … -only-testing:ZGateTests/SplashManagerTests` → `launchPassesPresetKVFormatAndContext` fails on `"200000"` (the spawn still passes 262144).
 
 - [ ] **Step 3: Implement.** `launchContext` (lines 468-482): the doc's first sentence becomes "Spec 2026-12-15 §4.2 and 2026-12-29 §3.3: a preset-backed profile serves its window in force and KV format — a `--max-context` or `--kv-format` pinned in `extraArgs` wins at the engine, so both are applied."; the body:
+
+(As shipped by 803da16 the first sentence is the one quoted; what it would have dropped stays on as the second — the KV format is the binding's choice, else the best that fits the ceiling that judges this binding, owner 2026-12-16.)
 
 ```swift
     private func launchContext(_ profile: SplashProfile) -> (kvFormat: SplashKVFormat?, maxContext: Int?) {
@@ -1337,7 +1345,7 @@ In `SplashPresetAndVRAMTests`, after `menuLabelDerivesFromThePresetWindow`:
         #expect(SplashPresetSheet.judgedBinding(base: stepped, extraArgs: ["--max-context=100000"]).maxContextTokens == 100_000)
         // The KV rows size each format at the window in force.
         #expect(SplashPresetSheet.kvOptions(preset: q38, resolved: .int8, contextTokens: 200_000).map(\.label) == [
-            "Auto (resolves to INT8)", "BF16 · 12.2 GB at 200K ctx", "INT8 · 6.2 GB at 200K ctx",
+            "Auto (resolves to INT8)", "BF16 · 12.2 GB at 200K ctx", "INT8 · 6.2 GB at 200K ctx ★",
         ])
     }
 ```
@@ -1513,8 +1521,8 @@ Static helpers — `kvOptions` gains a third parameter and sizes at the window:
 ### 2026-12-29 — the max context is a 100K step, and Mistral 5 Nano joins the presets
 
 - **Max context is a choice.** Every preset's window is now a ladder of 100K
-  steps, from 100K to the model's window, and the preset sheet has a **Max
-  context** menu. A smaller step lets a larger quant fit: the recommendation
+  steps, from 100K to the model's window, and the preset sheet has a
+  **Max context** menu. A smaller step lets a larger quant fit: the recommendation
   starts at 500K (or the model's window) and gives up window before weights —
   a 32 GB Mac now gets Qwen 3.8 27B as `UD-Q3_K_XL` at 200K with 8 GB left for
   macOS, where it had 6 GB. A step the chosen quant cannot hold is disabled and
@@ -1531,10 +1539,11 @@ Static helpers — `kvOptions` gains a third parameter and sizes at the window:
 
 ```markdown
 The window is a ladder of 100K steps (**Max context** in the preset sheet, from
-100K to the model's window). The recommendation starts at 500K and gives up
-window before weights, so a 32 GB Mac runs Qwen 3.8 27B as `UD-Q3_K_XL` at
-200K; a step the chosen quant cannot hold is disabled and says which quant it
-needs, and under 200K ZGate advises (Claude Code compacts at 70% of the window).
+100K to the model's window). The recommendation starts at 500K (or the model's
+window) and gives up window before weights, so a 32 GB Mac runs Qwen 3.8 27B
+as `UD-Q3_K_XL` at 200K; a step the chosen quant cannot hold is disabled and
+says which quant it needs, and under 200K ZGate advises (Claude Code compacts
+at 70% of the window).
 ```
 
 - [ ] **Step 3: `docs/05-features/2026-12-15-splash-kv-cache-context.md`.** In the Expected Behavior table add two rows before `| Custom profiles`:
@@ -1553,10 +1562,13 @@ In Change History add: `| 2026-12-29 | The window is a 100K step on the binding;
 ```markdown
 Since 2026-12-29 the window is a 100K step saved on `SplashPresetBinding`
 (`maxContextTokens`, nil = the preset's window; a `--max-context` in Extra args
-wins), read through `SplashProfile.windowInForce` by the spawn, Claude Code's
-window and the popover. `SplashVRAMAdvisor` gives up window before weights
-(start at 500K; per tier, each KV format over three windows; 200K the floor on
-the ladder). A fourth family, **Mistral 5 Nano 95B A7B** (`local/mistral-5-nano`,
+wins). The spawn reads it as `servedContextTokens(preset:)` on the binding
+with both pins applied (`launchContext`); Claude Code's window and the
+popover read `SplashProfile.windowInForce`, the same value.
+`SplashVRAMAdvisor` gives up window before weights (start at 500K, or the
+model's window; per tier, each KV format over three windows; 200K the floor
+on the ladder). A fourth family after Qwen 3.8 27B, Qwen 4 35B-A3B and Muse
+Glimmer 1.5 30B, **Mistral 5 Nano 95B A7B** (`local/mistral-5-nano`,
 Splash `>= 1.9.3`), runs text only under 96 GB and has `tierOutranksVision`.
 Spec: `docs/specs/2026-12-29-preset-context-steps-design.md`; feature notes:
 `docs/05-features/2026-12-15-splash-kv-cache-context.md`.
@@ -1576,7 +1588,7 @@ Spec: `docs/specs/2026-12-29-preset-context-steps-design.md`; feature notes:
 
 **Acceptance Criteria:**
 - [ ] The plan's command prints `passed` for the seven suites and no `error:`
-- [ ] `git diff --stat a5e0b48` lists only: `SplashPreset.swift`, `SplashVRAMAdvisor.swift`, `SplashManager.swift`, `ClaudeSetupModel.swift`, `StatusPopoverModels.swift`, `SplashTabView.swift`, `SplashPresetSheet.swift`, the five test files, the five documents, the spec and this plan (with its `.tasks.json`)
+- [ ] `git diff --stat a5e0b48` lists only: `SplashPreset.swift`, `SplashVRAMAdvisor.swift`, `SplashManager.swift`, `ClaudeSetupModel.swift`, `StatusPopoverModels.swift`, `SplashTabView.swift`, `SplashPresetSheet.swift`, the four test files, the five documents, the spec and this plan (with its `.tasks.json`)
 
 **Verify:** the plan's command, then `git status --short && git diff --stat a5e0b48 | tail -20`
 
