@@ -76,7 +76,9 @@ INT4 assistant as the draft. It adds Muse's 4-bit KV cache
 geometry, calibration pending). A first start that keeps printing — Muse's
 ~6-minute Neural Engine calibration — is no longer killed at 120 s: the
 readiness deadline now measures silence, not total time. Mistral Nano has
-no Splash architecture and ships no preset.
+no Splash architecture and ships no preset — until 2026-12-29: the preset ships now
+(**Mistral 5 Nano 95B A7B** under Model presets & downloads below; the
+Unreleased entry in [`CHANGELOG.md`](CHANGELOG.md)).
 
 **v2.14 KV cache fidelity, per-model context & the engine's own memory budget (2026-12-16):**
 Each preset serves its own KV cache format and context window: **BF16 at
@@ -402,15 +404,16 @@ is never filled; Vision and DFlash2 files are shared across quant tiers. ZGate
 recommends the optimal quant + Engram SSD offload (`--ple-memory`) for your
 Mac's Unified Memory, 8-bit tiers included. Each preset serves its own KV cache
 format (BF16 for Qwen 3.8 27B, NVFP4 for Qwen 4 35B-A3B, BF16 for Muse
-Glimmer 1.5 30B) and context window
+Glimmer 1.5 30B, INT8 for Mistral 5 Nano 95B A7B) and context window
 (262,144 / 1,000,000 tokens); a lower KV format is used only when memory is
 short, with a visible notice (2026-12-15).
 
 The window is a ladder of 100K steps (**Max context** in the preset sheet, from
-100K to the model's window). The recommendation starts at 500K and gives up
-window before weights, so a 32 GB Mac runs Qwen 3.8 27B as `UD-Q3_K_XL` at
-200K; a step the chosen quant cannot hold is disabled and says which quant it
-needs, and under 200K ZGate advises (Claude Code compacts at 70% of the window).
+100K to the model's window). The recommendation starts at 500K (or the model's
+window) and gives up window before weights, so a 32 GB Mac runs Qwen 3.8 27B
+as `UD-Q3_K_XL` at 200K; a step the chosen quant cannot hold is disabled and
+says which quant it needs, and under 200K ZGate advises (Claude Code compacts
+at 70% of the window).
 
 **macOS GPU Memory (vRAM)** (same tab) reads and adjusts Apple Silicon's
 `iogpu.wired_limit_mb` ceiling (`(TotalGB − ReserveGB) × 1024` MB, 8 GB default
