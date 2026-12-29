@@ -154,9 +154,9 @@ Since 2026-12-29 the window is a 100K step saved on `SplashPresetBinding`
 wins). The spawn reads it as `servedContextTokens(preset:)` on the binding
 with both pins applied (`launchContext`); Claude Code's window and the
 popover read `SplashProfile.windowInForce`, the same value.
-`SplashVRAMAdvisor` gives up window before weights
-(start at 500K; per tier, each KV format over three windows; 200K the floor on
-the ladder). A fourth family after Qwen 3.8 27B, Qwen 4 35B-A3B and Muse
+`SplashVRAMAdvisor` gives up window before weights (start at 500K, or the
+model's window; per tier, each KV format over three windows; 200K the floor
+on the ladder). A fourth family after Qwen 3.8 27B, Qwen 4 35B-A3B and Muse
 Glimmer 1.5 30B, **Mistral 5 Nano 95B A7B** (`local/mistral-5-nano`,
 Splash `>= 1.9.3`), runs text only under 96 GB and has `tierOutranksVision`.
 Spec: `docs/specs/2026-12-29-preset-context-steps-design.md`; feature notes:

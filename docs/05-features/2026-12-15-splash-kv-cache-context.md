@@ -39,7 +39,7 @@ Implements `docs/specs/2026-12-15-splash-kv-cache-context-design.md` (2026-12-15
 - Custom and legacy profiles decode and launch exactly as in 2.13 (no new flag).
 - The manager guard stays files-only; the notice never blocks Start. The Qwen 4 `>= 1.7.6` gate is unchanged.
 - Not changed, by the owner's word: `--cached-states`, `--state-format`, `--max-memory`, `--prefill-mode`.
-- The advisor holds the ceiling strictly (total ≤ ceiling). Without a wired limit the ceiling is memory − 8 GB, and when nothing fits there the pick is retried at memory − 6 GB, kept only when it fits, with the tight-memory warning (2026-12-16; until then 75% of memory, which advised Vision off for Qwen 4 on a 36 GiB Mac). At a 26,000 MiB wired limit nothing fits and the minimum footprint is returned with its "exceeds current GPU memory budget" reason.
+- The advisor holds the ceiling strictly (total ≤ ceiling). Without a wired limit the ceiling is memory − 8 GB, and when nothing fits there the pick is retried at memory − 6 GB, kept only when it fits, with the tight-memory warning (2026-12-16; until then 75% of memory, which advised Vision off for Qwen 4 on a 36 GiB Mac). Since 2026-12-29 a wired limit is met the same way as a short Mac: the ladder gives up window before weights. On a 36 GiB Mac with Qwen 4 at a 26,000 MiB limit Engram SSD (2G cache) at 200K fits, where 500K does not — until 2026-12-29 nothing fit there and the minimum footprint was returned. At 20,000 MiB nothing fits, Vision off included, and the minimum footprint is returned with its "exceeds current GPU memory budget" reason and the window at 100K (until 2026-12-29 the model's window).
 
 ## Calibration (spec §4.7)
 
