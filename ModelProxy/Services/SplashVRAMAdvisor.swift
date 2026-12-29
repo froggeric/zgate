@@ -236,6 +236,20 @@ nonisolated enum SplashVRAMAdvisor {
             physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB, reserveGB: first), first)
     }
 
+    /// Whether a fixed binding's plan fits under `ceilingBytes`: in the format
+    /// it names when the model offers it, else in any format the model offers.
+    private static func holds(
+        preset: SplashPreset,
+        binding: SplashPresetBinding,
+        ceilingBytes: Int64
+    ) -> Bool {
+        let named = binding.kvCache.format.flatMap { preset.kvFormats.contains($0) ? $0 : nil }
+        return (named.map { [$0] } ?? preset.kvFormats).contains { format in
+            guard let est = estimate(preset: preset, binding: binding, kvFormat: format) else { return false }
+            return est.totalBytes <= ceilingBytes
+        }
+    }
+
     /// The level that judges one binding: the first at which its plan fits —
     /// the format it names, else any format the model offers. `reserveGB` 6
     /// means the plan fits only with 6 GB left for macOS.
@@ -246,11 +260,7 @@ nonisolated enum SplashVRAMAdvisor {
         wiredLimitMB: Int
     ) -> (ceilingBytes: Int64, reserveGB: Int) {
         judgingLevel(physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB) { ceiling in
-            let named = binding.kvCache.format.flatMap { preset.kvFormats.contains($0) ? $0 : nil }
-            return (named.map { [$0] } ?? preset.kvFormats).contains { format in
-                guard let est = estimate(preset: preset, binding: binding, kvFormat: format) else { return false }
-                return est.totalBytes <= ceiling
-            }
+            holds(preset: preset, binding: binding, ceilingBytes: ceiling)
         }
     }
 
@@ -297,8 +307,10 @@ nonisolated enum SplashVRAMAdvisor {
             return chosen
         }
         for format in preset.kvFormats {
-            if let est = estimate(preset: preset, binding: binding, kvFormat: format),
-               est.totalBytes <= ceilingBytes {
+            // The same binding naming this format, so the one rule judges it.
+            var candidate = binding
+            candidate.kvCache = SplashKVChoice(format)
+            if holds(preset: preset, binding: candidate, ceilingBytes: ceilingBytes) {
                 return format
             }
         }
@@ -387,6 +399,13 @@ nonisolated enum SplashVRAMAdvisor {
         return preset.contextSteps.filter { $0 < floor }.reversed()
     }
 
+    /// The ladder's tiers (spec §4.4): UD-* only, largest first. Q8_0 stays out
+    /// because UD-Q8_K_XL / UD-Q6_K_XL allocate better. 8-bit is allowed on
+    /// every chip (spec 2026-12-15 §4.1).
+    private static func ladderTiers(_ preset: SplashPreset) -> [SplashQuantOption] {
+        Array(preset.quants.filter { $0.id.hasPrefix("UD-") }.reversed())
+    }
+
     /// The one predicate of spec 2026-12-29 §2.3, "this plan fits": the first
     /// plan that holds `ceilingBytes` for one quant, one Vision flag and one
     /// Engram mode — each KV format in fidelity order over `windows`, best
@@ -455,11 +474,7 @@ nonisolated enum SplashVRAMAdvisor {
         preset: SplashPreset,
         ceilingBytes: Int64
     ) -> (binding: SplashPresetBinding, kvFormat: SplashKVFormat, estimate: VRAMEstimate, reason: String, outcome: PickOutcome) {
-        // UD-* tiers only, best first; Q8_0 stays out because UD-Q8_K_XL /
-        // UD-Q6_K_XL allocate better. 8-bit is allowed on every chip (spec 2026-12-15 §4.1).
-        let orderedQuants = preset.quants
-            .filter { $0.id.hasPrefix("UD-") }
-            .reversed()
+        let orderedQuants = ladderTiers(preset)
         let ladder = ladderWindows(preset)
         let low = lowWindows(preset)
 
@@ -622,23 +637,17 @@ nonisolated enum SplashVRAMAdvisor {
         let room = ceilingBytes(
             physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB,
             reserveGB: reserveLadderGB.last ?? reserveLadderGB[0])
-        let formats = binding.kvCache.format.flatMap { preset.kvFormats.contains($0) ? $0 : nil }
-        func holds(_ b: SplashPresetBinding) -> Bool {
-            (formats.map { [$0] } ?? preset.kvFormats).contains { kv in
-                estimate(preset: preset, binding: b, kvFormat: kv).map { $0.totalBytes <= room } ?? false
-            }
-        }
-        let ladder = preset.quants.filter { $0.id.hasPrefix("UD-") }.reversed()
+        let ladder = ladderTiers(preset)
         return preset.contextSteps.map { tokens in
             var at = binding
             at.maxContextTokens = SplashPresetBinding.storedStep(tokens, preset: preset)
-            let fits = holds(at)
+            let fits = holds(preset: preset, binding: at, ceilingBytes: room)
             return ContextOption(
                 tokens: tokens, fits: fits,
                 fittingQuant: fits ? nil : ladder.first { tier in
                     var other = at
                     other.quant = tier.id
-                    return holds(other)
+                    return holds(preset: preset, binding: other, ceilingBytes: room)
                 }?.id)
         }
     }
