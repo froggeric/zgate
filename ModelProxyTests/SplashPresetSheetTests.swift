@@ -48,4 +48,39 @@ import Testing
         #expect(SplashPresetSheet.judgedBinding(base: base, extraArgs: ["--kv-format=int8"]).kvCache == .int8)
         #expect(SplashPresetSheet.judgedBinding(base: base, extraArgs: []).kvCache == .auto)
     }
+
+    @Test func maxContextRowsNameTheTierAStepNeeds() {
+        let gib: UInt64 = 1_073_741_824
+        let q38 = SplashPreset.qwen38_27B
+        let binding = SplashPresetBinding(presetID: q38.id, quant: "UD-Q4_K_M")
+        let recommended = SplashVRAMAdvisor.recommend(
+            preset: q38, physicalRAMBytes: 36 * gib, wiredLimitMB: 0, chip: nil).binding
+        #expect(recommended.maxContextTokens == 200_000)
+        #expect(SplashPresetSheet.contextRows(
+            preset: q38, binding: binding, physicalRAMBytes: 36 * gib, wiredLimitMB: 0,
+            selected: 200_000, recommended: recommended).map(\.label) == [
+            "100K ctx", "✓ 200K ctx ★", "262K ctx",
+        ])
+        // The recommended step is unfit for the tier the user picked: no ★ on a
+        // row that cannot be chosen (Review Focus 3).
+        #expect(SplashPresetSheet.contextRows(
+            preset: q38, binding: SplashPresetBinding(presetID: q38.id, quant: "UD-Q8_K_XL"),
+            physicalRAMBytes: 36 * gib, wiredLimitMB: 0,
+            selected: 100_000, recommended: recommended).map(\.label) == [
+            "✓ 100K ctx — needs UD-Q5_K_XL", "200K ctx — needs UD-Q4_K_XL", "262K ctx — needs UD-Q4_K_M",
+        ])
+        #expect(SplashPresetSheet.contextSuffix(preset: q38, binding: recommended) == " at 200K ctx")
+        #expect(SplashPresetSheet.contextSuffix(preset: q38, binding: binding) == "")
+    }
+
+    @Test func theJudgedBindingCarriesTheStepAndBothPins() {
+        let q38 = SplashPreset.qwen38_27B
+        let stepped = SplashPresetBinding(presetID: q38.id, quant: "UD-Q3_K_XL", maxContextTokens: 200_000)
+        #expect(SplashPresetSheet.judgedBinding(base: stepped, extraArgs: []).maxContextTokens == 200_000)
+        #expect(SplashPresetSheet.judgedBinding(base: stepped, extraArgs: ["--max-context=100000"]).maxContextTokens == 100_000)
+        // The KV rows size each format at the window in force.
+        #expect(SplashPresetSheet.kvOptions(preset: q38, resolved: .int8, contextTokens: 200_000).map(\.label) == [
+            "Auto (resolves to INT8)", "BF16 · 12.2 GB at 200K ctx", "INT8 · 6.2 GB at 200K ctx ★",
+        ])
+    }
 }

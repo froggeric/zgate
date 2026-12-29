@@ -20,6 +20,7 @@ struct SplashPresetSheet: View {
     @State private var dflash2Enabled: Bool
     @State private var engramMode: SplashEngramMode
     @State private var kvCache: SplashKVChoice
+    @State private var maxContextTokens: Int
     @State private var customName: String
     @State private var nameEditedManually: Bool
     @State private var extraArgsRaw: String
@@ -53,6 +54,7 @@ struct SplashPresetSheet: View {
             _dflash2Enabled = State(initialValue: binding.dflash2Enabled)
             _engramMode = State(initialValue: binding.engramMode)
             _kvCache = State(initialValue: binding.kvCache)
+            _maxContextTokens = State(initialValue: binding.maxContextTokens ?? preset.contextLength)
             let defaultTitle = "\(preset.name) (\(binding.quant))"
             _customName = State(initialValue: existing.name)
             _nameEditedManually = State(initialValue: existing.name != defaultTitle)
@@ -70,6 +72,7 @@ struct SplashPresetSheet: View {
             _dflash2Enabled = State(initialValue: rec.binding.dflash2Enabled)
             _engramMode = State(initialValue: rec.binding.engramMode)
             _kvCache = State(initialValue: rec.binding.kvCache)
+            _maxContextTokens = State(initialValue: rec.binding.maxContextTokens ?? preset.contextLength)
             _customName = State(initialValue: "\(preset.name) (\(rec.binding.quant))")
             _nameEditedManually = State(initialValue: false)
             _extraArgsRaw = State(initialValue: "")
@@ -91,7 +94,8 @@ struct SplashPresetSheet: View {
                 visionEnabled: visionEnabled,
                 dflash2Enabled: dflash2Enabled,
                 engramMode: currentPreset.supportsEngram ? engramMode : .auto,
-                kvCache: kvCache),
+                kvCache: kvCache,
+                maxContextTokens: SplashPresetBinding.storedStep(maxContextTokens, preset: currentPreset)),
             extraArgs: SplashProfile.parseExtraArgs(extraArgsRaw))
     }
 
@@ -160,6 +164,19 @@ struct SplashPresetSheet: View {
         currentBinding == recommendation.binding
     }
 
+    /// The window pinned under Extra args, when there is one: the menu then
+    /// shows it and does not move.
+    private var pinnedContextTokens: Int? {
+        SplashPresetBinding.contextOverride(in: SplashProfile.parseExtraArgs(extraArgsRaw))
+    }
+
+    private var contextRows: [ContextRow] {
+        Self.contextRows(
+            preset: currentPreset, binding: currentBinding,
+            physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB,
+            selected: maxContextTokens, recommended: recommendation.binding)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Form {
@@ -198,6 +215,7 @@ struct SplashPresetSheet: View {
                     dflash2Enabled = rec.binding.dflash2Enabled
                     engramMode = rec.binding.engramMode
                     kvCache = rec.binding.kvCache
+                    maxContextTokens = rec.binding.maxContextTokens ?? p.contextLength
                     syncAutoName()
                 })
             ) {
@@ -212,7 +230,7 @@ struct SplashPresetSheet: View {
 
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Recommended for this Mac: \(recommendation.binding.quant)")
+                    Text("Recommended for this Mac: \(recommendation.binding.quant)\(Self.contextSuffix(preset: currentPreset, binding: recommendation.binding))")
                         .font(.callout.weight(.medium))
                     Text(recommendation.reason)
                         .font(.caption)
@@ -232,6 +250,7 @@ struct SplashPresetSheet: View {
                     dflash2Enabled = rec.dflash2Enabled
                     engramMode = rec.engramMode
                     kvCache = rec.kvCache
+                    maxContextTokens = rec.maxContextTokens ?? currentPreset.contextLength
                     syncAutoName()
                 }
                 .disabled(matchesRecommendation)
@@ -247,10 +266,10 @@ struct SplashPresetSheet: View {
                 ForEach(currentPreset.quants) { q in
                     let sizeStr = Self.byteString(q.totalDiskBytes)
                     let star = (q.id == recommendation.binding.quant) ? " ★" : ""
-                    let fit = SplashVRAMAdvisor.tierFit(
+                    let fit = SplashVRAMAdvisor.tierFitReport(
                         preset: currentPreset, quant: q.id,
                         physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB)
-                    Text("\(q.label) (\(sizeStr)) — \(fit.label)\(star)").tag(q.id)
+                    Text("\(q.label) (\(sizeStr)) — \(fit.label())\(star)").tag(q.id)
                 }
             }
 
@@ -311,13 +330,34 @@ struct SplashPresetSheet: View {
                 }
             }
             Picker("KV cache", selection: $kvCache) {
-                ForEach(Self.kvOptions(preset: currentPreset, resolved: autoKVFormat)) { option in
+                ForEach(Self.kvOptions(preset: currentPreset, resolved: autoKVFormat, contextTokens: currentBinding.servedContextTokens(preset: currentPreset))) { option in
                     Text(option.label).tag(option.choice)
                 }
             }
             Text("KV cache fidelity on long contexts. Auto serves the best format that fits this Mac's GPU memory; a --kv-format in Extra args wins over this picker.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            LabeledContent("Max context") {
+                Menu {
+                    ForEach(contextRows) { row in
+                        Button(row.label) { maxContextTokens = row.tokens }
+                            .disabled(!row.fits)
+                    }
+                } label: {
+                    Text(pinnedContextTokens.map { "\(SplashPreset.contextLabel($0)) (Extra args)" }
+                         ?? SplashPreset.contextLabel(maxContextTokens))
+                }
+                .fixedSize()
+                .disabled(pinnedContextTokens != nil)
+            }
+            Text("The largest window Splash sizes the KV cache for; Claude Code compacts at 70% of it. A smaller step lets a larger quant fit. A --max-context in Extra args wins over this menu.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let advisory = issues.first(where: Self.isWindowAdvisory) {
+                Text(advisory.message)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
         }
     }
 
@@ -335,7 +375,7 @@ struct SplashPresetSheet: View {
                     .foregroundStyle(.secondary)
             }
 
-            ForEach(issues) { issue in
+            ForEach(issues.filter { !Self.isWindowAdvisory($0) }) { issue in
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: issue.blocksStart ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(issue.blocksStart ? .red : .orange)
@@ -500,27 +540,77 @@ struct SplashPresetSheet: View {
     }
 
     /// Picker rows: Auto names the format it resolves to, each format shows
-    /// its size at the model's native context, and the format Auto resolves to
-    /// carries the ★.
-    nonisolated static func kvOptions(preset: SplashPreset, resolved: SplashKVFormat) -> [KVOption] {
+    /// its size at the window in force (`contextTokens`, else the model's
+    /// native context), and the format Auto resolves to carries the ★.
+    nonisolated static func kvOptions(
+        preset: SplashPreset, resolved: SplashKVFormat, contextTokens: Int? = nil
+    ) -> [KVOption] {
+        let window = contextTokens ?? preset.contextLength
         var rows = [KVOption(choice: .auto, label: "Auto (resolves to \(resolved.label))")]
         for format in preset.kvFormats {
-            let size = String(format: "%.1f GB", Double(preset.kvBytes(for: format) ?? 0) / Double(SplashVRAMAdvisor.gib))
+            let size = String(format: "%.1f GB", Double(preset.kvBytes(for: format, contextTokens: window) ?? 0) / Double(SplashVRAMAdvisor.gib))
             let star = (format == resolved) ? " ★" : ""
             rows.append(KVOption(
                 choice: SplashKVChoice(format),
-                label: "\(format.label) · \(size) at \(preset.contextLabel)\(star)"))
+                label: "\(format.label) · \(size) at \(SplashPreset.contextLabel(window))\(star)"))
         }
         return rows
     }
 
     /// The binding the sheet judges: the one on screen, with a `--kv-format`
-    /// pinned in Extra args applied, since the engine serves that format
-    /// whatever the picker says.
+    /// or a `--max-context` pinned in Extra args applied, since the engine
+    /// serves those whatever the pickers say.
     nonisolated static func judgedBinding(
         base: SplashPresetBinding, extraArgs: [String]
     ) -> SplashPresetBinding {
-        return base.applyingKVOverride(from: extraArgs)
+        return base.applyingOverrides(from: extraArgs)
+    }
+
+    nonisolated static func isWindowAdvisory(_ issue: SplashVRAMAdvisor.CompatibilityIssue) -> Bool {
+        if case .contextBelowAdvisory = issue { return true }
+        return false
+    }
+
+    /// One row of the Max context menu (spec 2026-12-29 §3.5).
+    nonisolated struct ContextRow: Equatable, Identifiable, Sendable {
+        let tokens: Int
+        let fits: Bool
+        let label: String
+        var id: Int { tokens }
+    }
+
+    /// Rows of the Max context menu: a step that fits is plain, the recommended
+    /// one carries the ★, the selected one the ✓; a step the plan cannot hold
+    /// names the tier that would hold it.
+    nonisolated static func contextRows(
+        preset: SplashPreset,
+        binding: SplashPresetBinding,
+        physicalRAMBytes: UInt64,
+        wiredLimitMB: Int,
+        selected: Int,
+        recommended: SplashPresetBinding
+    ) -> [ContextRow] {
+        let star = recommended.servedContextTokens(preset: preset)
+        return SplashVRAMAdvisor.contextOptions(
+            preset: preset, binding: binding, physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB)
+            .map { option in
+                let name = SplashPreset.contextLabel(option.tokens)
+                let text: String
+                if option.fits {
+                    text = name + (option.tokens == star ? " ★" : "")
+                } else {
+                    text = "\(name) — \(option.fittingQuant.map { "needs \($0)" } ?? "no tier fits")"
+                }
+                return ContextRow(
+                    tokens: option.tokens, fits: option.fits,
+                    label: (option.tokens == selected ? "✓ " : "") + text)
+            }
+    }
+
+    /// " at 200K ctx" when a recommendation's window is under the preset's; else "".
+    nonisolated static func contextSuffix(preset: SplashPreset, binding: SplashPresetBinding) -> String {
+        let window = binding.servedContextTokens(preset: preset)
+        return window == preset.contextLength ? "" : " at \(SplashPreset.contextLabel(window))"
     }
 
     nonisolated static func breakdownLine(
