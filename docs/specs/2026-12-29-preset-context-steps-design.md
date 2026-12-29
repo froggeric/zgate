@@ -110,7 +110,7 @@ Every cell keeps 8 GiB for macOS. The Mistral column rests on the derived figure
 - `firstFit` (line 368) and `pickBest` (line 387) become the search of §2.3. `pickBest` returns a binding whose `maxContextTokens` is the step it found.
 - `recommend` keeps its signature. `Recommendation.binding` carries the step, so `SplashSettings.defaultSeeded` (line 239), the sheet's new-profile path (line 62) and its family picker (line 191) take it without new code. `reason` says so when the step is below `start`: "context 200K: 262K does not fit".
 - `tierFit` (line 461), the marker beside each tier in the sheet, keeps its meaning — does this tier fit this Mac — and is judged over the same search, down to 100K. A fit carries what it cost: `Fits`, `Fits with INT8 KV`, `Fits without Vision`, `Fits with INT8 KV at 100K ctx`, `Does not fit`.
-- `compatibilityIssues` (line 481) gains `contextBelowAdvisory(tokens: Int)`, advisory, for a window in force under 200K; the message of `exceedsVRAMCeiling` gains "or a smaller max context". Its callers pass the binding as the engine serves it, both overrides applied, as the KV one is applied today.
+- `compatibilityIssues` (line 481) gains `contextBelowAdvisory(tokens: Int)`, advisory, for a window in force under 200K; the message of `exceedsVRAMCeiling` gains "or lower Max context". Its callers pass the binding as the engine serves it, both overrides applied, as the KV one is applied today.
 - New: `contextOptions(preset:binding:physicalRAMBytes:wiredLimitMB:) -> [ContextOption]`, one per step of the grid: `tokens`, `fits` (the binding's plan holds at that step, at either reserve level, as the tier marker is judged), and, when it does not, `fittingQuant`: the largest ladder tier that holds at that step with the binding's other choices (Engram mode, Vision, DFlash2, KV), nil when none does.
 
 ### 3.3 Spawn
@@ -187,8 +187,8 @@ Filter `ZGateTests/<Suite>` (never `ModelProxyTests/`). New cases join the suite
 6. `recommend`: each cell of §2.4 as one case — tier, Engram mode, Vision, KV format, step, outcome, and `reserveGB` 8.
 7. Below the ladder: Muse at 24 GB is the floor, text only, INT8, 300K; Muse at 20 GB is the floor, text only, 4-bit KV, 100K, `reserveGB` 6; Qwen 3.8 at 24 GB is `minimumFootprint` with the window at 100K.
 8. The ladder never goes under 200K: Qwen 3.8 at 32 GB recommends Q3_K_XL at 200K, although Q4_K_M fits at 100K.
-9. `tierFit`: Qwen 3.8 at 32 GB — Q3_K_XL fits with INT8, Q4_K_M fits with INT8 at 100K, Q6_K_XL does not fit; Mistral at 48 GB — Q2_K_XL fits without Vision, IQ3_XXS does not fit.
-10. `contextOptions`: Qwen 3.8 at 36 GB with Q4_K_M — 262,144 does not fit and names `UD-Q3_K_XL`; Qwen 3.8 at 32 GB with Q3_K_XL — 262,144 fits nowhere.
+9. `tierFit`: Qwen 3.8 at 32 GB — Q3_K_XL fits with INT8, Q4_K_M fits with INT8 at 100K, Q6_K_XL does not fit; Mistral at 48 GB — Q2_K_XL fits without Vision at 400K; IQ3_XXS fits without Vision as well.
+10. `contextOptions`: Qwen 3.8 at 36 GB with Q4_K_M — all three steps hold, judged at either reserve level as the marker is; at 32 GB with Q4_K_M, 100K holds and 200K and 262,144 do not, each naming `UD-Q3_K_XL`; at 24 GB with Q3_K_XL and Vision on, no step holds at any tier; Q6_K_XL with BF16 chosen at 48 GB holds at 100K and 200K — its 262,144 names `UD-Q5_K_XL`.
 11. `compatibilityIssues`: a step of 100,000 raises `contextBelowAdvisory(100000)`, which does not block Start; the ceiling raises nothing of the kind; the over-budget message names the window.
 12. `reason`: says "context 200K" for Qwen 3.8 at 32 GB; says nothing of the window at 64 GB.
 
@@ -200,7 +200,7 @@ Filter `ZGateTests/<Suite>` (never `ModelProxyTests/`). New cases join the suite
 
 14. Engine down: the window ZGate writes for `local` is the step in force; with `--max-context 100000` pinned it is 100,000. Engine up: the engine's figure still wins.
 
-`ZGateTests/LocalModelMenuTests`
+`ZGateTests/SplashPresetAndVRAMTests`
 
 15. The menu label shows the step in force when the engine reports nothing.
 
