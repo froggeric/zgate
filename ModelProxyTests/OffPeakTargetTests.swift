@@ -909,8 +909,11 @@ struct OffPeakTargetTests {
     /// Today's on-disk token-stats snapshot, or nil when not (yet) written
     /// (the add rides a fire-and-forget MainActor task, the persist a
     /// detached background write — poll for it).
-    private static func todayStatsSnapshot() -> DailyTokenSnapshot? {
-        let url = AppPaths.appSupport
+    /// `directory` is the installed app's folder unless a test brings its own: the
+    /// installed app and other tests write that one, and a row read there can be
+    /// gone by the next poll.
+    private static func todayStatsSnapshot(in directory: URL = AppPaths.appSupport) -> DailyTokenSnapshot? {
+        let url = directory
             .appendingPathComponent("token-stats-\(statsDayFormatter.string(from: Date())).json")
         guard let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(DailyTokenSnapshot.self, from: data)
@@ -944,7 +947,10 @@ struct OffPeakTargetTests {
             }
         }
 
-        let tokenStatsStore = await MainActor.run { TokenStatsStore() }
+        // This test's own folder: what it reads is what it wrote.
+        let statsDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zgate-offpeak-usage-\(UUID().uuidString)", isDirectory: true)
+        let tokenStatsStore = await MainActor.run { TokenStatsStore(storageDirectory: statsDirectory) }
         let vendorID = UUID()
         let channel = EmbeddedChannel()
         let state = await OffPeakTarget.serve(
@@ -963,19 +969,19 @@ struct OffPeakTargetTests {
 
         // One row for the serving vendor under the CANONICAL model.
         let appeared = await waitUntil {
-            Self.todayStatsSnapshot()?.usageByVendorAndModel[vendorID.uuidString]?["GLM-5.3"]
+            Self.todayStatsSnapshot(in: statsDirectory)?.usageByVendorAndModel[vendorID.uuidString]?["GLM-5.3"]
                 != nil
         }
         #expect(appeared)
         let record = try #require(
-            Self.todayStatsSnapshot()?.usageByVendorAndModel[vendorID.uuidString]?["GLM-5.3"])
+            Self.todayStatsSnapshot(in: statsDirectory)?.usageByVendorAndModel[vendorID.uuidString]?["GLM-5.3"])
         #expect(record.inputTokens > 0)
         #expect(record.outputTokens > 0)
 
         // Source-model attribution (mapped-route convention): the RAW
         // request model, not the canonical wire model.
         let sourceRecord = try #require(
-            Self.todayStatsSnapshot()?.sourceModelUsage["zai/GLM-5.3[1m]"])
+            Self.todayStatsSnapshot(in: statsDirectory)?.sourceModelUsage["zai/GLM-5.3[1m]"])
         #expect(sourceRecord.inputTokens > 0)
         #expect(sourceRecord.outputTokens > 0)
     }
@@ -1148,7 +1154,7 @@ struct OffPeakTargetTests {
         #expect(entry.outputTokens == 7)
         #expect(entry.ttft == nil)
         #expect(entry.tokensPerSecondDisplayText == "—")
-        let rows = await MainActor.run { store.tableRows }
+        let rows = await MainActor.run { store.linesByVendor }
         let figures = try #require(rows.first { $0.vendorID == vendor }).record.timing
         #expect(figures.timedRequests == 0)
         #expect(figures.genOutputTokens == 7)

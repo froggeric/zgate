@@ -126,19 +126,15 @@ final class TokenStatsStore {
     /// Total tokens (input + output) for today across all vendors and models.
     var todayTotalTokens: Int { totalTokens(for: .today) }
 
-    /// Rows for the Statistics table over the period: (vendorID, model, record),
-    /// sorted by vendor then model.
-    func tableRows(for period: StatisticsPeriod) -> [(vendorID: UUID, model: String, record: ModelTokenRecord)] {
-        stats(for: period).records.sorted { $0.key.uuidString < $1.key.uuidString }.flatMap { (vid, modelMap) in
-            modelMap.sorted { $0.key < $1.key }.map { (model, record) in
-                (vendorID: vid, model: model, record: record)
-            }
-        }
+    /// Rows for the Statistics table over the period: one per model name, sorted by
+    /// name, whatever vendor entries served it (spec §5).
+    func tableRows(for period: StatisticsPeriod) -> [ModelStatsRow] {
+        stats(for: period).rowsByModel()
     }
 
-    /// Today's rows.
-    var tableRows: [(vendorID: UUID, model: String, record: ModelTokenRecord)] {
-        tableRows(for: .today)
+    /// Today's lines by vendor entry and model, sorted by vendor then model.
+    var linesByVendor: [(vendorID: UUID, model: String, record: ModelTokenRecord)] {
+        stats.linesByVendor()
     }
 
     // MARK: - Persistence

@@ -1069,7 +1069,7 @@ import Testing
     private func servedRow(_ fixture: ForwardFixture, vendorID: UUID) async throws ->
         (vendorID: UUID, model: String, record: ModelTokenRecord)
     {
-        let rows = await MainActor.run { fixture.tokenStatsStore.tableRows }
+        let rows = await MainActor.run { fixture.tokenStatsStore.linesByVendor }
         return try #require(rows.first { $0.vendorID == vendorID })
     }
 
@@ -1175,7 +1175,7 @@ import Testing
         await forward(fixture, httpClient: httpClient, channel: client, bodyText: passthroughBody())
         _ = try drain(client)
 
-        let rows = await MainActor.run { fixture.tokenStatsStore.tableRows }
+        let rows = await MainActor.run { fixture.tokenStatsStore.linesByVendor }
         #expect(rows.isEmpty)
         let entryValue = await MainActor.run { fixture.trafficLog.entries.last }
         let entry = try #require(entryValue)
@@ -1431,19 +1431,19 @@ import Testing
         // The usage callback lands in the store via a MainActor task — wait
         // for the backup vendor's row.
         let recorded = await waitUntil(timeout: 5) {
-            fixture.tokenStatsStore.tableRows.contains { row in
+            fixture.tokenStatsStore.linesByVendor.contains { row in
                 row.vendorID == backupVendorID && row.record.inputTokens == 111
             }
         }
         #expect(recorded)
         let row = try #require(
-            fixture.tokenStatsStore.tableRows.first { $0.vendorID == backupVendorID })
+            fixture.tokenStatsStore.linesByVendor.first { $0.vendorID == backupVendorID })
         #expect(row.record.inputTokens == 111)
         #expect(row.record.outputTokens == 222)
         // Attributed to the serving target's rule model, not splash's.
         #expect(row.model == "glm-4.7")
         // Nothing metered against the (failed) splash vendor.
-        #expect(fixture.tokenStatsStore.tableRows.contains { $0.vendorID == fixture.splashVendorID } == false)
+        #expect(fixture.tokenStatsStore.linesByVendor.contains { $0.vendorID == fixture.splashVendorID } == false)
         finishChannel(client)
     }
 

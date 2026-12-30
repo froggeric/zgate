@@ -27,6 +27,11 @@ numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
   carried the engine's timings, `tok/s` is the engine's own rate. Both rise for
   local requests, whose prompt processing used to sit inside the measured
   window.
+- **The Statistics tab lists a model once.** A model served through two vendor
+  entries — GLM-5.4 through the relay and through the fallback — used to appear
+  twice, indistinguishably. It is one row now, summing every entry that served
+  it; when more than one did, their names sit under the model. The
+  `source → target` label follows the model.
 
 ## Unreleased
 

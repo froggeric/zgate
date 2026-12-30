@@ -71,7 +71,7 @@ struct StatisticsTabView: View {
 
     @ViewBuilder
     private func statsTable(
-        rows: [(vendorID: UUID, model: String, record: ModelTokenRecord)]
+        rows: [ModelStatsRow]
     ) -> some View {
         let activeMappingRows = self.activeMappings
         let overrides = configStore.config.modelPricingOverrides
@@ -107,34 +107,39 @@ struct StatisticsTabView: View {
                 Divider()
 
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    // By model, not by entry: a model served through two entries keeps one label.
                     let candidateMappings = activeMappingRows.filter {
-                        $0.targetVendorID == row.vendorID && $0.targetModel == row.model
+                        $0.targetModel == row.model
                     }
                     let sourceModel = candidateMappings.count == 1 ? candidateMappings[0].sourceModel : nil
                     let price = ModelPrice.lookup(row.model, overrides: overrides)
                     let cost = price?.cost(input: row.record.inputTokens, output: row.record.outputTokens)
 
                     HStack {
-                        // Model column: "source → target" for mapped, plain name for passthrough
-                        if let sourceModel {
-                            HStack(spacing: 2) {
-                                Text(sourceModel)
-                                    .foregroundStyle(.secondary)
-                                Text("→")
-                                    .foregroundStyle(.tertiary)
+                        // Model column: "source → target" for mapped, plain name for
+                        // passthrough; the entries under it when several served the model.
+                        VStack(alignment: .leading, spacing: 1) {
+                            if let sourceModel {
+                                HStack(spacing: 2) {
+                                    Text(sourceModel)
+                                        .foregroundStyle(.secondary)
+                                    Text("→")
+                                        .foregroundStyle(.tertiary)
+                                    Text(row.model)
+                                }
+                            } else {
                                 Text(row.model)
                             }
-                            .font(.body)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        } else {
-                            Text(row.model)
-                                .font(.body)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                            if let providers = providersText(row.vendorIDs) {
+                                Text(providers)
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                            }
                         }
+                        .font(.body)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
                         Text(row.record.freshInputTokens.compactTokenString)
                             .font(.body.monospacedDigit())
@@ -182,6 +187,15 @@ struct StatisticsTabView: View {
                     .padding(.horizontal, 4)
             }
         }
+    }
+
+    /// The names of the entries behind a row, when more than one served its model.
+    private func providersText(_ vendorIDs: [UUID]) -> String? {
+        guard vendorIDs.count > 1 else { return nil }
+        let names = vendorIDs.compactMap { id in
+            configStore.config.vendors.first { $0.id == id }?.name
+        }
+        return names.isEmpty ? nil : names.joined(separator: " · ")
     }
 
     private func speedHeader(_ title: String, width: CGFloat, help: String) -> some View {

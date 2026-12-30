@@ -201,6 +201,20 @@ struct ModelTokenRecord: Codable, Equatable, Sendable {
     }
 }
 
+/// One model's usage over a period, over every vendor entry that served it. The
+/// Statistics tab shows one row per model name: the day files keep the entries
+/// apart, and a row names them when more than one served its model.
+struct ModelStatsRow: Identifiable, Equatable, Sendable {
+    /// The model's name as the serving vendor reports it; local models read `local/…`.
+    let model: String
+    /// The vendor entries that served the model in the period, by ID.
+    let vendorIDs: [UUID]
+    /// The sum of their lines.
+    let record: ModelTokenRecord
+
+    var id: String { model }
+}
+
 /// Daily token usage snapshot persisted to disk.
 /// Key: vendor ID string -> [model ID string -> record]
 struct DailyTokenSnapshot: Codable, Sendable {
@@ -305,6 +319,33 @@ struct TokenStats: Sendable {
             }
         }
         restoreSourceModelRecords(other.sourceModelRecords)
+    }
+
+    /// One row per model name: the entries that served it, and the sum of their lines.
+    func rowsByModel() -> [ModelStatsRow] {
+        var vendors: [String: Set<UUID>] = [:]
+        var merged: [String: ModelTokenRecord] = [:]
+        for (vendorID, models) in records {
+            for (model, record) in models {
+                vendors[model, default: []].insert(vendorID)
+                merged[model, default: ModelTokenRecord()].merge(record)
+            }
+        }
+        return merged.keys.sorted().map { model in
+            ModelStatsRow(
+                model: model,
+                vendorIDs: vendors[model, default: []].sorted { $0.uuidString < $1.uuidString },
+                record: merged[model, default: ModelTokenRecord()])
+        }
+    }
+
+    /// The lines by vendor entry and model, sorted by vendor then model.
+    func linesByVendor() -> [(vendorID: UUID, model: String, record: ModelTokenRecord)] {
+        records.sorted { $0.key.uuidString < $1.key.uuidString }.flatMap { (vendorID, modelMap) in
+            modelMap.sorted { $0.key < $1.key }.map { (model, record) in
+                (vendorID: vendorID, model: model, record: record)
+            }
+        }
     }
 
     func totalInputTokens() -> Int {

@@ -139,11 +139,50 @@ import Testing
         store.add(vendorID: vendor, model: "GLM-5.4", input: 5, output: 0)
 
         func input(_ period: StatisticsPeriod) -> Int? {
-            store.tableRows(for: period).first { $0.vendorID == vendor }?.record.inputTokens
+            store.stats(for: period).records[vendor]?["GLM-5.4"]?.inputTokens
         }
         #expect(input(.today) == 5)
         #expect(input(.sevenDays) == 105)
         #expect(input(.ninetyDays) == 105)
+    }
+
+    // MARK: - Rows
+
+    /// Spec §5: one row per model name, whatever vendor entries served it. GLM-5.4
+    /// through the relay entry and through the fallback entry is one row.
+    @Test func oneRowPerModelWhateverServedIt() throws {
+        let relay = UUID()
+        let fallback = UUID()
+        let local = UUID()
+        let store = TokenStatsStore(storageDirectory: try makeDirectory())
+        store.add(vendorID: relay, model: "GLM-5.4", input: 100, output: 10)
+        store.add(vendorID: fallback, model: "GLM-5.4", input: 300, output: 5, cacheRead: 200)
+        store.add(vendorID: local, model: "local/qwen4-35b-a3b", input: 50, output: 20)
+
+        let rows = store.tableRows(for: .today)
+        #expect(rows.map(\.model) == ["GLM-5.4", "local/qwen4-35b-a3b"])
+        #expect(rows[0].vendorIDs == [relay, fallback].sorted { $0.uuidString < $1.uuidString })
+        #expect(rows[0].record == ModelTokenRecord(inputTokens: 400, outputTokens: 15, cacheReadTokens: 200))
+        #expect(rows[1].vendorIDs == [local])
+        #expect(rows[1].record.inputTokens == 50)
+
+        // The day's lines stay per vendor entry: nothing is lost by the one row.
+        #expect(store.linesByVendor.map(\.vendorID).count == 3)
+    }
+
+    /// The speeds ride along: a row's figures are those of every entry that served it.
+    @Test func aRowsTimingsSumOverItsEntries() throws {
+        let store = TokenStatsStore(storageDirectory: try makeDirectory())
+        for vendor in [UUID(), UUID()] {
+            var timing = GenerationTimingTotals()
+            timing.add(duration: 4, firstContentAfter: 1, outputTokens: 30, engine: nil)
+            store.addTiming(timing, vendorID: vendor, model: "GLM-5.4")
+        }
+
+        let row = try #require(store.tableRows(for: .today).first)
+        #expect(row.record.timing.timedRequests == 2)
+        #expect(row.record.timing.decodeTokensPerSecond == 10)  // 60 tokens over 6 s
+        #expect(row.vendorIDs.count == 2)
     }
 
     // MARK: - Timed requests
@@ -158,7 +197,7 @@ import Testing
         timing.add(duration: 3, firstContentAfter: 1, outputTokens: 47, engine: nil)
         store.addTiming(timing, vendorID: vendor, model: "GLM-5.4")
 
-        let row = try #require(store.tableRows.first { $0.vendorID == vendor && $0.model == "GLM-5.4" })
+        let row = try #require(store.linesByVendor.first { $0.vendorID == vendor && $0.model == "GLM-5.4" })
         #expect(row.record.timing == timing)
         #expect(row.record.inputTokens == 0)  // tokens are counted where the usage lands
         #expect(store.stats.sourceModelRecords.isEmpty)
