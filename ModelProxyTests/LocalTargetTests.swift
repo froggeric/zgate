@@ -1216,7 +1216,9 @@ import Testing
         let ttft = try #require(entry.ttft)
         #expect(ttft >= Self.engineStreamPause * 0.8)
         #expect(entry.engineTokensPerSecond == nil)
-        #expect(entry.tokensPerSecondDisplayText != "—")
+        // Not asserted: a decode speed. It needs the last chunk to arrive after the
+        // content one, and under a saturated test host both can be read at once; the
+        // window's arithmetic is GenerationTimingTests' to prove.
 
         let backupVendorID = try #require(fixture.backupVendorID)
         let row = try await servedRow(fixture, vendorID: backupVendorID)
@@ -1224,10 +1226,8 @@ import Testing
         let figures = row.record.timing
         #expect(figures.timedRequests == 1)
         #expect(figures.timedOutputTokens == 20)
-        #expect(figures.decodeSeconds > 0)
         #expect(figures.engineDecodeMs == 0)
         #expect(figures.enginePrefillMs == 0)
-        #expect(figures.decodeTokensPerSecond != nil)
         #expect(figures.prefillTokensPerSecond == nil)
     }
 
