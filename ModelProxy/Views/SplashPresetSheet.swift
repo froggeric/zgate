@@ -204,7 +204,7 @@ struct SplashPresetSheet: View {
     // MARK: - Sections
 
     private var presetAndQuantSection: some View {
-        Section("Model & Quantization (Unsloth Dynamic GGUF)") {
+        Section("Model & Quantization (GGUF)") {
             Picker("Model family", selection: Binding(
                 get: { presetID },
                 set: { newID in

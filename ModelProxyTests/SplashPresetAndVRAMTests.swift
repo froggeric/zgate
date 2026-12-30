@@ -1257,4 +1257,22 @@ import Testing
             }
         }
     }
+
+    /// A preset without `UD-*` tiers is advised on its own tiers, largest
+    /// first, down to its smallest in the floor.
+    @Test func recommenderClimbsTheWholeLadderOfAVariant() throws {
+        let rvn = try #require(SplashPreset.find(id: "qwen3.8-27b-uncensored"))
+        let muse = try #require(SplashPreset.find(id: "muse-glimmer-1.5-30b-uncensored"))
+        for gigabytes: UInt64 in [8, 16, 32, 64, 96, 128, 192] {
+            let rec = SplashVRAMAdvisor.recommend(
+                preset: rvn, physicalRAMBytes: gigabytes * gib, wiredLimitMB: 0, chip: .forkM1M2)
+            #expect(rvn.quantOption(id: rec.binding.quant) != nil, "\(gigabytes) GB: \(rec.binding.quant)")
+        }
+        let big = SplashVRAMAdvisor.recommend(
+            preset: rvn, physicalRAMBytes: 192 * gib, wiredLimitMB: 0, chip: .forkM1M2)
+        #expect(big.binding.quant == "Q8_0")
+        let tiny = SplashVRAMAdvisor.recommend(
+            preset: muse, physicalRAMBytes: 8 * gib, wiredLimitMB: 0, chip: .forkM1M2)
+        #expect(tiny.binding.quant == "IQ4_XS")
+    }
 }
