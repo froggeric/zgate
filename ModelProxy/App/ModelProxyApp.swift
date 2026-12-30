@@ -11,6 +11,7 @@ struct ModelProxyApp: App {
     @State private var splashManager: SplashManager
     @State private var updateCenter: UpdateCenter
     @State private var appUpdate: AppUpdateService
+    @State private var claudeSetupModel: ClaudeSetupModel
 
     init() {
         AppPaths.migrateLegacyDirIfNeeded()   // 2026-11-18: ModelProxy → ZGate, before any store reads
@@ -63,6 +64,10 @@ struct ModelProxyApp: App {
         _credentialModel = State(initialValue: credentialModel)
         let splashManager = SplashManager()
         _splashManager = State(initialValue: splashManager)
+        // The configurator's review: ONE instance for the popover's warning,
+        // the menu bar's badge dot and Settings → Clients (2026-12-30).
+        let claudeSetupModel = ClaudeSetupModel()
+        _claudeSetupModel = State(initialValue: claudeSetupModel)
 
         // The swap window (spec 2026-12-26 §4.7): the proxy fails local
         // requests while ZGate swaps the loaded model instead of walking to
@@ -85,6 +90,8 @@ struct ModelProxyApp: App {
         // configure are idempotent the same way.
         Task {
             await server.start(config: configStore.config)
+            claudeSetupModel.start(
+                configStore: configStore, proxyServer: server, splashManager: splashManager)
             quotaModel.start()
             credentialModel.start()
             await AppLogManager.shared.configure(from: configStore.config.debug)
@@ -128,8 +135,10 @@ struct ModelProxyApp: App {
                 .environment(splashManager)
                 .environment(updateCenter)
                 .environment(appUpdate)
+                .environment(claudeSetupModel)
         } label: {
-            MenuBarLabel(quotaModel: quotaModel, proxyServer: proxyServer, updateCenter: updateCenter)
+            MenuBarLabel(quotaModel: quotaModel, proxyServer: proxyServer, updateCenter: updateCenter,
+                         claudeSetupModel: claudeSetupModel)
         }
         .menuBarExtraStyle(.window)
 
@@ -145,6 +154,7 @@ struct ModelProxyApp: App {
                 .environment(splashManager)
                 .environment(updateCenter)
                 .environment(appUpdate)
+                .environment(claudeSetupModel)
         }
     }
 }
@@ -163,6 +173,11 @@ struct MenuBarLabel: View {
     let quotaModel: QuotaStatusModel
     let proxyServer: ProxyServer
     let updateCenter: UpdateCenter
+    let claudeSetupModel: ClaudeSetupModel
+
+    /// The badge dot: an update, or changes recommended for Claude Code's
+    /// settings file.
+    private var alert: Bool { updateCenter.hasActiveAlert || !claudeSetupModel.banner.isHidden }
 
     var body: some View {
         Group {
@@ -172,7 +187,7 @@ struct MenuBarLabel: View {
                 Image(nsImage: QuotaMenuBarIcon.image(
                     weeklyFraction: quotaModel.state.weeklyFraction,
                     stale: quotaModel.state.isStale,
-                    updateAvailable: updateCenter.hasActiveAlert))
+                    updateAvailable: alert))
             }
         }
         .accessibilityElement(children: .ignore)
@@ -188,27 +203,30 @@ struct MenuBarLabel: View {
         return Self.label(
             status: status,
             quotaPercent: quotaModel.state.percentText,
-            updateAvailable: updateCenter.hasActiveAlert)
+            updateAvailable: updateCenter.hasActiveAlert,
+            claudeSetupAlert: !claudeSetupModel.banner.isHidden)
     }
 
     /// Pure, tested form of the accessibility label.
     nonisolated static func accessibilityText(
-        running: Bool, quotaPercent: String?, updateAvailable: Bool
+        running: Bool, quotaPercent: String?, updateAvailable: Bool, claudeSetupAlert: Bool = false
     ) -> String {
         label(
             status: running ? "running" : "paused",
             quotaPercent: quotaPercent,
-            updateAvailable: updateAvailable)
+            updateAvailable: updateAvailable,
+            claudeSetupAlert: claudeSetupAlert)
     }
 
     private nonisolated static func label(
-        status: String, quotaPercent: String?, updateAvailable: Bool
+        status: String, quotaPercent: String?, updateAvailable: Bool, claudeSetupAlert: Bool = false
     ) -> String {
         var parts = ["ZGate", status]
         parts.append(
             quotaPercent.map { "weekly quota \($0) remaining" }
                 ?? "quota data unavailable")
         if updateAvailable { parts.append("update available") }
+        if claudeSetupAlert { parts.append("Claude Code settings changes recommended") }
         return parts.joined(separator: ", ")
     }
 }

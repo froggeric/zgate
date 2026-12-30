@@ -114,7 +114,10 @@ on — with `[1m]` and no window, Claude Code skips it (2.1.323). The global
 cap `CLAUDE_CODE_MAX_CONTEXT_TOKENS` is recommended at the largest window
 among the ids without `[1m]` (the local model's): `[1m]` ids ignore it. A
 lower cap is the owner's and stays, unless it equals the window saved for
-`local`: then ZGate wrote it for an earlier model, and it follows the model.
+`local`: then ZGate wrote it for an earlier model, and it follows the model. While changes are recommended, the popover's first
+banner says so, with an Apply… that confirms and writes, and the menu bar
+shows its badge dot; one `ClaudeSetupModel`, kept current from launch on,
+feeds both and the section.
 Migration 13
 seeds the `local` routing rule once — since 2.15 with the target `local`, the model
 loaded in the engine (migration 14 writes that marker back at each load). Feature notes:

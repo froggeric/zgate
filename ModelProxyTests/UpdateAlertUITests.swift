@@ -41,6 +41,20 @@ struct UpdateAlertUITests {
             .contains("quota data unavailable"))
     }
 
+    @Test("accessibility text names the Claude Code settings warning only when the flag is set")
+    func accessibilityMentionsClaudeSetup() {
+        #expect(MenuBarLabel.accessibilityText(
+            running: true, quotaPercent: "42%", updateAvailable: false, claudeSetupAlert: true)
+            .contains("Claude Code settings changes recommended"))
+        #expect(!MenuBarLabel.accessibilityText(
+            running: true, quotaPercent: "42%", updateAvailable: false, claudeSetupAlert: false)
+            .contains("Claude Code settings"))
+        // Both at once: both are named.
+        #expect(MenuBarLabel.accessibilityText(
+            running: true, quotaPercent: "42%", updateAvailable: true, claudeSetupAlert: true)
+            .contains("update available, Claude Code settings changes recommended"))
+    }
+
     // MARK: - Banner visibility matrix (what the popover reads)
 
     /// The update banners render off `splashAlert`/`zgateAlert` (and the

@@ -9,6 +9,7 @@ struct StatusPopover: View {
     @Environment(SplashManager.self) private var splashManager
     @Environment(CredentialStatusModel.self) private var credentialModel
     @Environment(UpdateCenter.self) private var updateCenter
+    @Environment(ClaudeSetupModel.self) private var claudeSetupModel
     @Environment(AppUpdateService.self) private var appUpdate
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openSettings) private var openSettings
@@ -16,6 +17,8 @@ struct StatusPopover: View {
     @State private var showCorruptBanner: Bool = false
     @State private var showingReloginAlert: Bool = false
     @State private var reloginMessage: String = ""
+    /// Apply… on the Claude Code settings banner: the confirmation, then the write.
+    @State private var confirmClaudeSetupApply = false
     /// ZGate install flow (spec §3.5 via §5): the shared
     /// confirm-to-stage-swap helper — the About Updates row runs the
     /// same object type, so the two surfaces cannot drift.
@@ -118,6 +121,17 @@ struct StatusPopover: View {
         } message: {
             Text(reloginMessage)
         }
+        .alert("Apply the recommended settings to Claude Code?", isPresented: $confirmClaudeSetupApply) {
+            Button("Cancel", role: .cancel) {}
+            Button("Apply") {
+                Task { await claudeSetupModel.apply() }
+            }
+        } message: {
+            Text(verbatim: ClaudeSetupBanner.confirmationText(
+                for: claudeSetupModel.review.changes, filePath: claudeSetupModel.filePath))
+        }
+        // Opened: the file may have changed since the last read.
+        .task { await claudeSetupModel.refreshNow() }
         .confirmationDialog(
             "Install ZGate \(zGateInstall.confirmTag ?? "")?",
             isPresented: Binding(
@@ -158,6 +172,22 @@ struct StatusPopover: View {
     /// dismissal). Failures surface inline in the banner line.
     @ViewBuilder
     private var updateBannerSection: some View {
+        // Claude Code's settings file (2026-12-30): what ZGate recommends
+        // differs. × hides this set until another one is recommended; the
+        // menu bar's badge dot follows the same rule.
+        let claudeSetup = claudeSetupModel.banner
+        if !claudeSetup.isHidden {
+            let failure = claudeSetupModel.errorMessage.map { " — \($0)" } ?? ""
+            actionBanner(
+                icon: "exclamationmark.triangle.fill", tint: .orange,
+                text: claudeSetup.text + failure,
+                primaryTitle: claudeSetupModel.isApplying ? "Applying…" : "Apply…",
+                primaryDisabled: claudeSetupModel.isApplying,
+                primary: { confirmClaudeSetupApply = true },
+                dismissLabel: "Dismiss Claude Code settings banner",
+                dismiss: { claudeSetupModel.dismissBanner() })
+            .padding(.bottom, updateCenter.hasActiveAlert ? 4 : 0)
+        }
         if updateCenter.zgateAlert, case .available(let tag, _) = updateCenter.zgateState {
             let line = zGateInstall.error.map { "ZGate \(tag) available — \($0)" }
                 ?? "ZGate \(tag) available"

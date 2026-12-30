@@ -102,9 +102,14 @@ final class ClaudeSetupModel {
         lastBackup = backups.first?.lastPathComponent
     }
 
-    /// Writes the reviewed changes, then reads the file again.
+    /// Writes the reviewed changes, then reads the file again. From the
+    /// popover's banner as from the section: the same store, the same backup.
     func apply() async {
+        guard review.canApply, !review.changes.isEmpty else { return }
+        isApplying = true
+        defer { isApplying = false }
         perform { try store.apply(review.changes, expecting: fingerprint) }
+        fileStamp = Self.stamp(of: store.fileURL)
         await refresh(context: context)
     }
 
@@ -113,6 +118,116 @@ final class ClaudeSetupModel {
         guard let backup = backups.first else { return }
         perform { try store.restore(backup, expecting: fingerprint) }
         await refresh(context: context)
+    }
+
+    // MARK: - Popover banner
+
+    /// What the popover and the menu bar show: the recommended changes,
+    /// unless the owner dismissed that very set with ×.
+    var banner: ClaudeSetupBanner {
+        ClaudeSetupBanner(changes: review.state == .differs ? review.changes : [],
+                          dismissed: dismissedBanner)
+    }
+
+    /// The set dismissed with ×; kept for this run only.
+    private(set) var dismissedBanner: String?
+    /// Set while Apply writes: the banner's button then reads "Applying…".
+    private(set) var isApplying = false
+
+    /// Hides the banner until another set of changes is recommended.
+    func dismissBanner() {
+        dismissedBanner = ClaudeSetupBanner.signature(review.changes)
+    }
+
+    // MARK: - Kept current while the app runs
+
+    @ObservationIgnored private var makeContext: (() -> Context)?
+    /// Set when an input changes while a refresh runs: one more follows.
+    @ObservationIgnored private var needsRefresh = false
+    @ObservationIgnored private var fileSource: DispatchSourceFileSystemObject?
+    /// The file's date and size when it was last read or noticed.
+    @ObservationIgnored private var fileStamp: String?
+
+    /// From launch on, the review follows the config, the ports, the engine
+    /// and the file on the disk, whether or not the popover is open. Idempotent.
+    func start(configStore: ConfigStore, proxyServer: ProxyServer, splashManager: SplashManager) {
+        start(
+            inputs: {
+                _ = configStore.config
+                _ = proxyServer.boundPorts
+                _ = splashManager.state
+            },
+            context: { Context.from(config: configStore.config, boundPorts: proxyServer.boundPorts) })
+    }
+
+    func start(inputs: @escaping () -> Void, context: @escaping () -> Context) {
+        guard makeContext == nil else { return }
+        track(inputs: inputs, context: context)
+        watchFile()
+        Task { await self.refresh(context: context()) }
+    }
+
+    /// Reads the inputs once inside observation tracking; a change refreshes
+    /// the review, then reads again.
+    func track(inputs: @escaping () -> Void, context: @escaping () -> Context) {
+        makeContext = context
+        withObservationTracking {
+            inputs()
+        } onChange: { [weak self] in
+            guard let self else { return }
+            Task { @MainActor in
+                self.track(inputs: inputs, context: context)
+                self.refreshSoon()
+            }
+        }
+    }
+
+    /// Reads the file again; the popover asks each time it opens.
+    func refreshNow() async {
+        guard let makeContext else { return }
+        await refresh(context: makeContext())
+    }
+
+    private func refreshSoon() {
+        guard let makeContext else { return }
+        if isLoading { needsRefresh = true; return }
+        Task {
+            repeat {
+                self.needsRefresh = false
+                await self.refresh(context: makeContext())
+            } while self.needsRefresh
+        }
+    }
+
+    private func watchFile() {
+        let url = store.fileURL
+        // The store writes through a temporary file renamed over: the folder's
+        // events report a new file. Only this file's date and size count.
+        let descriptor = open(url.deletingLastPathComponent().path, O_EVTONLY)
+        guard descriptor >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: descriptor, eventMask: [.write, .rename, .delete, .extend], queue: .main)
+        source.setEventHandler { [weak self] in
+            guard let self else { return }
+            Task { @MainActor in self.fileMayHaveChanged(url) }
+        }
+        source.setCancelHandler { close(descriptor) }
+        fileStamp = Self.stamp(of: url)
+        source.resume()
+        fileSource = source
+    }
+
+    private func fileMayHaveChanged(_ url: URL) {
+        let stamp = Self.stamp(of: url)
+        guard stamp != fileStamp else { return }
+        fileStamp = stamp
+        refreshSoon()
+    }
+
+    private static func stamp(of url: URL) -> String? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let date = attributes[.modificationDate] as? Date else { return nil }
+        return "\(date.timeIntervalSince1970) \(attributes[.size] ?? 0)"
     }
 
     // MARK: - Private

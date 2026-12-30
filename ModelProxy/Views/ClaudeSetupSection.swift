@@ -7,7 +7,8 @@ struct ClaudeSetupSection: View {
     @Environment(ConfigStore.self) private var configStore
     @Environment(ProxyServer.self) private var proxyServer
 
-    @State private var model = ClaudeSetupModel()
+    /// The app's one instance: the popover's banner shows the same review.
+    @Environment(ClaudeSetupModel.self) private var model
     @State private var confirmApply = false
     @State private var confirmRestore = false
     @State private var showValues = false
@@ -302,19 +303,7 @@ struct ClaudeSetupSection: View {
 
     // MARK: - Confirmations
 
-    private func line(_ change: ClaudeSettingsChange) -> String {
-        let key = change.label
-        switch change.kind {
-        case .set:
-            return "\(key): \(change.previous ?? "not set") → \(change.value ?? "")"
-        case .remove:
-            return "\(key): \(change.previous ?? "set") → removed"
-        case .rename:
-            return "\(key) → \(change.destination?.joined(separator: ".") ?? "") (saved settings follow the id)"
-        case .copy:
-            return "\(key) → \(change.destination?.joined(separator: ".") ?? "") (copy; two tiers shared one id)"
-        }
-    }
+    private func line(_ change: ClaudeSettingsChange) -> String { change.summaryLine }
 
     private var applySheet: some View {
         confirmation(

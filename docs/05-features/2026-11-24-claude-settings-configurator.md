@@ -24,6 +24,10 @@ backup. Design and measurements:
 | Local model id | `claudeSetup.localIDEnabled` | `ANTHROPIC_CUSTOM_MODEL_OPTION=local` is written; a session goes local with `/model local` or `claude --model local` |
 | Local routing rule | First launch on 2.12, or "Create the rule" | Migration 13 seeds `local` → the active splash profile's model, backup relay Flash. Run-once: a deleted row stays deleted |
 | Apply | "Apply recommended…" then "Apply" | The sheet lists every change (`key: old → new`), the file path, and that a backup is saved first |
+| Warning in the popover | ZGate recommends at least one change to a file it can write | The first banner of the status popover is an orange strip, "Claude Code settings — N changes recommended", with **Apply…** and ×, and the menu bar shows its badge dot. A failed Apply shows its reason in the strip |
+| Apply from the popover | **Apply…** on the strip | A confirmation names the file and lists the first six changes ("… and N more" past that); Apply writes as the section does, a backup first, and the strip goes |
+| Dismissed strip | × on the strip | The strip and the badge dot stay hidden until a different set of changes is recommended. Kept for this run only |
+| Kept current | From launch on, whether or not the popover is open | The review is rebuilt when the config changes (routes, the client, the active profile or its Max context step, ports), when the engine starts, stops or reports another window, when the file changes on the disk, and each time the popover opens |
 | Restore | "Restore last backup…" then "Restore" | The previous file is put back; the current one is backed up first |
 | Checked, never written | Always | Named in the section: a missing sign-in; `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT`, `DISABLE_COMPACT`, `autoCompactEnabled: false`; `CLAUDE_CODE_DISABLE_1M_CONTEXT` set to 1; a `local` id with no routing rule to the local model |
 
@@ -39,6 +43,9 @@ backup. Design and measurements:
 | `ModelProxy/Models/ClaudeSetupSettings.swift` | The `claudeSetup` config section |
 | `ModelProxy/Services/ConfigStore.swift` | Migration 13 (the `local` rule) |
 | `ModelProxy/Views/ClientsTabView.swift` | Where the section sits: under the Claude Code client |
+| `ModelProxy/Services/ClaudeSetupBanner.swift` | `ClaudeSetupBanner`: when the strip shows, its text, the dismissal rule (the same set stays hidden), the confirmation's text; `ClaudeSettingsChange.summaryLine` |
+| `ModelProxy/App/ModelProxyApp.swift` | The one `ClaudeSetupModel`, shared by the popover, the menu bar's badge dot and the section; started from launch |
+| `ModelProxy/Views/StatusPopover.swift` | The strip (an action banner, first of the banner stack) and its confirmation |
 
 ## Boundary Conditions
 
@@ -55,6 +62,11 @@ backup. Design and measurements:
   the window and used to leave the cap: Claude Code showed a 262k window with
   a 500K model loaded (2026-12-30). Any other lower cap is the owner's and
   stays.
+- **The strip shows only what can be applied.** It appears when the
+  configurator recommends changes to a file it can write; a missing or
+  unreadable file gets none and stays a state of the section. A dismissal
+  lasts this run: after a relaunch the strip is back while changes are
+  recommended.
 - **The key of an id's saved settings, and what goes on the wire, is the id
   without `[1m]`.** Claude Code strips the suffix before sending, so ZGate
   receives `opus`, `sonnet` and `haiku`. The 1M flag it adds to the request
@@ -80,3 +92,4 @@ backup. Design and measurements:
 | 2026-11-23 | Initial implementation (shipped in 2.12 (1)) |
 | 2026-11-24 | Ids carry `[1m]` when their window is 1M or more; the global cap is recommended at the local model's window instead of removed (owner's finding) |
 | 2026-12-30 | A lower cap that equals the window saved for `local` is ZGate's own and follows the model, instead of staying (owner's finding: a 262k window shown with a 500K model loaded). Not released yet |
+| 2026-12-30 | The status popover warns with an action banner while changes are recommended: Apply… confirms and writes, × hides that set, the menu bar shows its badge dot, and the review is kept current from launch on (owner's ask, the day the stale cap above was found). Not released yet |

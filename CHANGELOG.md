@@ -6,6 +6,18 @@ numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 
 ## Unreleased
 
+### 2026-12-30 — the popover warns when Claude Code's settings need a change
+
+- **The status popover warns when ZGate recommends a change to Claude Code's
+  settings file.** An orange strip at the top, "Claude Code settings — 2
+  changes recommended", with **Apply…**, and the menu bar shows its badge
+  dot. Apply… confirms with the file's path and the first changes, then
+  writes as Settings → Clients does, a backup first. × hides the strip until
+  a different set of changes is recommended. The recommendation is kept
+  current from launch on: when the config changes, when the engine starts,
+  stops or reports another window, when the file changes on the disk, and
+  each time the popover opens. A missing or unreadable file gets no strip.
+
 ### 2026-12-30 — the context cap follows the local model
 
 - **A cap ZGate wrote for an earlier local model follows the model loaded now.**
