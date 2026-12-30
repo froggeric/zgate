@@ -590,12 +590,13 @@ enum ProxyForwarder {
             ? .passthrough
             : .mapped(targetModel: usedTarget.targetModel ?? model)
 
-        // Capture output+input tokens + first-body-byte time for
-        // TTFT/TPS/size display in the traffic log. Safe: all fire during
+        // Capture the usage, the time of the first generated content and the engine's
+        // timings, for the traffic row and the statistics. Safe: all fire during
         // `await relay()` below, reads happen after relay returns.
         nonisolated(unsafe) var capturedOutputTokens: Int?
         nonisolated(unsafe) var capturedInputTokens: Int?
-        nonisolated(unsafe) var capturedFirstByteAt: Date?
+        nonisolated(unsafe) var capturedFirstContentAt: Date?
+        nonisolated(unsafe) var capturedTimings: EngineTimings?
 
         let sourceModelForStats: String? = usedTarget.isPassthrough ? nil : model
         let toolCallGuard = Self.toolCallGuard(for: usedTarget, catalog: toolCatalog)
@@ -627,20 +628,23 @@ enum ProxyForwarder {
         // `onUsage` is keyed to the target that actually served, so a relay
         // answer reached via the splash rule's backup ladder meters correctly.
         let relayStreamTask = Task { () -> ReplayableBranchResponse? in
-            let onFirstBodyByte: @Sendable () -> Void = {
-                if capturedFirstByteAt == nil { capturedFirstByteAt = Date.now }
+            let onFirstGeneratedContent: @Sendable () -> Void = {
+                if capturedFirstContentAt == nil { capturedFirstContentAt = Date.now }
             }
+            let onEngineTimings: @Sendable (EngineTimings) -> Void = { capturedTimings = $0 }
             if streamsViaLocalRelay {
                 await LocalTarget.relayStream(
                     upstreamResponse: upstreamResponse, to: channel, requestID: requestID,
-                    onUsage: onUsage, onFirstBodyByte: onFirstBodyByte)
+                    onUsage: onUsage, onFirstGeneratedContent: onFirstGeneratedContent,
+                    onEngineTimings: onEngineTimings)
                 return nil
             }
             return await ResponseRelay.relay(
                 upstreamResponse: upstreamResponse,
                 to: channel,
                 onUsage: onUsage,
-                onFirstBodyByte: onFirstBodyByte,
+                onFirstGeneratedContent: onFirstGeneratedContent,
+                onEngineTimings: onEngineTimings,
                 requestID: requestID,
                 branchContext: preparedRequest.context,
                 branchLease: branchLease,
@@ -658,17 +662,36 @@ enum ProxyForwarder {
 
         // 9. Publish traffic event with actual upstream status code.
         let duration = Date.now.timeIntervalSince(startTime)
+        let firstContentAfter = capturedFirstContentAt.map { $0.timeIntervalSince(startTime) }
         let entry = TrafficEntry(
             model: model,
             routeType: entryRouteType,
             requestKind: requestKind,
             httpStatus: statusCode,
             duration: duration,
-            ttft: capturedFirstByteAt.map { $0.timeIntervalSince(startTime) },
+            ttft: firstContentAfter,
             outputTokens: capturedOutputTokens,
-            inputTokens: capturedInputTokens
+            inputTokens: capturedInputTokens,
+            engineTokensPerSecond: capturedTimings?.predictedPerSecond
         )
         await MainActor.run { trafficLog.append(entry.with(requestClass: requestClass)) }
+
+        // 10. The statistics time a generation request that was answered 200 with
+        // usage, and nothing else: no probe, no token count, no failed request. Its
+        // usage already landed at step 6; the figures go to the same line.
+        if requestKind == .generation, statusCode == 200,
+           capturedOutputTokens != nil || capturedInputTokens != nil,
+           let vendorID {
+            var timing = GenerationTimingTotals()
+            timing.add(
+                duration: duration,
+                firstContentAfter: firstContentAfter,
+                outputTokens: capturedOutputTokens ?? 0,
+                engine: capturedTimings)
+            await MainActor.run {
+                tokenStatsStore.addTiming(timing, vendorID: vendorID, model: statsModel)
+            }
+        }
     }
 
     /// Claude Code sends a fire-and-forget `HEAD /api/hello` to warm the connection at startup.

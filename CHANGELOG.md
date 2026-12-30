@@ -11,6 +11,22 @@ numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 - **A relaunch on the same day keeps its cache reads.** After a relaunch the
   Statistics tab restarted "Cache" at zero and showed the morning's re-read
   context as new input: a day's file was restored without its cache-read count.
+- **The Statistics tab shows each model's speed, over today, the last 7 days or
+  the last 90 days.** A switch at the top picks the period, and four columns
+  follow the tokens: **TTFT**, the mean time to the first generated content;
+  **Prefill**, **Decode** and **Gen** in tokens per second. Every speed is all
+  tokens of the period over all seconds of the same requests, so the many small
+  side calls (titles, classifiers) cannot rule it. "First generated content" is
+  the first text, thinking or tool-call argument, not the first byte: a local
+  engine opens its stream before it processes the prompt. For a local model the
+  Prefill and Decode figures are the engine's own, which leave the prompt's
+  processing where it belongs. Day files stay for 90 days and are then removed,
+  and a day's file is now about 300 bytes per model at most.
+- **The request log's `ttft` and `tok/s` follow the same rule.** `ttft` counts to
+  the first generated content and `tok/s` from there; for a local request that
+  carried the engine's timings, `tok/s` is the engine's own rate. Both rise for
+  local requests, whose prompt processing used to sit inside the measured
+  window.
 
 ## Unreleased
 

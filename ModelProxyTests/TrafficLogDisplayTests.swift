@@ -59,4 +59,27 @@ struct TrafficLogDisplayTests {
             duration: 12, ttft: 2, outputTokens: 500, inputTokens: 1_000)
         #expect(streamed.tokensPerSecondDisplayText == "50")
     }
+
+    /// Spec §6: a request that carried the local engine's `timings` shows the engine's
+    /// own decode rate — the prompt's processing is not inside it, as it is in the
+    /// proxy's window (here 500 tokens over the 2.5 s after a 9.5 s prefill).
+    @Test("tok/s is the engine's own rate for a request that carried its timings")
+    func tokensPerSecondWithEngineTimings() {
+        let engine = TrafficEntry(
+            model: "m", routeType: .mapped(targetModel: "local/qwen"),
+            requestKind: .generation, httpStatus: 200,
+            duration: 12, ttft: 9.5, outputTokens: 500, inputTokens: 1_000,
+            engineTokensPerSecond: 61.4)
+        #expect(engine.tokensPerSecondDisplayText == "61")
+        #expect(engine.ttftDisplayText == "10s")
+
+        // The engine measures no rate when everything came in one emission: the
+        // proxy's own count stands in.
+        let unmeasured = TrafficEntry(
+            model: "m", routeType: .mapped(targetModel: "local/qwen"),
+            requestKind: .generation, httpStatus: 200,
+            duration: 12, ttft: 9.5, outputTokens: 500, inputTokens: 1_000,
+            engineTokensPerSecond: 0)
+        #expect(unmeasured.tokensPerSecondDisplayText == "200")
+    }
 }

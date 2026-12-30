@@ -292,7 +292,11 @@ enum LocalTarget {
     /// closes, never a hang. Byte forwarding is immediate: no buffering for
     /// the client (a parallel copy is accumulated only while usage is being
     /// extracted). `onUsage` mirrors ResponseRelay's callback semantics —
-    /// at most once, only when the stream completed and usage parsed — so a
+    /// at most once, only when the stream completed and usage parsed — as do
+    /// `onFirstGeneratedContent` (the first text, thinking or tool-call argument,
+    /// which on a local stream follows the admission and the prompt's processing)
+    /// and `onEngineTimings` (the engine's `timings`, when the response carries
+    /// them) — so a
     /// relay answer served via the splash rule's backup ladder still reaches
     /// token stats; a cut mid-stream reports no usage (partial SSE usage
     /// would undercount the metered total).
@@ -301,7 +305,8 @@ enum LocalTarget {
         to channel: any Channel,
         requestID: String,
         onUsage: ResponseRelay.UsageCallback? = nil,
-        onFirstBodyByte: (@Sendable () -> Void)? = nil
+        onFirstGeneratedContent: (@Sendable () -> Void)? = nil,
+        onEngineTimings: (@Sendable (EngineTimings) -> Void)? = nil
     ) async {
         var responseHead = HTTPResponseHead(
             version: .http1_1,
@@ -323,44 +328,49 @@ enum LocalTarget {
         // completes on flush — ProxyForwarder.sendResponse's pattern).
         channel.write(NIOAny(HTTPServerResponsePart.head(responseHead)), promise: nil)
 
-        // Usage extraction state: SSE accumulates across events (input in
-        // message_start, output in message_delta); JSON bodies parse once at
-        // stream end. ResponseRelay's extractors, same accumulation rules.
-        var accumulatedInput = 0
-        var accumulatedOutput = 0
-        var accumulatedCacheRead = 0
+        // Read for the statistics, as ResponseRelay does: usage (input in
+        // message_start, output in message_delta), the first generated content and the
+        // engine's timings; a JSON body is read once at stream end.
+        var scanner = ResponseEventScanner()
+        let readsEvents = onUsage != nil || onFirstGeneratedContent != nil
+        let keepsBody = onUsage != nil || onEngineTimings != nil
         var bodyAccumulator = Data()
 
         do {
-            var firstBodyByteFired = false
             for try await chunk in upstreamResponse.body {
-                if !firstBodyByteFired {
-                    firstBodyByteFired = true
-                    onFirstBodyByte?()
-                }
-                if onUsage != nil {
-                    if isSSE {
-                        let (input, output, cacheRead) = ResponseRelay.extractUsageFromSSEChunk(chunk)
-                        accumulatedInput += input
-                        accumulatedOutput += output
-                        accumulatedCacheRead += cacheRead
-                    } else if let bytes = chunk.getData(at: chunk.readerIndex, length: chunk.readableBytes) {
-                        bodyAccumulator.append(bytes)
-                    }
+                if !isSSE, keepsBody,
+                   let bytes = chunk.getData(at: chunk.readerIndex, length: chunk.readableBytes) {
+                    bodyAccumulator.append(bytes)
                 }
                 try await channel.writeAndFlush(
                     NIOAny(HTTPServerResponsePart.body(.byteBuffer(chunk)))).get()
+                // Read the chunk once the client has it: figures only, the bytes
+                // relayed are never changed.
+                if isSSE, readsEvents,
+                   let text = chunk.getString(at: chunk.readerIndex, length: chunk.readableBytes),
+                   scanner.push(text) {
+                    onFirstGeneratedContent?()
+                }
             }
             try await channel.writeAndFlush(NIOAny(HTTPServerResponsePart.end(nil))).get()
-            if let onUsage {
-                if isSSE {
-                    if accumulatedInput > 0 || accumulatedOutput > 0 {
-                        onUsage(accumulatedInput, accumulatedOutput, accumulatedCacheRead)
-                    }
-                } else if !bodyAccumulator.isEmpty,
-                    let (input, output, cacheRead) = ResponseRelay.extractUsageFromJSONBody(bodyAccumulator)
+            if isSSE {
+                if readsEvents, scanner.finish() {
+                    onFirstGeneratedContent?()
+                }
+                if let onUsage, scanner.hasUsage {
+                    onUsage(scanner.inputTokens, scanner.outputTokens, scanner.cacheReadTokens)
+                }
+                if let onEngineTimings, let timings = scanner.timings {
+                    onEngineTimings(timings)
+                }
+            } else {
+                if let onUsage, !bodyAccumulator.isEmpty,
+                   let (input, output, cacheRead) = ResponseRelay.extractUsageFromJSONBody(bodyAccumulator)
                 {
                     onUsage(input, output, cacheRead)
+                }
+                if let onEngineTimings, let timings = ResponseEventScanner.timings(inBody: bodyAccumulator) {
+                    onEngineTimings(timings)
                 }
             }
         } catch {
