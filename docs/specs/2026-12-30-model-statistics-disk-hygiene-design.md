@@ -49,6 +49,8 @@ The engine already measures prefill. It appends a `timings` object to its last `
 
 ZGate reads the object from the events it already parses and changes nothing in the stream. It reads defensively: a response without `timings` (another engine version) gets the proxy's figures like any other row.
 
+Each figure is read on its own — a `null` rate costs the engine's decode figure, not the prompt's — and only on a local row: a vendor that appends a `timings` object is read like any other vendor. A figure beyond what an engine can measure (a billion tokens, a million tokens a second, eleven days) is not read at all: it would fit neither the day's counters nor the tab.
+
 - Prefill = Σ `prompt_n` ÷ Σ `prompt_ms`.
 - Decode of a local row = Σ (`predicted_per_second` × `predicted_ms`) ÷ Σ `predicted_ms`: the engine's rate over all of its time.
 - A row with both kinds of request shows the engine's figures, which then cover the requests that carried `timings`; a row with none shows the proxy's, and `—` for Prefill.
@@ -97,7 +99,7 @@ Striking this section leaves the popover as it is; the tab then follows §3 alon
 
 | What | Today | After |
 |---|---|---|
-| `updates/` | 198 MB. The updater stages a download into `updates/<tag>/` (`AppUpdateService.swift:85-119`) and never removes it: not after the install, not after a refused swap | Emptied at each launch, a leftover `dl-*.zip` included. Safe because the updater keeps no state about a staged copy (`UpdateCenter.swift:138-144`): it stages, then swaps at once. Not done when the running app itself sits in that folder |
+| `updates/` | 198 MB. The updater stages a download into `updates/<tag>/` (`AppUpdateService.swift:85-119`) and never removes it: not after the install, not after a refused swap | Emptied at each launch, a leftover `dl-*.zip` included. Safe because the updater keeps no state about a staged copy (`UpdateCenter.swift:138-144`): it stages, then swaps at once. Not done when the running app itself sits in that folder, nor through a symbolic link in its place: a link is a place someone chose, not the staging folder |
 | `lineages.json` | 24 lineages per client, by count only. Each holds a conversation's text, so one can weigh megabytes. The file is read at every proxy start | The same 24, and: a lineage whose `lastUpdatedAt` is older than 7 days is dropped at load and at save; at save the oldest go first above 16 MB, and the one being saved stays. When a load drops any, the file is rewritten at once: otherwise today's 12.9 MB would wait for a write that has not come in 25 days |
 
 Left as they are, measured and controlled: `quota-history` (30 days, 190 KB), the debug log (off; compressed at 3 days and deleted at 7 when on), the request, engine and debug rings (memory, fixed capacities).
@@ -131,3 +133,4 @@ Then the Release build, the owner's test gate, and a live check of the local row
 - The store: the sums for Today, 7 days and 90 days; a reload keeps the cache reads; an old file decodes with zero counters; files older than 90 days go by their name and today's stays.
 - The rows: two vendor entries and one model give one row that names both; two names give two rows.
 - The hygiene: a launch empties `updates/`; lineages older than 7 days go at load, the oldest go above 16 MB, and the saved one stays.
+- The review of the built branch: a `null` rate keeps the prompt's figures; a figure beyond what an engine can measure is not read, and neither the tab nor the request log crashes on one; an off-peak stream that carries `timings` gets the proxy's figures; a launch leaves a linked `updates/` alone.

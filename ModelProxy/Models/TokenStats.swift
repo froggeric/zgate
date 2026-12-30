@@ -94,14 +94,19 @@ struct GenerationTimingTotals: Codable, Equatable, Sendable {
             genOutputTokens += outputTokens
         }
         if let engine {
-            enginePrefillTokens += engine.promptTokens
-            enginePrefillMs += engine.promptMs
+            // Each pair counts when it is whole: a figure the engine did not send
+            // costs its pair, and nothing else.
+            if let promptTokens = engine.promptTokens, let promptMs = engine.promptMs {
+                enginePrefillTokens += promptTokens
+                enginePrefillMs += promptMs
+            }
             // No rate when everything came in the engine's first emission. That
             // interval adds no time either, or the row's rate would be diluted by
             // seconds that measured nothing.
-            if engine.predictedPerSecond > 0, engine.predictedMs > 0 {
-                engineDecodeTokenMs += engine.predictedPerSecond * engine.predictedMs
-                engineDecodeMs += engine.predictedMs
+            if let predictedPerSecond = engine.predictedPerSecond, let predictedMs = engine.predictedMs,
+               predictedPerSecond > 0, predictedMs > 0 {
+                engineDecodeTokenMs += predictedPerSecond * predictedMs
+                engineDecodeMs += predictedMs
             }
         }
     }

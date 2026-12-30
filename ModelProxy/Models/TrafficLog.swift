@@ -193,7 +193,7 @@ struct TrafficEntry: Identifiable, Sendable {
         guard requestKind.shouldDisplayTPS,
               let outputTokens, outputTokens > 0 else { return "—" }
         if let engineTokensPerSecond, engineTokensPerSecond > 0 {
-            return "\(Int(engineTokensPerSecond.rounded()))"
+            return "\(engineTokensPerSecond.roundedCount)"
         }
         guard let duration,
               let ttft,

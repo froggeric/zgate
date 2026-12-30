@@ -631,7 +631,14 @@ enum ProxyForwarder {
             let onFirstGeneratedContent: @Sendable () -> Void = {
                 if capturedFirstContentAt == nil { capturedFirstContentAt = Date.now }
             }
-            let onEngineTimings: @Sendable (EngineTimings) -> Void = { capturedTimings = $0 }
+            // The engine's figures stand for local rows only (spec §2), so they are read
+            // when the local engine is what served. This relay also streams a rule's
+            // backup when the engine failed, and a vendor that appends a `timings` object
+            // — one that fronts an engine may — is read like any other vendor.
+            var onEngineTimings: (@Sendable (EngineTimings) -> Void)? = nil
+            if LocalTarget.isLocalTarget(usedTarget) {
+                onEngineTimings = { capturedTimings = $0 }
+            }
             if streamsViaLocalRelay {
                 await LocalTarget.relayStream(
                     upstreamResponse: upstreamResponse, to: channel, requestID: requestID,
@@ -644,7 +651,6 @@ enum ProxyForwarder {
                 to: channel,
                 onUsage: onUsage,
                 onFirstGeneratedContent: onFirstGeneratedContent,
-                onEngineTimings: onEngineTimings,
                 requestID: requestID,
                 branchContext: preparedRequest.context,
                 branchLease: branchLease,
@@ -672,7 +678,7 @@ enum ProxyForwarder {
             ttft: firstContentAfter,
             outputTokens: capturedOutputTokens,
             inputTokens: capturedInputTokens,
-            engineTokensPerSecond: capturedTimings?.predictedPerSecond
+            engineTokensPerSecond: capturedTimings?.predictedPerSecond ?? nil
         )
         await MainActor.run { trafficLog.append(entry.with(requestClass: requestClass)) }
 

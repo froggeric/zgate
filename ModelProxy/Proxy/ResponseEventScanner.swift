@@ -3,14 +3,21 @@ import Foundation
 /// The local engine's own measurements of one request, read from the `timings` object
 /// it adds to its last stream event and to a body that is not streamed.
 struct EngineTimings: Equatable, Sendable {
+    /// What an engine can measure, and so what is read: a prompt of a billion tokens,
+    /// a rate of a million tokens a second, a request of eleven days. A figure beyond is
+    /// not a measurement — and inside them, a day's sums stay within their counters.
+    static let mostTokens: Double = 1_000_000_000
+    static let mostTokensPerSecond: Double = 1_000_000
+    static let mostMilliseconds: Double = 1_000_000_000
+
     /// `prompt_n`: the prompt's tokens the engine's cache did not serve.
-    var promptTokens: Int
+    var promptTokens: Int?
     /// `prompt_ms`: from the request's start to the engine's first token.
-    var promptMs: Double
+    var promptMs: Double?
     /// `predicted_per_second`: the engine's decode rate over `predictedMs`.
-    var predictedPerSecond: Double
+    var predictedPerSecond: Double?
     /// `predicted_ms`: from the engine's first emission to the end.
-    var predictedMs: Double
+    var predictedMs: Double?
 }
 
 /// Reads a response as ZGate relays it, for the statistics: token usage, the first
@@ -93,24 +100,26 @@ struct ResponseEventScanner {
         return parseTimings(json["timings"])
     }
 
-    /// The engine's four figures, or nil when the object is not theirs.
+    /// The engine's four figures, each on its own: a figure that is absent or is no
+    /// usable number is nil, and the others stand. Nil when none is left.
     static func parseTimings(_ value: Any?) -> EngineTimings? {
-        guard let object = value as? [String: Any],
-              let promptTokens = number(object["prompt_n"]),
-              let promptMs = number(object["prompt_ms"]),
-              let predictedPerSecond = number(object["predicted_per_second"]),
-              let predictedMs = number(object["predicted_ms"])
-        else { return nil }
-        return EngineTimings(
-            promptTokens: Int(promptTokens), promptMs: promptMs,
-            predictedPerSecond: predictedPerSecond, predictedMs: predictedMs)
+        guard let object = value as? [String: Any] else { return nil }
+        let timings = EngineTimings(
+            // Inside `mostTokens`: the conversion cannot trap.
+            promptTokens: number(object["prompt_n"], atMost: EngineTimings.mostTokens).map { Int($0) },
+            promptMs: number(object["prompt_ms"], atMost: EngineTimings.mostMilliseconds),
+            predictedPerSecond: number(object["predicted_per_second"], atMost: EngineTimings.mostTokensPerSecond),
+            predictedMs: number(object["predicted_ms"], atMost: EngineTimings.mostMilliseconds))
+        let nothingLeft = timings.promptTokens == nil && timings.promptMs == nil
+            && timings.predictedPerSecond == nil && timings.predictedMs == nil
+        return nothingLeft ? nil : timings
     }
 
-    /// A finite, non-negative count of milliseconds or tokens; a boolean is not one.
-    private static func number(_ value: Any?) -> Double? {
+    /// A finite number from 0 up to the bound; a boolean, a text and anything beyond are not one.
+    private static func number(_ value: Any?, atMost bound: Double) -> Double? {
         guard let number = value as? NSNumber,
               CFGetTypeID(number) != CFBooleanGetTypeID(),
-              number.doubleValue.isFinite, number.doubleValue >= 0
+              number.doubleValue.isFinite, number.doubleValue >= 0, number.doubleValue <= bound
         else { return nil }
         return number.doubleValue
     }

@@ -59,6 +59,24 @@ import Testing
         #expect(totals.decodeTokensPerSecond != nil)
     }
 
+    /// Spec §3.2: each pair counts when it is whole. A rate the engine did not send
+    /// costs the engine's decode figure, and the prompt's stand; the other way round too.
+    @Test func aMissingFigureCostsItsPairOnly() {
+        let noRate = EngineTimings(promptTokens: 3_202, promptMs: 1_000)
+        let totals = request(duration: 3, firstContentAfter: 1, output: 47, engine: noRate)
+        #expect(totals.enginePrefillTokens == 3_202)
+        #expect(totals.prefillTokensPerSecond == 3_202)
+        #expect(totals.engineDecodeMs == 0)
+        #expect(totals.decodeTokensPerSecond == 47.0 / 2.0)  // the proxy's window stands in
+
+        let rateOnly = EngineTimings(predictedPerSecond: 30, predictedMs: 1_500)
+        let other = request(duration: 3, firstContentAfter: 1, output: 47, engine: rateOnly)
+        #expect(other.enginePrefillTokens == 0)
+        #expect(other.enginePrefillMs == 0)
+        #expect(other.prefillTokensPerSecond == nil)
+        #expect(other.decodeTokensPerSecond == 30)
+    }
+
     // MARK: - Totals over totals
 
     /// Spec §2: every figure is all tokens over all seconds of the same requests, never

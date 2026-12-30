@@ -445,6 +445,9 @@ struct OffPeakTargetTests {
         "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"héllo\"}}\n\n"
     private static let frameUsage =
         "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":7}}\n\n"
+    /// The last event of an engine (Splash 1.9.3-m1's shape): usage, then `timings`.
+    private static let frameUsageWithTimings =
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":7},\"timings\":{\"prompt_n\":3202,\"prompt_ms\":996.5,\"prompt_per_second\":3214.3,\"predicted_n\":7,\"predicted_ms\":1500.0,\"predicted_per_second\":30.5,\"cache_n\":0}}\n\n"
     private static let frameStop = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
     private static var sseFrames: String { frameStart + frameDelta + frameUsage + frameStop }
 
@@ -1159,6 +1162,67 @@ struct OffPeakTargetTests {
         #expect(figures.timedRequests == 0)
         #expect(figures.genOutputTokens == 7)
         #expect(figures.genSeconds > 0)
+    }
+
+    /// Spec §2: the engine's figures are for local rows. An off-peak answer is a
+    /// vendor's, and a `timings` object in its stream — a vendor that fronts an engine
+    /// may pass one through — is not read: the row keeps the proxy's own figures.
+    @Test("the engine's timings in a vendor's stream are not read")
+    func asyncServeIgnoresTheEnginesTimings() async throws {
+        let stub = OffPeakStubServer()
+        let port = try await stub.start()
+        defer { Task { await stub.shutdown() } }
+        let httpClient = makeHTTPClient()
+        defer { Task { try? await httpClient.shutdown() } }
+        let frames = Self.frameStart + Self.frameDelta + Self.frameUsageWithTimings + Self.frameStop
+        stub.respond = { request in
+            switch request.path {
+            case "/api/v1/off-peak/ticket/availability":
+                return .envelope(Self.availabilityTrue)
+            case "/api/v1/off-peak/ticket":
+                return .envelope(Self.takeTicket(id: "tkt-row-engine", state: "ready"))
+            case OffPeakTarget.dataPlanePath:
+                return Script(
+                    status: 200,
+                    headers: ["content-type": "text/event-stream"],
+                    chunks: [Data(frames.utf8)])
+            default:
+                return Script(status: 404, chunks: [Data(#"{"code":404}"#.utf8)])
+            }
+        }
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zgate-offpeak-stats-\(UUID().uuidString)", isDirectory: true)
+        let trafficLog = await MainActor.run { TrafficLog() }
+        let store = await MainActor.run { TokenStatsStore(storageDirectory: directory) }
+        let vendor = UUID()
+        let channel = EmbeddedChannel()
+        let state = await OffPeakTarget.serve(
+            head: asyncMessagesHead(),
+            body: bodyBuffer(Self.requestBody(model: "zai/GLM-5.3[1m]")),
+            channel: channel,
+            context: makeContext(
+                config: enabledConfig(origin: "http://127.0.0.1:\(port)"),
+                httpClient: httpClient),
+            targetModel: "glm-4.7",
+            trafficLog: trafficLog,
+            tokenStatsStore: store,
+            vendorID: vendor,
+            requestID: "t-row-engine")
+        #expect(state == .done)
+
+        let last = await MainActor.run { trafficLog.entries.last }
+        let entry = try #require(last)
+        #expect(entry.outputTokens == 7)
+        #expect(entry.engineTokensPerSecond == nil)
+        let rows = await MainActor.run { store.linesByVendor }
+        let figures = try #require(rows.first { $0.vendorID == vendor }).record.timing
+        #expect(figures.timedRequests == 1)
+        #expect(figures.engineDecodeMs == 0)
+        #expect(figures.enginePrefillTokens == 0)
+        #expect(figures.enginePrefillMs == 0)
+        #expect(figures.prefillTokensPerSecond == nil)
+        #expect(figures.decodeTokensPerSecond != 30.5)
     }
 
     // MARK: - Orchestrator: availability wait + keepalives + happy stream

@@ -3,6 +3,9 @@ import Synchronization
 import Testing
 @testable import ZGate
 
+/// The store's writer did not write what a test waited for, in time.
+private struct WriterNeverCaughtUp: Error {}
+
 @MainActor
 @Suite struct TokenStatsStoreTests {
 
@@ -24,6 +27,26 @@ import Testing
             try await Task.sleep(for: .milliseconds(10))
         }
         throw CocoaError(.fileNoSuchFile)
+    }
+
+    /// The installed app's writer behind a delay, as a loaded machine holds it back.
+    private func slowWriter(_ delay: TimeInterval) -> TokenStatsStore.Persist {
+        { snapshot, directory in
+            try? await Task.sleep(for: .seconds(delay))
+            await TokenStatsStore.writeToDisk(snapshot, directory: directory)
+        }
+    }
+
+    /// Waits for what the writer has written, never for a fixed time: under load the
+    /// writer comes later than any sleep.
+    private func waitUntil(
+        timeout: TimeInterval = 10, _ condition: @MainActor () -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            guard Date() < deadline else { throw WriterNeverCaughtUp() }
+            try await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     /// Spec §8: the day's file carries the cache reads, and a relaunch used to drop them.
@@ -203,44 +226,56 @@ import Testing
         #expect(store.stats.sourceModelRecords.isEmpty)
     }
 
-    /// The figures survive a relaunch, as the cache reads do.
+    /// The figures survive a relaunch, as the cache reads do — also when the second
+    /// write lands after the day file exists, behind a slow writer.
     @Test func aReloadKeepsTheTimings() async throws {
         let dir = try makeDirectory()
         let vendor = UUID()
-        let store = TokenStatsStore(storageDirectory: dir)
+        let store = TokenStatsStore(storageDirectory: dir, persist: slowWriter(0.2))
         store.add(vendorID: vendor, model: "GLM-5.4", input: 1_000, output: 47, cacheRead: 900)
         var timing = GenerationTimingTotals()
         timing.add(duration: 3, firstContentAfter: 1, outputTokens: 47, engine: nil)
+        let file = try await waitForDayFile(in: dir)  // the first write has landed
         store.addTiming(timing, vendorID: vendor, model: "GLM-5.4")
-        _ = try await waitForDayFile(in: dir)
-        try await Task.sleep(for: .milliseconds(100))  // the second write lands after the file appears
+        // The second write lands after the file exists: the file is read until it holds the figures.
+        try await waitUntil {
+            let day = (try? Data(contentsOf: file))
+                .flatMap { try? JSONDecoder().decode(DailyTokenSnapshot.self, from: $0) }
+            return day?.usageByVendorAndModel[vendor.uuidString]?["GLM-5.4"]?.timing == timing
+        }
 
         let record = try #require(TokenStatsStore(storageDirectory: dir).stats.records[vendor]?["GLM-5.4"])
         #expect(record.timing == timing)
+        #expect(record.cacheReadTokens == 900)
     }
 
     /// Spec §4: one writer keeps the order, so a day's file never ends on an older
     /// state than one already written. The injected writer is slow, and slower for
     /// the earlier snapshots; with a writer per request the late old snapshot is the
-    /// one that lands last.
+    /// one that lands last. The first write is in flight before the burst comes —
+    /// otherwise only the burst's last snapshot is ever written, and nothing is compared.
     @Test func writesKeepTheirOrder() async throws {
         let dir = try makeDirectory()
         let vendor = UUID()
         let written = Mutex<[Int]>([])
+        let begun = Mutex(0)
         let store = TokenStatsStore(storageDirectory: dir, persist: { snapshot, _ in
             let total = snapshot.usageByVendorAndModel[vendor.uuidString]?["GLM-5.4"]?.inputTokens ?? 0
+            begun.withLock { $0 += 1 }
             try? await Task.sleep(for: .milliseconds(300 - 2 * total))  // 280 ms for the first, none for the last
             written.withLock { $0.append(total) }
         })
-        for input in stride(from: 10, through: 50, by: 10) {
+        store.add(vendorID: vendor, model: "GLM-5.4", input: 10, output: 0)
+        try await waitUntil { begun.withLock { $0 == 1 } }  // the writer has taken the first snapshot
+        for input in stride(from: 20, through: 50, by: 10) {  // a burst while that write is in flight
             store.add(vendorID: vendor, model: "GLM-5.4", input: input, output: 0)
         }
-        try await Task.sleep(for: .milliseconds(700))  // longer than the slowest write
+        try await waitUntil { written.withLock { $0.contains(150) } }  // the burst's newest has landed
 
         // Each snapshot holds the day's running total: 10, 30, 60, 100, then 150.
         let totals = written.withLock { $0 }
-        #expect(!totals.isEmpty)  // which snapshots a burst costs is the writer's choice; their order is not
-        #expect(totals.last == 150)
+        #expect(totals.first == 10)  // the write in flight is not overtaken
+        #expect(totals.last == 150)  // which other snapshots a burst costs is the writer's choice; their order is not
         #expect(totals == totals.sorted(), "\(totals)")
     }
 }

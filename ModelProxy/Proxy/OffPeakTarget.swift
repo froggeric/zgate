@@ -231,8 +231,6 @@ enum OffPeakTarget {
         /// Fires once, at the first text, thinking or tool-call argument relayed —
         /// the figure the statistics time. A keep-alive is not it.
         var onFirstGeneratedContent: (@Sendable () -> Void)? = nil
-        /// Fires once with the local engine's `timings` when the response carries them.
-        var onEngineTimings: (@Sendable (EngineTimings) -> Void)? = nil
     }
 
     /// Production clock: wall time + real sleeps.
@@ -575,10 +573,12 @@ enum OffPeakTarget {
                 let contentType = response.headers.first(name: "content-type") ?? ""
                 let isSSE = contentType.lowercased().contains("text/event-stream")
                 // Read for the statistics as the body passes, as the two relays do:
-                // usage, the first generated content and the engine's timings.
+                // usage and the first generated content. The engine's `timings` are the
+                // local rows' (spec §2): an off-peak answer is a vendor's, and is not
+                // read for them.
                 var scanner = ResponseEventScanner()
                 let readsEvents = deps.onUsage != nil || deps.onFirstGeneratedContent != nil
-                let keepsBody = deps.onUsage != nil || deps.onEngineTimings != nil
+                let keepsBody = deps.onUsage != nil
                 var jsonAccumulator = Data()
                 do {
                     for try await chunk in response.body {
@@ -614,19 +614,11 @@ enum OffPeakTarget {
                     if let onUsage = deps.onUsage, scanner.hasUsage {
                         onUsage(scanner.inputTokens, scanner.outputTokens, scanner.cacheReadTokens)
                     }
-                    if let onEngineTimings = deps.onEngineTimings, let timings = scanner.timings {
-                        onEngineTimings(timings)
-                    }
                 } else {
                     if let onUsage = deps.onUsage, !jsonAccumulator.isEmpty,
                        let (input, output, cacheRead) = ResponseRelay.extractUsageFromJSONBody(jsonAccumulator)
                     {
                         onUsage(input, output, cacheRead)
-                    }
-                    if let onEngineTimings = deps.onEngineTimings,
-                       let timings = ResponseEventScanner.timings(inBody: jsonAccumulator)
-                    {
-                        onEngineTimings(timings)
                     }
                 }
                 state = .done
@@ -856,10 +848,9 @@ enum OffPeakTarget {
         let sourceModelForStats = rawModel
         nonisolated(unsafe) var capturedOutputTokens: Int?
         nonisolated(unsafe) var capturedInputTokens: Int?
-        // The first generated content's time and the engine's timings, for the
-        // traffic row and the statistics (ProxyForwarder's step 9 and 10).
+        // The first generated content's time, for the traffic row and the statistics
+        // (ProxyForwarder's step 9 and 10).
         nonisolated(unsafe) var capturedFirstContentAt: Date?
-        nonisolated(unsafe) var capturedTimings: EngineTimings?
         let onUsage: ResponseRelay.UsageCallback = { [tokenStatsStore] input, output, cacheRead in
             capturedOutputTokens = output
             capturedInputTokens = input
@@ -890,8 +881,7 @@ enum OffPeakTarget {
             },
             onFirstGeneratedContent: {
                 if capturedFirstContentAt == nil { capturedFirstContentAt = Date.now }
-            },
-            onEngineTimings: { capturedTimings = $0 })
+            })
         AppLog.proxy.info(
             "[OffPeak] [\(requestID)] POST \(head.uri) model=\(model) body=\(bodyData.count)B accepted"
         )
@@ -912,8 +902,7 @@ enum OffPeakTarget {
                 duration: Date.now.timeIntervalSince(startedAt),
                 ttft: capturedFirstContentAt.map { $0.timeIntervalSince(startedAt) },
                 outputTokens: capturedOutputTokens,
-                inputTokens: capturedInputTokens,
-                engineTokensPerSecond: capturedTimings?.predictedPerSecond)
+                inputTokens: capturedInputTokens)
             let requestClass = ProxyForwarder.claudeCodeRequestClass(from: head.headers)
             await MainActor.run { trafficLog.append(entry.with(requestClass: requestClass)) }
         }
@@ -927,7 +916,7 @@ enum OffPeakTarget {
                 duration: Date.now.timeIntervalSince(startedAt),
                 firstContentAfter: capturedFirstContentAt.map { $0.timeIntervalSince(startedAt) },
                 outputTokens: capturedOutputTokens ?? 0,
-                engine: capturedTimings)
+                engine: nil)
             await MainActor.run {
                 tokenStatsStore.addTiming(timing, vendorID: vendorID, model: statsModel)
             }

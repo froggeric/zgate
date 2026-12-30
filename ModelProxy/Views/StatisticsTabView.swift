@@ -207,13 +207,13 @@ struct StatisticsTabView: View {
     /// `1.4s`; "—" when no request of the period showed content.
     private func secondsText(_ seconds: Double?) -> String {
         guard let seconds else { return "—" }
-        return seconds < 10 ? String(format: "%.1fs", seconds) : "\(Int(seconds.rounded()))s"
+        return seconds < 10 ? String(format: "%.1fs", seconds) : "\(seconds.roundedCount)s"
     }
 
     /// `3,214`, tokens per second; "—" when there is nothing to divide by.
     private func rateText(_ tokensPerSecond: Double?) -> String {
         guard let tokensPerSecond else { return "—" }
-        return Int(tokensPerSecond.rounded()).formatted(.number)
+        return tokensPerSecond.roundedCount.formatted(.number)
     }
 
     private func secondsSpoken(_ seconds: Double?) -> String {
@@ -221,7 +221,7 @@ struct StatisticsTabView: View {
     }
 
     private func rateSpoken(_ tokensPerSecond: Double?) -> String {
-        tokensPerSecond.map { "\(Int($0.rounded())) tokens per second" } ?? "none"
+        tokensPerSecond.map { "\($0.roundedCount) tokens per second" } ?? "none"
     }
 
     private func costText(_ cost: Double?) -> String {

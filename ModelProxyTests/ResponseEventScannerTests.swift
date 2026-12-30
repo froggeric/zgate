@@ -181,28 +181,71 @@ import Testing
         "prompt_n": 3_202, "prompt_ms": 996.5, "predicted_per_second": 30.5, "predicted_ms": 1_500.0,
     ]
 
-    /// Spec §3.2: read defensively — an object that is not the engine's four figures
-    /// is no timing.
+    /// What survives of the four figures: nil for one that is absent or unusable.
+    private typealias Kept = (promptTokens: Int?, promptMs: Double?, rate: Double?, decodeMs: Double?)
+
+    /// What a reading holds of the four figures.
+    private func figures(in timings: EngineTimings?) -> Kept {
+        (timings?.promptTokens ?? nil, timings?.promptMs ?? nil,
+         timings?.predictedPerSecond ?? nil, timings?.predictedMs ?? nil)
+    }
+
+    /// Spec §3.2, and why the bounds are the parser's: `Int(_: Double)` traps above
+    /// `Int.max`, and two absurd figures multiply into an infinity the day file cannot
+    /// hold. A figure beyond what an engine can measure is not read; the others stand.
+    @Test func absurdFiguresAreNotRead() {
+        let absurd: [(shape: String, key: String, value: Double, kept: Kept)] = [
+            ("a prompt beyond any counter", "prompt_n", 1e19, (nil, 996.5, 30.5, 1_500)),
+            ("a rate beyond any engine", "predicted_per_second", 1e300, (3_202, 996.5, nil, 1_500)),
+            ("a request longer than any clock keeps", "prompt_ms", 3e16, (3_202, nil, 30.5, 1_500)),
+            ("a decode time longer than any clock keeps", "predicted_ms", 3e16, (3_202, 996.5, 30.5, nil)),
+        ]
+        for (shape, key, value, kept) in absurd {
+            var object = Self.engineTimingsObject
+            object[key] = value
+            var scanner = ResponseEventScanner()
+            _ = scanner.push(Self.line(["type": "message_delta", "timings": object]))
+            #expect(figures(in: scanner.timings) == kept, "\(shape)")
+        }
+    }
+
+    /// Spec §3.2: read defensively, one figure at a time. A figure that is absent or is
+    /// not a usable number costs its own pair — a `null` rate leaves the prompt's
+    /// figures standing — and an object with no usable figure is no timing.
     @Test func timingsAreReadDefensively() {
         var engine = ResponseEventScanner()
         _ = engine.push(Self.line(["type": "message_delta", "timings": Self.engineTimingsObject]))
         #expect(engine.timings == Self.engineTimings)
 
-        let rejected: [(shape: String, timings: Any)] = [
-            ("not an object", "not an object"),
-            ("a missing decode time", ["prompt_n": 3_202, "prompt_ms": 996.5, "predicted_per_second": 30.5]),
+        let read: [(shape: String, timings: [String: Any], kept: Kept)] = [
+            ("a null rate", [
+                "prompt_n": 3_202, "prompt_ms": 996.5, "predicted_per_second": NSNull(), "predicted_ms": 1_500.0,
+            ], (3_202, 996.5, nil, 1_500)),
+            ("a missing decode time", [
+                "prompt_n": 3_202, "prompt_ms": 996.5, "predicted_per_second": 30.5,
+            ], (3_202, 996.5, 30.5, nil)),
             ("a text for a count", [
                 "prompt_n": "3202", "prompt_ms": 996.5, "predicted_per_second": 30.5, "predicted_ms": 1_500.0,
-            ]),
+            ], (nil, 996.5, 30.5, 1_500)),
             ("a boolean for a time", [
                 "prompt_n": 3_202, "prompt_ms": true, "predicted_per_second": 30.5, "predicted_ms": 1_500.0,
-            ]),
+            ], (3_202, nil, 30.5, 1_500)),
             ("a negative time", [
                 "prompt_n": 3_202, "prompt_ms": -1.0, "predicted_per_second": 30.5, "predicted_ms": 1_500.0,
-            ]),
+            ], (3_202, nil, 30.5, 1_500)),
             ("a negative rate", [
                 "prompt_n": 3_202, "prompt_ms": 996.5, "predicted_per_second": -30.5, "predicted_ms": 1_500.0,
-            ]),
+            ], (3_202, 996.5, nil, 1_500)),
+        ]
+        for (shape, timings, kept) in read {
+            var scanner = ResponseEventScanner()
+            _ = scanner.push(Self.line(["type": "message_delta", "timings": timings]))
+            #expect(figures(in: scanner.timings) == kept, "\(shape)")
+        }
+
+        let rejected: [(shape: String, timings: Any)] = [
+            ("not an object", "not an object"),
+            ("an object with no usable figure", ["prompt_n": "3202", "prompt_ms": -1.0, "predicted_ms": true]),
         ]
         for (shape, timings) in rejected {
             var scanner = ResponseEventScanner()

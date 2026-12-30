@@ -157,7 +157,7 @@ nonisolated extension AppUpdateService {
     /// Nothing remembers a staged copy — `stage` unpacks and `swap` runs at
     /// once — so every launch may clear the folder. Except when this app itself
     /// runs from there (a staged copy opened by hand): it would delete its own
-    /// bundle.
+    /// bundle. Nor through a link that stands in the folder's place.
     static func emptyStagingFolder(at updates: URL, runningBundle: URL) {
         func canonical(_ url: URL) -> String {
             url.standardizedFileURL.resolvingSymlinksInPath().path
@@ -165,8 +165,15 @@ nonisolated extension AppUpdateService {
         let folder = canonical(updates)
         let running = canonical(runningBundle)
         guard running != folder, !running.hasPrefix(folder + "/") else { return }
-        // Only the folder's own entries, as listed: never a path built from a name.
         let fm = FileManager.default
+        // A link is not the staging folder but a place someone chose to keep: never
+        // emptied through, whatever lies at its end. (`attributesOfItem` does not
+        // follow the link; a listing does, on some systems.)
+        if let type = try? fm.attributesOfItem(atPath: updates.path)[.type],
+           type as? FileAttributeType == .typeSymbolicLink {
+            return
+        }
+        // Only the folder's own entries, as listed: never a path built from a name.
         guard let entries = try? fm.contentsOfDirectory(at: updates, includingPropertiesForKeys: nil) else {
             return
         }

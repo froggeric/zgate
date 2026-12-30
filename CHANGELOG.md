@@ -34,7 +34,8 @@ numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
   `source → target` label follows the model.
 - **Two leftovers no longer stay on the disk.** Staged app copies in `updates/`
   — 198 MB here, from two old versions — are removed at each launch, leftover
-  downloads included; a launch never removes the copy it runs from itself.
+  downloads included; a launch never removes the copy it runs from itself, and
+  leaves alone a symbolic link standing in the folder's place.
   Conversation transcripts in `lineages.json` — 12.9 MB here, 25 days
   untouched — are dropped a week after their last write, and above 16 MB the
   oldest go first.

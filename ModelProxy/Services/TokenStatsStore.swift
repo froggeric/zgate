@@ -154,7 +154,8 @@ final class TokenStatsStore {
 
     /// The writer of the installed app: encoded, written atomically. One writer for
     /// the store keeps the writes in order, so the file never ends on an older state.
-    nonisolated private static func writeToDisk(_ snapshot: DailyTokenSnapshot, directory: URL) async {
+    /// Not private: a test's slow writer calls the real one behind a delay.
+    nonisolated static func writeToDisk(_ snapshot: DailyTokenSnapshot, directory: URL) async {
         do {
             let data = try JSONEncoder().encode(snapshot)
             try data.write(to: TokenStatsDayFiles.url(forDay: snapshot.date, in: directory), options: .atomic)

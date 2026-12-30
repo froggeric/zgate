@@ -317,6 +317,24 @@ import Testing
         #expect(fm.fileExists(atPath: updates.appendingPathComponent("v2.12.0/ZGate.app/Contents/Info.plist").path))
     }
 
+    /// The folder may be a link someone made to a place of their own. The sweep does
+    /// not go through it: whatever lies at its end stays.
+    @Test func launchLeavesALinkedStagingFolderAlone() throws {
+        let fm = FileManager.default
+        let (appSupport, updates) = try makeStagingFixture()
+        let elsewhere = appSupport.appendingPathComponent("elsewhere", isDirectory: true)
+        try fm.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let kept = elsewhere.appendingPathComponent("notes.txt")
+        try Data("not a staged copy".utf8).write(to: kept)
+        // The fixture's real folder steps aside; a link stands in its place.
+        try fm.moveItem(at: updates, to: appSupport.appendingPathComponent("real-updates", isDirectory: true))
+        try fm.createSymbolicLink(at: updates, withDestinationURL: elsewhere)
+
+        AppUpdateService.emptyStagingFolder(at: updates, runningBundle: URL(fileURLWithPath: "/Applications/ZGate.app"))
+
+        #expect(fm.fileExists(atPath: kept.path))
+    }
+
     /// A temp app-support dir holding what a staging leaves behind:
     /// `updates/v2.12.0/ZGate.app` (a stub bundle) and `updates/dl-<uuid>.zip`.
     private func makeStagingFixture() throws -> (appSupport: URL, updates: URL) {

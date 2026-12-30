@@ -19,14 +19,13 @@ enum ResponseRelay {
     /// - Parameter onFirstGeneratedContent: fires once, when the first text, thinking
     ///   or tool-call argument passes — the figure the statistics time, not the first
     ///   body byte, which a stream can open long before its first token.
-    /// - Parameter onEngineTimings: fires once with the local engine's `timings` when
-    ///   the response carried them.
+    ///   The local engine's `timings` are not read here: they belong to local rows,
+    ///   which stream through `LocalTarget.relayStream`.
     static func relay(
         upstreamResponse: HTTPClientResponse,
         to channel: any Channel,
         onUsage: UsageCallback? = nil,
         onFirstGeneratedContent: (@Sendable () -> Void)? = nil,
-        onEngineTimings: (@Sendable (EngineTimings) -> Void)? = nil,
         requestID: String,
         branchContext: PreparedBranchContext? = nil,
         branchLease: BranchRequestLease? = nil,
@@ -66,8 +65,8 @@ enum ResponseRelay {
             ).get()
 
             if isSSE {
-                // 2a. SSE: forward each chunk immediately; read usage, the first
-                // generated content and the engine's timings as the events pass.
+                // 2a. SSE: forward each chunk immediately; read usage and the first
+                // generated content as the events pass.
                 // Anthropic splits input_tokens (message_start) and output_tokens (message_delta).
                 var errorAccumulator = Data()
                 let streamNormalizer = shouldTransformBody
@@ -129,9 +128,6 @@ enum ResponseRelay {
                 // Report accumulated totals at stream end.
                 if let callback = onUsage, scanner.hasUsage {
                     callback(scanner.inputTokens, scanner.outputTokens, scanner.cacheReadTokens)
-                }
-                if let onEngineTimings, let timings = scanner.timings {
-                    onEngineTimings(timings)
                 }
                 if isError, !errorAccumulator.isEmpty {
                     let preview = String(data: errorAccumulator.prefix(2048), encoding: .utf8) ?? "<non-UTF8, \(errorAccumulator.count)B>"
@@ -196,11 +192,7 @@ enum ResponseRelay {
                         callback(input, output, cacheRead)
                     }
                 }
-                // A body that is not streamed shows no first content to time; the
-                // engine's own timings are still there to be read.
-                if let onEngineTimings, let timings = ResponseEventScanner.timings(inBody: bodyAccumulator) {
-                    onEngineTimings(timings)
-                }
+                // A body that is not streamed shows no first content to time.
                 if isError, !bodyAccumulator.isEmpty {
                     let preview = String(data: bodyAccumulator.prefix(2048), encoding: .utf8) ?? "<non-UTF8, \(bodyAccumulator.count)B>"
                     AppLog.proxy.warning("[Proxy] [\(requestID)] Upstream \(statusCode) body (\(bodyAccumulator.count)B): \(preview)")
