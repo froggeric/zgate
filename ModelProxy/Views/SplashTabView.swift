@@ -582,6 +582,7 @@ struct SplashTabView: View {
     @State private var model: SplashTabModel?
     @State private var editingProfile: SplashProfile?
     @State private var presetSheet: PresetSheetItem?
+    @State private var hoveredProfileID: UUID?
     @State private var downloader = SplashModelDownloader()
     @State private var discovered: [SplashModelInfo] = []
     @State private var installLine: String = "…"
@@ -829,8 +830,28 @@ struct SplashTabView: View {
                         }
                         Spacer()
                         Text(p.model).font(.callout).foregroundStyle(.secondary)
+                        // The row opens its editor on click: the icon says so, and the hover lights the row.
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.callout)
+                            .foregroundStyle(hoveredProfileID == p.id ? .primary : .secondary)
+                            .accessibilityLabel("Opens this profile's settings")
+                    }
+                    .background {
+                        // Wider than the content, so the text stays aligned with the rows above.
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(hoveredProfileID == p.id ? Color.primary.opacity(0.06) : Color.clear)
+                            .padding(.horizontal, -6)
+                            .padding(.vertical, -3)
                     }
                     .contentShape(Rectangle())
+                    .onHover { inside in
+                        if inside {
+                            hoveredProfileID = p.id
+                        } else if hoveredProfileID == p.id {
+                            hoveredProfileID = nil
+                        }
+                    }
+                    .pointerStyle(.link)
                     .onTapGesture {
                         if p.preset != nil {
                             presetSheet = .edit(p)

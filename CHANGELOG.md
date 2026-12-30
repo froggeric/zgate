@@ -4,6 +4,15 @@ User-facing changes to ZGate. Dates below are authoring dates. Version
 numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 2.6, CFBundleVersion 4).
 
+## Unreleased
+
+### 2026-12-30 — profile rows show that they open
+
+- **Profile rows in Settings → Splash show that they open.** A row now lights
+  up under the pointer, the pointer changes over it, and a sliders icon sits
+  at its right end. A click opens the row's settings, as before; the row did
+  not look clickable.
+
 ## 2.16 (1)
 
 ### 2026-12-29 — the max context is a 100K step, and Mistral 5 Nano joins the presets
