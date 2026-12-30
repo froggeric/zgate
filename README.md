@@ -42,6 +42,18 @@ without `flash` classifies as the main model's class. Existing installs
 whose three rows still match the untouched previous layout are moved once
 at launch; a row that was edited in any way is left alone.
 
+**v2.17.0 each model's speed over 90 days, one row per model, and disk hygiene (2026-12-30):**
+Settings → Statistics has a period switch — Today, 7 days, 90 days — and
+four new columns: **TTFT**, the mean time to the first generated content, and
+**Prefill**, **Decode** and **Gen** in tokens per second, each figured as all
+tokens over all seconds; for a local model Prefill and Decode are the
+engine's own figures. A model is one row however many vendor entries served
+it. The tab showed today only; its day files now stay 90 days, about 300
+bytes per model a day. Two leftovers stop piling up: staged app copies in
+`updates/` are removed at each launch, and conversation transcripts in
+`lineages.json` are dropped a week after their last write (above 16 MB, the
+oldest first).
+
 **v2.16.2 profile rows show that they open; a Splash update removes the old install (2026-12-30):**
 In Settings → Splash a profile row lights up under the pointer, the pointer
 changes over it, and a sliders icon sits at its right end; a click opens the

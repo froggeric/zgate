@@ -14,6 +14,10 @@ struct ModelProxyApp: App {
 
     init() {
         AppPaths.migrateLegacyDirIfNeeded()   // 2026-11-18: ModelProxy → ZGate, before any store reads
+        // A staged download never outlives its launch (spec §7): the updater leaves
+        // updates/<tag>/ behind, and nothing reads a staged copy back.
+        AppUpdateService.emptyStagingFolder(
+            at: AppUpdateService.stagingFolder, runningBundle: Bundle.main.bundleURL)
         let store = TokenStatsStore()
         _tokenStatsStore = State(initialValue: store)
         let configStore = ConfigStore()

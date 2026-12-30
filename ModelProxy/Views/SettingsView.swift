@@ -40,7 +40,8 @@ struct SettingsView: View {
             AboutTabView()
                 .tabItem { Label("About", systemImage: "info.circle") }
         }
-        .frame(minWidth: 600, minHeight: 440)
+        // Wide enough for the Statistics tab's ten columns without scrolling.
+        .frame(minWidth: 760, minHeight: 440)
         .environment(configStore)
         .environment(proxyServer)
         .environment(tokenStatsStore)

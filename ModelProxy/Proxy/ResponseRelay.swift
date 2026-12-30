@@ -16,11 +16,16 @@ enum ResponseRelay {
     /// Writes each body chunk immediately as it arrives — no buffering for SSE.
     /// - Parameter onUsage: optional closure invoked once with extracted token counts.
     ///   Called at most once per relay call; never called if usage cannot be parsed.
+    /// - Parameter onFirstGeneratedContent: fires once, when the first text, thinking
+    ///   or tool-call argument passes — the figure the statistics time, not the first
+    ///   body byte, which a stream can open long before its first token.
+    ///   The local engine's `timings` are not read here: they belong to local rows,
+    ///   which stream through `LocalTarget.relayStream`.
     static func relay(
         upstreamResponse: HTTPClientResponse,
         to channel: any Channel,
         onUsage: UsageCallback? = nil,
-        onFirstBodyByte: (@Sendable () -> Void)? = nil,
+        onFirstGeneratedContent: (@Sendable () -> Void)? = nil,
         requestID: String,
         branchContext: PreparedBranchContext? = nil,
         branchLease: BranchRequestLease? = nil,
@@ -60,11 +65,9 @@ enum ResponseRelay {
             ).get()
 
             if isSSE {
-                // 2a. SSE: forward each chunk immediately; accumulate usage across events.
+                // 2a. SSE: forward each chunk immediately; read usage and the first
+                // generated content as the events pass.
                 // Anthropic splits input_tokens (message_start) and output_tokens (message_delta).
-                var accumulatedInput = 0
-                var accumulatedOutput = 0
-                var accumulatedCacheRead = 0
                 var errorAccumulator = Data()
                 let streamNormalizer = shouldTransformBody
                     ? (portableNormalizer ?? PortableContentNormalizer()).makeSSEStreamNormalizer(
@@ -72,12 +75,9 @@ enum ResponseRelay {
                         toolCallGuard: shouldGuardToolCalls ? toolCallGuard : nil
                     )
                     : nil
-                var firstBodyByteFired = false
+                var scanner = ResponseEventScanner()
+                let readsEvents = onUsage != nil || onFirstGeneratedContent != nil
                 for try await chunk in upstreamResponse.body {
-                    if !firstBodyByteFired {
-                        firstBodyByteFired = true
-                        onFirstBodyByte?()
-                    }
                     if let streamNormalizer {
                         let normalizedEvents = try streamNormalizer.push(chunk: chunk)
                         for eventData in normalizedEvents {
@@ -111,20 +111,23 @@ enum ResponseRelay {
                         ).get()
                     }
 
-                    // Scan chunk for usage data, accumulate across events.
-                    if onUsage != nil {
-                        let (input, output, cacheRead) = extractUsageFromSSEChunk(chunk)
-                        accumulatedInput += input
-                        accumulatedOutput += output
-                        accumulatedCacheRead += cacheRead
+                    // Read the chunk once the client has it: figures only, the
+                    // bytes relayed are never changed.
+                    if readsEvents,
+                       let text = chunk.getString(at: chunk.readerIndex, length: chunk.readableBytes),
+                       scanner.push(text) {
+                        onFirstGeneratedContent?()
                     }
                     if isError, let bytes = chunk.getData(at: chunk.readerIndex, length: chunk.readableBytes) {
                         errorAccumulator.append(bytes)
                     }
                 }
+                if readsEvents, scanner.finish() {
+                    onFirstGeneratedContent?()
+                }
                 // Report accumulated totals at stream end.
-                if let callback = onUsage, (accumulatedInput > 0 || accumulatedOutput > 0) {
-                    callback(accumulatedInput, accumulatedOutput, accumulatedCacheRead)
+                if let callback = onUsage, scanner.hasUsage {
+                    callback(scanner.inputTokens, scanner.outputTokens, scanner.cacheReadTokens)
                 }
                 if isError, !errorAccumulator.isEmpty {
                     let preview = String(data: errorAccumulator.prefix(2048), encoding: .utf8) ?? "<non-UTF8, \(errorAccumulator.count)B>"
@@ -160,12 +163,7 @@ enum ResponseRelay {
                 var bodyAccumulator = Data()
                 let shouldAccumulate = onUsage != nil || isError || shouldTransformBody
 
-                var firstBodyByteFired = false
                 for try await chunk in upstreamResponse.body {
-                    if !firstBodyByteFired {
-                        firstBodyByteFired = true
-                        onFirstBodyByte?()
-                    }
                     if shouldAccumulate {
                         if let bytes = chunk.getData(at: chunk.readerIndex, length: chunk.readableBytes) {
                             bodyAccumulator.append(bytes)
@@ -194,6 +192,7 @@ enum ResponseRelay {
                         callback(input, output, cacheRead)
                     }
                 }
+                // A body that is not streamed shows no first content to time.
                 if isError, !bodyAccumulator.isEmpty {
                     let preview = String(data: bodyAccumulator.prefix(2048), encoding: .utf8) ?? "<non-UTF8, \(bodyAccumulator.count)B>"
                     AppLog.proxy.warning("[Proxy] [\(requestID)] Upstream \(statusCode) body (\(bodyAccumulator.count)B): \(preview)")
@@ -329,34 +328,10 @@ enum ResponseRelay {
         guard let text = buffer.getString(at: buffer.readerIndex, length: buffer.readableBytes) else {
             return (0, 0, 0)
         }
-        var chunkInput = 0
-        var chunkOutput = 0
-        var chunkCacheRead = 0
-        for line in text.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard trimmed.hasPrefix("data:") else { continue }
-            let jsonString = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
-            guard jsonString != "[DONE]",
-                  let jsonData = jsonString.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
-                continue
-            }
-            // Check top-level usage (Anthropic message_delta, OpenAI final chunk).
-            if let usage = json["usage"] as? [String: Any],
-               let (input, output, cacheRead) = parseUsageDict(usage) {
-                chunkInput += input
-                chunkOutput += output
-                chunkCacheRead += cacheRead
-            }
-            // Check nested message.usage (Anthropic message_start contains input_tokens here).
-            if let message = json["message"] as? [String: Any],
-               let usage = message["usage"] as? [String: Any],
-               let (input, _, cacheRead) = parseUsageDict(usage) {
-                chunkInput += input
-                chunkCacheRead += cacheRead
-            }
-        }
-        return (chunkInput, chunkOutput, chunkCacheRead)
+        var scanner = ResponseEventScanner()
+        scanner.push(text)
+        scanner.finish()
+        return (scanner.inputTokens, scanner.outputTokens, scanner.cacheReadTokens)
     }
 
     /// Parse a `usage` dictionary into (foldedInput, output, cacheRead).

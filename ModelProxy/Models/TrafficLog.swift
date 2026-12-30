@@ -75,8 +75,11 @@ struct TrafficEntry: Identifiable, Sendable {
     let timestamp: Date
     /// Total request duration in seconds; nil for blocked requests (no upstream call).
     let duration: TimeInterval?
-    /// Time to FIRST body byte in seconds (perceived responsiveness); nil
-    /// when no body chunk was relayed (blocked, errored, non-streamed).
+    /// Time to the first generated content in seconds: the first text, thinking or
+    /// tool-call argument the client receives. nil when none was (blocked, errored,
+    /// non-streamed, a stream that ended first). The first body byte is not it: a
+    /// local engine opens its stream at admission and keeps it alive while the prompt
+    /// is processed, so that byte precedes the first token by the whole prefill.
     let ttft: TimeInterval?
     /// Output tokens from this request; nil when unavailable (blocked, replay, or no usage data).
     let outputTokens: Int?
@@ -84,6 +87,9 @@ struct TrafficEntry: Identifiable, Sendable {
     /// path had no usage event. Folded = fresh + cache reads, matching the
     /// daily stats convention.
     let inputTokens: Int?
+    /// The local engine's own decode rate (`timings.predicted_per_second`) when the
+    /// response carried it; nil for every other response.
+    let engineTokensPerSecond: Double?
     /// Claude Code request class; nil when the client sent no hint.
     private(set) var requestClass: RequestClass?
 
@@ -96,6 +102,7 @@ struct TrafficEntry: Identifiable, Sendable {
         ttft: TimeInterval? = nil,
         outputTokens: Int? = nil,
         inputTokens: Int? = nil,
+        engineTokensPerSecond: Double? = nil,
         timestamp: Date = .now
     ) {
         self.id = UUID()
@@ -107,6 +114,7 @@ struct TrafficEntry: Identifiable, Sendable {
         self.ttft = ttft
         self.outputTokens = outputTokens
         self.inputTokens = inputTokens
+        self.engineTokensPerSecond = engineTokensPerSecond
         self.timestamp = timestamp
     }
 
@@ -172,18 +180,22 @@ struct TrafficEntry: Identifiable, Sendable {
         return ttft < 1 ? String(format: "%.1fs", ttft) : "\(Int(ttft.rounded()))s"
     }
 
-    /// Decode speed: output tokens over the streaming window (duration
-    /// minus TTFT), as a BARE number ("935") — the unit lives in the
-    /// popover column header ("tok/s"), so the cell must not repeat it;
-    /// accessibility consumers append a spoken unit themselves (see
-    /// StatusPopover's TrafficRowView summary). "—" when not derivable —
-    /// including NON-STREAMED responses, where the first body byte arrives
-    /// with the complete body (ttft ~ duration) and a "speed" would be
+    /// Decode speed, as a BARE number ("935") — the unit lives in the popover
+    /// column header ("tok/s"), so the cell must not repeat it; accessibility
+    /// consumers append a spoken unit themselves (see StatusPopover's
+    /// TrafficRowView summary). It counts from the first generated content to
+    /// the end; for a request that carried the local engine's `timings` it is
+    /// the engine's own rate, which leaves the prompt's processing out as
+    /// well. "—" when neither is derivable — including NON-STREAMED
+    /// responses and streams that showed no content, where a "speed" would be
     /// fiction.
     var tokensPerSecondDisplayText: String {
         guard requestKind.shouldDisplayTPS,
-              let outputTokens, outputTokens > 0,
-              let duration,
+              let outputTokens, outputTokens > 0 else { return "—" }
+        if let engineTokensPerSecond, engineTokensPerSecond > 0 {
+            return "\(engineTokensPerSecond.roundedCount)"
+        }
+        guard let duration,
               let ttft,
               ttft < 0.9 * duration else { return "—" }
         let streamSeconds = max(duration - ttft, 0.05)

@@ -695,6 +695,163 @@ struct SessionLineageBrokerTests {
         #expect(lineage.branches[firstContext.branchKey] != nil)
         #expect(lineage.branches[secondContext.branchKey] != nil)
     }
+
+    // MARK: - Disk hygiene (spec §7): age and weight bounds on lineages.json
+
+    /// Each holds a conversation's text and the file is read at every proxy
+    /// start: a lineage nobody wrote to for a week goes at load, and the
+    /// file is rewritten there and then — today's oversized file would
+    /// otherwise wait for a write that has not come in weeks.
+    @Test func brokerDropsLineagesOlderThanAWeekAtLoadAndRewritesTheFileAtOnce() throws {
+        let storeURL = temporaryLineagesURL()
+        let today = Date(timeIntervalSince1970: 1_800_000_000)
+        let day: TimeInterval = 86_400
+        let store = FileLineageStore(fileURL: storeURL)
+        try store.saveLineages([
+            "six-days": makeLineage(key: "six-days", updatedAt: today.addingTimeInterval(-6 * day), payloadBytes: 600),
+            "eight-days": makeLineage(key: "eight-days", updatedAt: today.addingTimeInterval(-8 * day), payloadBytes: 600),
+        ])
+        let bytesBefore = try Data(contentsOf: storeURL).count
+
+        _ = SessionLineageBroker(store: store, now: { today })
+
+        let bytesAfter = try Data(contentsOf: storeURL).count
+        let persisted = try store.loadLineages()
+        #expect(persisted["six-days"] != nil)
+        #expect(persisted["eight-days"] == nil)
+        #expect(bytesAfter < bytesBefore)
+    }
+
+    /// A file with nothing to drop is not rewritten: a load that rewrites
+    /// needlessly would touch 13 MB at every proxy start.
+    @Test func brokerLeavesAFileWhoseLineagesAreAllWithinAWeekAlone() throws {
+        let storeURL = temporaryLineagesURL()
+        let today = Date(timeIntervalSince1970: 1_800_000_000)
+        let day: TimeInterval = 86_400
+        let store = FileLineageStore(fileURL: storeURL)
+        try store.saveLineages([
+            "six-days": makeLineage(key: "six-days", updatedAt: today.addingTimeInterval(-6 * day), payloadBytes: 600),
+            "fresh": makeLineage(key: "fresh", updatedAt: today, payloadBytes: 600),
+        ])
+        // A rewrite shows as a moved modification date, even when the bytes match.
+        let written = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: written], ofItemAtPath: storeURL.path)
+
+        _ = SessionLineageBroker(store: store, now: { today })
+
+        let persisted = try store.loadLineages()
+        #expect(Set(persisted.keys) == ["six-days", "fresh"])
+        let attributes = try FileManager.default.attributesOfItem(atPath: storeURL.path)
+        #expect(attributes[.modificationDate] as? Date == written)
+    }
+
+    /// The same week applies at save: a lineage that was current at load and
+    /// went stale since is dropped by the next commit.
+    @Test func brokerDropsLineagesOlderThanAWeekAtSave() async throws {
+        let storeURL = temporaryLineagesURL()
+        let clock = SettableClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let store = FileLineageStore(fileURL: storeURL)
+        try store.saveLineages([
+            "aging": makeLineage(key: "aging", updatedAt: clock.now, payloadBytes: 600),
+        ])
+        let broker = SessionLineageBroker(store: store, now: { clock.now })
+        clock.now = clock.now.addingTimeInterval(8 * 86_400)
+
+        try await broker.commitResponse(context: makeContext(lineageKey: "new"), assistantTurn: makeTurn("new"))
+
+        let persisted = try store.loadLineages()
+        #expect(persisted["new"] != nil)
+        #expect(persisted["aging"] == nil)
+    }
+
+    /// Above the byte cap the oldest lineages go first, and the one being
+    /// saved stays whatever it weighs.
+    @Test func brokerDropsTheOldestLineagesAboveTheByteCapAndKeepsTheOneBeingSaved() async throws {
+        let storeURL = temporaryLineagesURL()
+        let today = Date(timeIntervalSince1970: 1_800_000_000)
+        let day: TimeInterval = 86_400
+        let store = FileLineageStore(fileURL: storeURL)
+        try store.saveLineages([
+            "oldest": makeLineage(key: "oldest", updatedAt: today.addingTimeInterval(-3 * day), payloadBytes: 3_000),
+            "middle": makeLineage(key: "middle", updatedAt: today.addingTimeInterval(-2 * day), payloadBytes: 3_000),
+            "newest": makeLineage(key: "newest", updatedAt: today.addingTimeInterval(-1 * day), payloadBytes: 3_000),
+        ])
+        // The cap is what the three already weigh: a save that adds a fourth
+        // lineages file entry must drop exactly the oldest to fit.
+        let cap = try Data(contentsOf: storeURL).count
+        let broker = SessionLineageBroker(store: store, maxFileBytes: cap, now: { today })
+
+        try await broker.commitResponse(context: makeContext(lineageKey: "saved"), assistantTurn: makeTurn("saved"))
+
+        let persisted = try store.loadLineages()
+        #expect(persisted["saved"] != nil)
+        #expect(persisted["newest"] != nil)
+        #expect(persisted["middle"] != nil)
+        #expect(persisted["oldest"] == nil)
+        let bytes = try Data(contentsOf: storeURL).count
+        #expect(bytes <= cap)
+    }
+}
+
+private func temporaryLineagesURL() -> URL {
+    FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        .appendingPathComponent("lineages.json", isDirectory: false)
+}
+
+/// A lineage carrying `payloadBytes` in each of its two transcripts: enough
+/// to weigh kilobytes on disk, where base64 makes three bytes into four.
+private func makeLineage(key: String, updatedAt: Date, payloadBytes: Int) -> ConversationLineage {
+    let payload = Data(repeating: 0x41, count: payloadBytes)
+    let branch = BranchTranscript(
+        lineageKey: key,
+        branchKey: "\(key)-branch",
+        clientName: "Claude Code",
+        sessionScopeKey: nil,
+        vendorKey: "vendor",
+        signingDomain: .compatibleThirdParty,
+        replayPolicy: .portableOnly,
+        fullMessagesData: payload,
+        portableMessagesData: payload,
+        portableMessageHashes: [],
+        lastUpdatedAt: updatedAt
+    )
+    return ConversationLineage(
+        lineageKey: key,
+        clientName: "Claude Code",
+        branches: [branch.branchKey: branch],
+        lastUpdatedAt: updatedAt
+    )
+}
+
+/// A commit target for `lineageKey` with no prior messages, bypassing the projector.
+private func makeContext(lineageKey: String) -> PreparedBranchContext {
+    PreparedBranchContext(
+        lineageKey: lineageKey,
+        branchKey: "\(lineageKey)-branch",
+        clientName: "Claude Code",
+        vendorKey: "vendor",
+        signingDomain: .compatibleThirdParty,
+        replayPolicy: .portableOnly,
+        preparedFullMessagesData: Data("[]".utf8),
+        preparedPortableMessagesData: Data("[]".utf8),
+        preparedPortableMessageHashes: [],
+        reusedBranchHistory: false,
+        reusedPortableMessageCount: 0
+    )
+}
+
+private func makeTurn(_ text: String) throws -> PortableAssistantTurn {
+    let message = try JSONSerialization.data(
+        withJSONObject: ["role": "assistant", "content": [["type": "text", "text": text]]],
+        options: [.sortedKeys])
+    return PortableAssistantTurn(fullMessageData: message, portableMessageData: message)
+}
+
+/// A clock the test moves, so a lineage can age a week between two saves.
+private final class SettableClock: @unchecked Sendable {
+    var now: Date
+    init(_ now: Date) { self.now = now }
 }
 
 private func makeBroker() -> SessionLineageBroker {

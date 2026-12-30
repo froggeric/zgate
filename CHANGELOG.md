@@ -4,6 +4,42 @@ User-facing changes to ZGate. Dates below are authoring dates. Version
 numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 2.6, CFBundleVersion 4).
 
+## 2.17 (0)
+
+### 2026-12-30 — speed per model over 90 days, one row per model, and disk hygiene
+
+- **A relaunch on the same day keeps its cache reads.** After a relaunch the
+  Statistics tab restarted "Cache" at zero and showed the morning's re-read
+  context as new input: a day's file was restored without its cache-read count.
+- **The Statistics tab shows each model's speed, over today, the last 7 days or
+  the last 90 days.** A switch at the top picks the period, and four columns
+  follow the tokens: **TTFT**, the mean time to the first generated content;
+  **Prefill**, **Decode** and **Gen** in tokens per second. Every speed is all
+  tokens of the period over all seconds of the same requests, so the many small
+  side calls (titles, classifiers) cannot rule it. "First generated content" is
+  the first text, thinking or tool-call argument, not the first byte: a local
+  engine opens its stream before it processes the prompt. For a local model the
+  Prefill and Decode figures are the engine's own, which leave the prompt's
+  processing where it belongs. Day files stay for 90 days and are then removed,
+  and a day's file is now about 300 bytes per model at most.
+- **The request log's `ttft` and `tok/s` follow the same rule.** `ttft` counts to
+  the first generated content and `tok/s` from there; for a local request that
+  carried the engine's timings, `tok/s` is the engine's own rate. Both rise for
+  local requests, whose prompt processing used to sit inside the measured
+  window.
+- **The Statistics tab lists a model once.** A model served through two vendor
+  entries — GLM-5.4 through the relay and through the fallback — used to appear
+  twice, indistinguishably. It is one row now, summing every entry that served
+  it; when more than one did, their names sit under the model. The
+  `source → target` label follows the model.
+- **Two leftovers no longer stay on the disk.** Staged app copies in `updates/`
+  — 198 MB here, from two old versions — are removed at each launch, leftover
+  downloads included; a launch never removes the copy it runs from itself, and
+  leaves alone a symbolic link standing in the folder's place.
+  Conversation transcripts in `lineages.json` — 12.9 MB here, 25 days
+  untouched — are dropped a week after their last write, and above 16 MB the
+  oldest go first.
+
 ## 2.16 (2)
 
 ### 2026-12-30 — profile rows show that they open, and a Splash update removes the old install

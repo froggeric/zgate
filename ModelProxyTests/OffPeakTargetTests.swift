@@ -440,10 +440,14 @@ struct OffPeakTargetTests {
 
     private static let frameStart =
         "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":100}}}\n\n"
+    /// The Anthropic wire shape of a delta: `delta` is an object that names its type.
     private static let frameDelta =
-        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":\"héllo\"}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"héllo\"}}\n\n"
     private static let frameUsage =
         "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":7}}\n\n"
+    /// The last event of an engine (Splash 1.9.3-m1's shape): usage, then `timings`.
+    private static let frameUsageWithTimings =
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":7},\"timings\":{\"prompt_n\":3202,\"prompt_ms\":996.5,\"prompt_per_second\":3214.3,\"predicted_n\":7,\"predicted_ms\":1500.0,\"predicted_per_second\":30.5,\"cache_n\":0}}\n\n"
     private static let frameStop = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
     private static var sseFrames: String { frameStart + frameDelta + frameUsage + frameStop }
 
@@ -908,8 +912,11 @@ struct OffPeakTargetTests {
     /// Today's on-disk token-stats snapshot, or nil when not (yet) written
     /// (the add rides a fire-and-forget MainActor task, the persist a
     /// detached background write — poll for it).
-    private static func todayStatsSnapshot() -> DailyTokenSnapshot? {
-        let url = AppPaths.appSupport
+    /// `directory` is the installed app's folder unless a test brings its own: the
+    /// installed app and other tests write that one, and a row read there can be
+    /// gone by the next poll.
+    private static func todayStatsSnapshot(in directory: URL = AppPaths.appSupport) -> DailyTokenSnapshot? {
+        let url = directory
             .appendingPathComponent("token-stats-\(statsDayFormatter.string(from: Date())).json")
         guard let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(DailyTokenSnapshot.self, from: data)
@@ -943,7 +950,10 @@ struct OffPeakTargetTests {
             }
         }
 
-        let tokenStatsStore = await MainActor.run { TokenStatsStore() }
+        // This test's own folder: what it reads is what it wrote.
+        let statsDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zgate-offpeak-usage-\(UUID().uuidString)", isDirectory: true)
+        let tokenStatsStore = await MainActor.run { TokenStatsStore(storageDirectory: statsDirectory) }
         let vendorID = UUID()
         let channel = EmbeddedChannel()
         let state = await OffPeakTarget.serve(
@@ -962,19 +972,19 @@ struct OffPeakTargetTests {
 
         // One row for the serving vendor under the CANONICAL model.
         let appeared = await waitUntil {
-            Self.todayStatsSnapshot()?.usageByVendorAndModel[vendorID.uuidString]?["GLM-5.3"]
+            Self.todayStatsSnapshot(in: statsDirectory)?.usageByVendorAndModel[vendorID.uuidString]?["GLM-5.3"]
                 != nil
         }
         #expect(appeared)
         let record = try #require(
-            Self.todayStatsSnapshot()?.usageByVendorAndModel[vendorID.uuidString]?["GLM-5.3"])
+            Self.todayStatsSnapshot(in: statsDirectory)?.usageByVendorAndModel[vendorID.uuidString]?["GLM-5.3"])
         #expect(record.inputTokens > 0)
         #expect(record.outputTokens > 0)
 
         // Source-model attribution (mapped-route convention): the RAW
         // request model, not the canonical wire model.
         let sourceRecord = try #require(
-            Self.todayStatsSnapshot()?.sourceModelUsage["zai/GLM-5.3[1m]"])
+            Self.todayStatsSnapshot(in: statsDirectory)?.sourceModelUsage["zai/GLM-5.3[1m]"])
         #expect(sourceRecord.inputTokens > 0)
         #expect(sourceRecord.outputTokens > 0)
     }
@@ -1042,9 +1052,10 @@ struct OffPeakTargetTests {
     }
 
     /// The traffic row a served request appends (wave-2 polish, 2026-11-21):
-    /// the off-peak label (not the legacy misleading "pass"), a TTFT from
-    /// the first data chunk, and the input-token size — so a queued or
-    /// served off-peak request reads unambiguously in the popover.
+    /// the off-peak label (not the legacy misleading "pass"), a TTFT counted to
+    /// the first generated content — the queue/serve wait precedes it — and the
+    /// input-token size, so a queued or served off-peak request reads
+    /// unambiguously in the popover.
     @Test("served request's traffic row carries off-peak label, ttft, and input size")
     func asyncServeTrafficRow() async throws {
         let stub = OffPeakStubServer()
@@ -1090,9 +1101,128 @@ struct OffPeakTargetTests {
         // table to the current wire name.
         #expect(entry.routeDisplayLabel == "GLM-5.3 · off-peak")
         #expect(entry.httpStatus == 200)
-        #expect(entry.ttft != nil)  // first data chunk — the queue/serve wait precedes it
+        #expect(entry.ttft != nil)  // the first generated content
         let input = try #require(entry.inputTokens)
         #expect(input > 0)
+    }
+
+    /// Spec §3.1 and §6: a served stream that shows no content has no ttft and no
+    /// speed, and the request still counts for Gen on the vendor's line.
+    @Test("a served stream without content has no ttft and still counts for Gen")
+    func asyncServeWithoutContent() async throws {
+        let stub = OffPeakStubServer()
+        let port = try await stub.start()
+        defer { Task { await stub.shutdown() } }
+        let httpClient = makeHTTPClient()
+        defer { Task { try? await httpClient.shutdown() } }
+        let frames = Self.frameStart + Self.frameUsage + Self.frameStop
+        stub.respond = { request in
+            switch request.path {
+            case "/api/v1/off-peak/ticket/availability":
+                return .envelope(Self.availabilityTrue)
+            case "/api/v1/off-peak/ticket":
+                return .envelope(Self.takeTicket(id: "tkt-row", state: "ready"))
+            case OffPeakTarget.dataPlanePath:
+                return Script(
+                    status: 200,
+                    headers: ["content-type": "text/event-stream"],
+                    chunks: [Data(frames.utf8)])
+            default:
+                return Script(status: 404, chunks: [Data(#"{"code":404}"#.utf8)])
+            }
+        }
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zgate-offpeak-stats-\(UUID().uuidString)", isDirectory: true)
+        let trafficLog = await MainActor.run { TrafficLog() }
+        let store = await MainActor.run { TokenStatsStore(storageDirectory: directory) }
+        let vendor = UUID()
+        let channel = EmbeddedChannel()
+        let state = await OffPeakTarget.serve(
+            head: asyncMessagesHead(),
+            body: bodyBuffer(Self.requestBody(model: "zai/GLM-5.3[1m]")),
+            channel: channel,
+            context: makeContext(
+                config: enabledConfig(origin: "http://127.0.0.1:\(port)"),
+                httpClient: httpClient),
+            targetModel: "glm-4.7",
+            trafficLog: trafficLog,
+            tokenStatsStore: store,
+            vendorID: vendor,
+            requestID: "t-row-none")
+        #expect(state == .done)
+
+        let last = await MainActor.run { trafficLog.entries.last }
+        let entry = try #require(last)
+        #expect(entry.outputTokens == 7)
+        #expect(entry.ttft == nil)
+        #expect(entry.tokensPerSecondDisplayText == "—")
+        let rows = await MainActor.run { store.linesByVendor }
+        let figures = try #require(rows.first { $0.vendorID == vendor }).record.timing
+        #expect(figures.timedRequests == 0)
+        #expect(figures.genOutputTokens == 7)
+        #expect(figures.genSeconds > 0)
+    }
+
+    /// Spec §2: the engine's figures are for local rows. An off-peak answer is a
+    /// vendor's, and a `timings` object in its stream — a vendor that fronts an engine
+    /// may pass one through — is not read: the row keeps the proxy's own figures.
+    @Test("the engine's timings in a vendor's stream are not read")
+    func asyncServeIgnoresTheEnginesTimings() async throws {
+        let stub = OffPeakStubServer()
+        let port = try await stub.start()
+        defer { Task { await stub.shutdown() } }
+        let httpClient = makeHTTPClient()
+        defer { Task { try? await httpClient.shutdown() } }
+        let frames = Self.frameStart + Self.frameDelta + Self.frameUsageWithTimings + Self.frameStop
+        stub.respond = { request in
+            switch request.path {
+            case "/api/v1/off-peak/ticket/availability":
+                return .envelope(Self.availabilityTrue)
+            case "/api/v1/off-peak/ticket":
+                return .envelope(Self.takeTicket(id: "tkt-row-engine", state: "ready"))
+            case OffPeakTarget.dataPlanePath:
+                return Script(
+                    status: 200,
+                    headers: ["content-type": "text/event-stream"],
+                    chunks: [Data(frames.utf8)])
+            default:
+                return Script(status: 404, chunks: [Data(#"{"code":404}"#.utf8)])
+            }
+        }
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zgate-offpeak-stats-\(UUID().uuidString)", isDirectory: true)
+        let trafficLog = await MainActor.run { TrafficLog() }
+        let store = await MainActor.run { TokenStatsStore(storageDirectory: directory) }
+        let vendor = UUID()
+        let channel = EmbeddedChannel()
+        let state = await OffPeakTarget.serve(
+            head: asyncMessagesHead(),
+            body: bodyBuffer(Self.requestBody(model: "zai/GLM-5.3[1m]")),
+            channel: channel,
+            context: makeContext(
+                config: enabledConfig(origin: "http://127.0.0.1:\(port)"),
+                httpClient: httpClient),
+            targetModel: "glm-4.7",
+            trafficLog: trafficLog,
+            tokenStatsStore: store,
+            vendorID: vendor,
+            requestID: "t-row-engine")
+        #expect(state == .done)
+
+        let last = await MainActor.run { trafficLog.entries.last }
+        let entry = try #require(last)
+        #expect(entry.outputTokens == 7)
+        #expect(entry.engineTokensPerSecond == nil)
+        let rows = await MainActor.run { store.linesByVendor }
+        let figures = try #require(rows.first { $0.vendorID == vendor }).record.timing
+        #expect(figures.timedRequests == 1)
+        #expect(figures.engineDecodeMs == 0)
+        #expect(figures.enginePrefillTokens == 0)
+        #expect(figures.enginePrefillMs == 0)
+        #expect(figures.prefillTokensPerSecond == nil)
+        #expect(figures.decodeTokensPerSecond != 30.5)
     }
 
     // MARK: - Orchestrator: availability wait + keepalives + happy stream
