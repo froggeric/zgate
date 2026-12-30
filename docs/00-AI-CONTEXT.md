@@ -167,10 +167,19 @@ Glimmer 1.5 30B, **Mistral 5 Nano 95B A7B** (`local/mistral-5-nano`,
 Splash `>= 1.9.3`), runs text only under 96 GB and has `tierOutranksVision`.
 Spec: `docs/specs/2026-12-29-preset-context-steps-design.md`; feature notes:
 `docs/05-features/2026-12-15-splash-kv-cache-context.md`.
+
+Four de-censored variants follow in `SplashPreset.catalog`, one per model
+(`local/<id>-uncensored`, `ModelProxy/Models/SplashUncensoredPresets.swift`):
+each with the quants its publisher ships from 4-bit up, every file read at a
+pinned revision, the stock vision and draft files serving three of them. They
+are never on a default route. A preset without `UD-*` tiers is advised on all
+its own tiers. Spec: `docs/specs/2026-12-30-uncensored-variants-design.md`.
+
 The local model behind `local`, the popover's model menu and the swap window: `docs/05-features/2026-12-26-local-model-binding.md`.
 
 **Key Files:**
 - `ModelProxy/Models/SplashPreset.swift` - preset catalog, HF file manifests, path & missing-file resolution
+- `ModelProxy/Models/SplashUncensoredPresets.swift` - the four de-censored variants
 - `ModelProxy/Services/SplashVRAMAdvisor.swift` - VRAM/Engram budget calculator, recommender, chip/version gates
 - `ModelProxy/Services/SplashModelDownloader.swift` - resumable HF downloader with LFS SHA-256 verification
 - `ModelProxy/Services/WiredLimitService.swift` - `iogpu.wired_limit_mb` sysctl + LaunchDaemon persistence

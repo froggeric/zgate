@@ -16,6 +16,14 @@ Implements `docs/specs/2026-12-04-splash-presets-downloads-vram-design.md` (2026
 | macOS GPU Wired Memory Limit (`iogpu.wired_limit_mb`) tool | Splash tab → VRAM & Memory | Displays physical RAM, current kernel `iogpu.wired_limit_mb` (0 = ~75% macOS default), and LaunchDaemon persistence status (`/Library/LaunchDaemons/local.zgate.mac.wired-limit.plist` plus read-detection of `/Library/LaunchDaemons/sysctl.plist`). Offers recommended `(TotalGB - ReserveGB) * 1024` MB calculator (default 8 GB OS reserve, floor 6 GB), **Apply Until Reboot**, **Apply & Persist Across Reboots** (writes XML plist + loads daemon + sets `sysctl -w` immediately), **Reset to macOS Default**, and **Copy CLI Commands**, gated by an explicit "use at your own risk" confirmation |
 | Fresh-install seed | No existing `config.json` (`splash == nil`) | Seeds the hardware-recommended Qwen 3.8 27B preset (`local/qwen3.8-27b`) with no hardcoded `/Volumes/ssd/…` paths (`keepRunning: false` until files exist). Existing `config.json` installs keep their configured profiles untouched; switching the active profile keeps `ClaudeSetupLocalRule` (`local`) synced when already seeded |
 
+Four de-censored variants (2026-12-30) follow the stock models in the catalog,
+one per model, listed for everyone and never on a default route. Each offers
+only the quants its publisher ships, from 4-bit up, and every file is read at
+a pinned revision. Architecture, KV, context steps and drafts are the stock
+preset's. A preset without `UD-*` tiers is advised on all its own tiers.
+Boundary: a build without these presets that opens a profile bound to one
+shows the sheet's fallback preset (Qwen 3.8).
+
 ## Key Files
 
 | File | Responsibility |
@@ -42,3 +50,4 @@ Implements `docs/specs/2026-12-04-splash-presets-downloads-vram-design.md` (2026
 | 2026-12-15 | Eight-bit cap and warning removed; the flat KV headroom became a computed KV cache term with a per-model format; the preset window is served and written. See `2026-12-15-splash-kv-cache-context.md` |
 | 2026-12-25 | Muse Glimmer 1.5 30B preset: eight-tier unsloth UD ladder, Meta INT4 assistant draft, new KV format `q4_gs32_zpf16` (`SplashKVFormat`/`SplashKVChoice`); KV bytes/token `/status`-calibrated the same day — 13,312 BF16 (engine-exact) / 6,864 INT8 / 4,160 4-bit — and a 64 MiB fit tolerance on the reserve ceiling so a weight tier is not dropped over a rounding-sized overshoot. The readiness deadline in `SplashManager` became silence-based (every engine output line slides it; a hung engine still dies in 120 s), so Muse's ~6-minute Neural Engine first start survives; `logLineCount:` is the test seam |
 | 2026-12-29 | Mistral 5 Nano 95B A7B preset: six-tier Unsloth ladder `UD-IQ2_XXS` → `UD-Q8_K_XL`, tlwu's DFlash 2 draft, native FP8 KV (INT8 only); Vision gives way before the tier on this model only. See `2026-12-29-preset-context-steps-design.md` |
+| 2026-12-30 | Four de-censored variants join the catalog after the stock models, one per model, each file at a pinned revision; a preset without `UD-*` tiers is advised on all its own tiers. Spec: `docs/specs/2026-12-30-uncensored-variants-design.md`. |
