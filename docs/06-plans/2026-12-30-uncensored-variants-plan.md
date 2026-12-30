@@ -583,7 +583,7 @@
 - [ ] The feature page and the changelog each have one entry dated 2026-12-30
 - [ ] No other line changes: `git diff --stat` lists the three files only
 
-**Verify:** `git diff --stat` → the three files; `grep -n "Uncensored" docs/00-AI-CONTEXT.md CHANGELOG.md docs/05-features/2026-12-04-splash-model-presets-downloads-vram.md` → at least three lines
+**Verify:** `git diff --stat` → the three files; `grep -nic "uncensored" docs/00-AI-CONTEXT.md CHANGELOG.md docs/05-features/2026-12-04-splash-model-presets-downloads-vram.md` → `3`, `2` and `1` (case-insensitive, as Task 4 ran it on 2026-12-31; a case-sensitive grep finds two lines)
 
 **Steps:**
 
