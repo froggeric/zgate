@@ -1195,4 +1195,19 @@ import Testing
         #expect(bf16.map(\.fits) == [true, true, false])
         #expect(bf16.map(\.fittingQuant) == [nil, nil, "UD-Q5_K_XL"])
     }
+
+    /// A pinned revision rides in the URL; a file without one follows `main`.
+    @Test func presetFileResolvesAtItsPinnedRevision() {
+        let pinned = SplashPresetFile(
+            repo: "org/repo", remotePath: "a/b.gguf", localRelativePath: "a/b.gguf",
+            sizeBytes: 1, sha256: String(repeating: "0", count: 64), revision: "abc123")
+        #expect(pinned.id == "org/repo:a/b.gguf")
+        #expect(pinned.downloadURL.absoluteString
+            == "https://huggingface.co/org/repo/resolve/abc123/a/b.gguf?download=true")
+        let loose = SplashPresetFile(
+            repo: "org/repo", remotePath: "a/b.gguf", localRelativePath: "a/b.gguf",
+            sizeBytes: 1, sha256: nil)
+        #expect(loose.downloadURL.absoluteString
+            == "https://huggingface.co/org/repo/resolve/main/a/b.gguf?download=true")
+    }
 }

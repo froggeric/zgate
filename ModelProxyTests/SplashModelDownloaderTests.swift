@@ -224,4 +224,32 @@ import Testing
             Issue.record("Expected insufficient disk space failure, got \(downloader.state)")
         }
     }
+
+    /// A pinned file is immutable: `main`'s live tree says nothing about it, so
+    /// the refresh leaves its catalog size, SHA-256 and revision alone. A loose
+    /// file still takes the live values.
+    @Test func refreshLeavesAPinnedFileOnItsPin() async {
+        let liveSHA = String(repeating: "c", count: 64)
+        let tree = """
+        [{"type":"file","path":"a/b.gguf","size":20,"lfs":{"oid":"\(liveSHA)","size":20}}]
+        """
+        let deps = SplashModelDownloader.Deps(
+            fetchTreeJSON: { _ in Data(tree.utf8) },
+            openStream: { _ in throw URLError(.cancelled) },
+            availableVolumeBytes: { _ in 1_000_000_000 },
+            now: { Date() })
+        let pinned = SplashPresetFile(
+            repo: "org/repo", remotePath: "a/b.gguf", localRelativePath: "a/b.gguf",
+            sizeBytes: 10, sha256: String(repeating: "a", count: 64), revision: "abc123")
+        let loose = SplashPresetFile(
+            repo: "org/repo", remotePath: "a/b.gguf", localRelativePath: "loose/a/b.gguf",
+            sizeBytes: 10, sha256: String(repeating: "b", count: 64))
+
+        let refreshed = await SplashModelDownloader.refreshMetadataIfAvailable(files: [pinned, loose], deps: deps)
+
+        #expect(refreshed[0] == pinned)
+        #expect(refreshed[1].sizeBytes == 20 && refreshed[1].sha256 == liveSHA && refreshed[1].revision == nil)
+        #expect(refreshed[1].downloadURL.absoluteString
+            == "https://huggingface.co/org/repo/resolve/main/a/b.gguf?download=true")
+    }
 }

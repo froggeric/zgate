@@ -249,6 +249,8 @@ nonisolated struct SplashPresetFile: Equatable, Sendable, Identifiable {
     let sizeBytes: Int64
     /// Lowercase 64-hex SHA-256 for LFS blobs; nil for small non-LFS metadata (`config.json`).
     let sha256: String?
+    /// Commit the file is read from; nil follows branch `main`.
+    var revision: String? = nil
 
     var id: String { "\(repo):\(remotePath)" }
 
@@ -257,7 +259,7 @@ nonisolated struct SplashPresetFile: Equatable, Sendable, Identifiable {
             .split(separator: "/", omittingEmptySubsequences: false)
             .map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }
             .joined(separator: "/")
-        return URL(string: "https://huggingface.co/\(repo)/resolve/main/\(encodedPath)?download=true")!
+        return URL(string: "https://huggingface.co/\(repo)/resolve/\(revision ?? "main")/\(encodedPath)?download=true")!
     }
 
     func destinationURL(presetRoot: URL) -> URL {
