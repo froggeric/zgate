@@ -42,6 +42,15 @@ without `flash` classifies as the main model's class. Existing installs
 whose three rows still match the untouched previous layout are moved once
 at launch; a row that was edited in any way is left alone.
 
+**v2.16.2 profile rows show that they open; a Splash update removes the old install (2026-12-30):**
+In Settings → Splash a profile row lights up under the pointer, the pointer
+changes over it, and a sliders icon sits at its right end; a click opens the
+row's settings, as before. After a Splash update only the installed version
+stays in `~/Library/Application Support/Splash-M1`: the updater kept the
+version before it for rollback, which left the size of one install behind. A
+build that fails the `--version` check after its install leaves the versions
+it found in place.
+
 **v2.16.1 the max context is a 100K step, and Mistral 5 Nano joins the presets (2026-12-29):**
 Every preset's window is a ladder of 100K steps, from 100K to the model's
 window, with a **Max context** menu in Settings → Splash. The recommendation
