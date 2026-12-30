@@ -188,6 +188,26 @@ doc: `docs/05-features/2026-12-26-local-model-binding.md`.
 - `ModelProxy/Views/SplashTabView.swift` - `SplashTabModel.select`; `ModelProxy/Views/StatusPopoverModels.swift` - `LocalModelMenu`; `ModelProxy/Views/StatusPopover.swift` - the menu
 - `ModelProxy/Services/SplashManager.swift` - `isSwapping`, the swap flag; `ModelProxy/Proxy/LocalTarget.swift`, `ProxyForwarder.swift`, `RouterExtensions.swift` - the swap window
 
+### Statistics per model and disk hygiene (2026-12-30)
+
+Settings → Statistics lists a model once, whatever vendor entries served it,
+and shows for Today, the last 7 days or the last 90 days its TTFT and its
+Prefill, Decode and Gen speeds — all tokens over all seconds, so the many
+small side calls cannot rule it. Time starts at the first generated content,
+not the first byte; a local row's Prefill and Decode are the engine's own
+figures, read from the `timings` of its last `message_delta`, and they reach
+a row only when the target that served is local. Day files stay 90 days. At
+each launch ZGate empties `updates/` and drops lineages older than 7 days
+(above 16 MB, the oldest first). Feature doc:
+`docs/05-features/2026-12-30-model-statistics-disk-hygiene.md`.
+
+**Key Files:**
+- `ModelProxy/Views/StatisticsTabView.swift` - the period switch, one row per model, the four columns
+- `ModelProxy/Models/TokenStats.swift` - `GenerationTimingTotals`: the ten counters and the speeds derived from them
+- `ModelProxy/Services/TokenStatsStore.swift`, `TokenStatsDayFiles.swift` - the last 90 days, one ordered writer, the pruning of old day files
+- `ModelProxy/Proxy/ResponseEventScanner.swift`, `ProxyForwarder.swift`, `LocalTarget.swift` - what one request adds
+- `ModelProxy/Services/AppUpdateService.swift` (`emptyStagingFolder`), `SessionLineageBroker.swift` - the two disk rules
+
 ## Tech Stack
 
 macOS 15.7+ (Sequoia) minimum, Swift 6, SwiftUI, SwiftNIO (proxy server),
@@ -205,6 +225,7 @@ Keychain; no SwiftData / Core Data).
 | Config models | `ModelProxy/Models/` |
 | Views | `ModelProxy/Views/` |
 | Claude Code settings configurator | `ModelProxy/Services/ClaudeSetup.swift` |
+| Statistics and their day files | `ModelProxy/Views/StatisticsTabView.swift`, `ModelProxy/Services/TokenStatsStore.swift` |
 
 ## Document Index
 

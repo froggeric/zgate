@@ -4,7 +4,7 @@ User-facing changes to ZGate. Dates below are authoring dates. Version
 numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 2.6, CFBundleVersion 4).
 
-## 2.16 (2)
+## Unreleased
 
 ### 2026-12-30 — speed per model over 90 days, one row per model, and disk hygiene
 
@@ -40,7 +40,7 @@ numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
   untouched — are dropped a week after their last write, and above 16 MB the
   oldest go first.
 
-## Unreleased
+## 2.16 (2)
 
 ### 2026-12-30 — profile rows show that they open, and a Splash update removes the old install
 

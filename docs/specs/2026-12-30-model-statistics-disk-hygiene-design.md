@@ -1,6 +1,6 @@
 # Statistics: each model's speed over 90 days, and disk hygiene — design
 
-Status: proposed 2026-12-30 and approved by the owner the same day, §6 included. Branch `feat/model-statistics-disk-hygiene`, off `24dc790` (main after 2.16.1). It ships after 2.16.2.
+Status: proposed 2026-12-30 and approved by the owner the same day, §6 included. Branch `feat/model-statistics-disk-hygiene`, off `24dc790` (main after 2.16.1). Built there the same day and released in 2.17 (0), after 2.16.2. What shipped is described in `docs/05-features/2026-12-30-model-statistics-disk-hygiene.md`.
 Supersedes nothing.
 
 ## 1. Goal
