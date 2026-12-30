@@ -97,6 +97,29 @@ import Testing
         #expect(result.warnings.isEmpty, "a sign-in is present and nothing switches compaction off")
     }
 
+    @Test func aCapLeftByASmallerLocalModelIsProposedForTheLoadedOne() throws {
+        // 2026-12-30: the file after an apply for a 262,144 model, with a 500,000 model loaded.
+        let text = #"""
+        {
+          "env": {
+            "ANTHROPIC_BASE_URL": "http://127.0.0.1:8787",
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "262144"
+          },
+          "modelSettings": {
+            "local": {"autoCompactWindow": 262144}
+          }
+        }
+        """#
+        var loaded = Self.recommended
+        loaded.windows["local"] = .init(tokens: 500_000, source: .splash)
+        let document = try JSONText(parsing: text).root
+        let result = ClaudeSetupReviewer.review(document: document, readError: nil,
+                                                recommendation: loaded, targets: Self.targets)
+        let cap = try #require(result.rows.first { $0.id == "env.CLAUDE_CODE_MAX_CONTEXT_TOKENS" })
+        // Not "kept (yours)": ZGate wrote the cap for the earlier model.
+        #expect(cap.current == "262144" && cap.recommended == "500000" && cap.differs)
+    }
+
     @Test func eachIDShowsItsWindowAndWhereCompactionRuns() throws {
         let result = try review("{}")
         #expect(result.ids.map(\.modelID) == ["opus[1m]", "sonnet[1m]", "haiku[1m]", "local"])
