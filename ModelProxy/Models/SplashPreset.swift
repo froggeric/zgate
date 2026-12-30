@@ -329,7 +329,11 @@ nonisolated struct SplashPreset: Equatable, Sendable, Identifiable {
     let dflash2RuntimeBytes: Int64
     let mtpSummary: String
 
-    static let catalog: [SplashPreset] = [.qwen38_27B, .qwen4_35B_A3B, .museGlimmer_15_30B, .mistral5Nano]
+    static let catalog: [SplashPreset] = [
+        .qwen38_27B, .qwen4_35B_A3B, .museGlimmer_15_30B, .mistral5Nano,
+        .qwen38_27B_Uncensored, .qwen4_35B_A3B_Uncensored,
+        .museGlimmer_15_30B_Uncensored, .mistral5Nano_Uncensored,
+    ]
 
     static func find(id: String) -> SplashPreset? {
         catalog.first { $0.id == id }
