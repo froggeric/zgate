@@ -6,12 +6,17 @@ numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 
 ## Unreleased
 
-### 2026-12-30 — profile rows show that they open
+### 2026-12-30 — profile rows show that they open, and a Splash update removes the old install
 
 - **Profile rows in Settings → Splash show that they open.** A row now lights
   up under the pointer, the pointer changes over it, and a sliders icon sits
   at its right end. A click opens the row's settings, as before; the row did
   not look clickable.
+- **A Splash update removes the old installation.** After an update only the
+  installed version stays in `~/Library/Application Support/Splash-M1`. The
+  updater kept the version before it for rollback, which left the size of one
+  install behind. A build that fails the `--version` check after its install
+  leaves the versions it found in place.
 
 ## 2.16 (1)
 

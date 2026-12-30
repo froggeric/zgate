@@ -152,8 +152,8 @@ import Testing
         #expect(shim.contains("PYTHONDONTWRITEBYTECODE=1"))
     }
 
-    @Test func pruneKeepsCurrentAndOnePrevious() async throws {
-        let h = try makeHarness()
+    /// Two older version dirs, each holding a file, and `current` → the newer.
+    private func seedPreviousVersions(_ h: Harness) throws {
         let fm = FileManager.default
         for old in ["1.5.0-m1", "1.6.0-m1"] {
             let d = h.root.appendingPathComponent(old, isDirectory: true)
@@ -163,12 +163,34 @@ import Testing
         // Existing current → exercises the replace-the-symlink swap path.
         try fm.createSymbolicLink(atPath: h.root.appendingPathComponent("current").path,
                                   withDestinationPath: "1.6.0-m1")
+    }
+
+    @Test func installRemovesEveryOtherVersion() async throws {
+        let h = try makeHarness()
+        try seedPreviousVersions(h)
+        let fm = FileManager.default
         let tag = try await h.installer()
             .install(release: release(tag: "1.6.1-m1.1"), installRoot: h.root, binDir: h.binDir)
         #expect(tag == "1.6.1-m1.1")
+        // Only the installed version stays: an update leaves no old install behind.
         #expect(!fm.fileExists(atPath: h.root.appendingPathComponent("1.5.0-m1").path))
-        #expect(fm.fileExists(atPath: h.root.appendingPathComponent("1.6.0-m1/hello.txt").path))
+        #expect(!fm.fileExists(atPath: h.root.appendingPathComponent("1.6.0-m1").path))
+        #expect(fm.fileExists(atPath: h.root.appendingPathComponent("1.6.1-m1.1/hello.txt").path))
         #expect(try fm.destinationOfSymbolicLink(
             atPath: h.root.appendingPathComponent("current").path) == "1.6.1-m1.1")
+    }
+
+    @Test func failedVersionCheckKeepsThePreviousVersions() async throws {
+        // The tarball's stub answers another version: a build that fails `--version`.
+        let h = try makeHarness(tag: "9.9.9-m1")
+        try seedPreviousVersions(h)
+        let fm = FileManager.default
+        await #expect(throws: SplashTarballInstaller.InstallError.verifyFailed("1.6.1-m1.1")) {
+            _ = try await h.installer()
+                .install(release: release(tag: "1.6.1-m1.1"), installRoot: h.root, binDir: h.binDir)
+        }
+        // Nothing is removed before the check passes.
+        #expect(fm.fileExists(atPath: h.root.appendingPathComponent("1.5.0-m1/hello.txt").path))
+        #expect(fm.fileExists(atPath: h.root.appendingPathComponent("1.6.0-m1/hello.txt").path))
     }
 }

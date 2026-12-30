@@ -945,7 +945,7 @@ nonisolated extension SplashPreset {
     private static let nanoDraftRepo = "tlwu/NemoChonk-Nano-95B-A7B-DFlash2"
 
     /// Mistral 5 Nano (family NemoChonk-Nano-95B-A7B) — Splash 1.9.3
-    /// (2026-12-28); the -m1 fork's port has no release yet. Manifest from
+    /// (2026-12-28); the -m1 fork's port shipped as 1.9.3-m1. Manifest from
     /// the Hub's LFS metadata, 2026-12-29; not re-hashed locally. KV and the
     /// vision runtime are derived, pending /status calibration (spec
     /// 2026-12-29 §4.2). Tiers: the owner ruled Unsloth for every one.

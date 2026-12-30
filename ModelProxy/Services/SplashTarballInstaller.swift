@@ -56,7 +56,8 @@ struct SplashTarballInstaller: Sendable {
     }
 
     /// Full install; returns the installed tag. Throws on any step before
-    /// touching the previous install (checksum) or after (verify).
+    /// touching the previous install (checksum) or after (verify); the other
+    /// versions go only once the new build answered `--version`.
     func install(release: SplashRelease, installRoot: URL? = nil, binDir: URL? = nil) async throws -> String {
         guard let (tar, sum) = Self.assetPair(from: release) else { throw InstallError.missingAssets }
         let tag = release.tag_name
@@ -85,12 +86,14 @@ struct SplashTarballInstaller: Sendable {
 
         swapCurrentSymlink(to: tag, under: root)
         try await ensureShim(root: root, binDir: binDir ?? Self.defaultBinDir)
-        prune(keeping: tag, plus: 1, under: root)
 
         // Sanity (spec §3.2 step 6): --version must answer the new tag.
         let shim = (binDir ?? Self.defaultBinDir).appendingPathComponent("splash-m1").path
-        if let out = await deps.capture([shim, "--version"]), out.contains(tag) { return tag }
-        throw InstallError.verifyFailed(tag)
+        guard let out = await deps.capture([shim, "--version"]), out.contains(tag) else {
+            throw InstallError.verifyFailed(tag)
+        }
+        prune(keeping: tag, under: root)
+        return tag
     }
 
     /// Atomic `current` swap (`ln -sfn` semantics): build the symlink
@@ -148,15 +151,13 @@ struct SplashTarballInstaller: Sendable {
         }
     }
 
-    /// Removes version dirs except the installed one and its `keep` newest
-    /// predecessors (install-m1.sh keeps every version; we keep the last
-    /// one for instant rollback).
-    private func prune(keeping tag: String, plus keep: Int, under root: URL) {
+    /// Removes every version dir but the installed one (install-m1.sh keeps
+    /// every version). It runs after the `--version` check, so a build that
+    /// fails it leaves the versions it found in place.
+    private func prune(keeping tag: String, under root: URL) {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: root.path) else { return }
-        let versions = names.filter { $0 != tag && !$0.hasPrefix(".") && $0 != "current" }
-            .sorted(by: >)   // lexical ≥ release ordering for this scheme
-        for name in versions.dropFirst(keep) {
+        for name in names where name != tag && !name.hasPrefix(".") && name != "current" {
             try? fm.removeItem(at: root.appendingPathComponent(name, isDirectory: true))
         }
     }
