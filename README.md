@@ -280,7 +280,9 @@ Other keys:
 **Settings → Clients → "Claude Code settings file"** writes all of it. The
 section lists each key as it is against the recommendation, shows where each
 id is routed and when it compacts, writes after a confirmation and a backup,
-and names anything in the file that would switch compaction off. Its values
+and names anything in the file that would switch compaction off. A lower
+context cap is kept as yours; one that equals the window saved for `local` was
+written by ZGate for an earlier model, and follows the model. Its values
 are the `claudeSetup` section of `config.json`. Design and measurements:
 [`docs/specs/2026-11-23-claude-settings-configurator-design.md`](docs/specs/2026-11-23-claude-settings-configurator-design.md).
 

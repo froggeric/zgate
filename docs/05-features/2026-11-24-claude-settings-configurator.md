@@ -49,6 +49,12 @@ backup. Design and measurements:
   while the file still carried `CLAUDE_CODE_MAX_CONTEXT_TOKENS=262144` keeps
   that value after the file is edited. On a bare id it compacted at 169,500
   and was blocked at 239,000. `[1m]` ids are not affected.
+- **A cap that equals the window saved for `local` is ZGate's own, and follows
+  the model.** An apply writes `CLAUDE_CODE_MAX_CONTEXT_TOKENS` and
+  `modelSettings.local.autoCompactWindow` alike. A larger local model raised
+  the window and used to leave the cap: Claude Code showed a 262k window with
+  a 500K model loaded (2026-12-30). Any other lower cap is the owner's and
+  stays.
 - **The key of an id's saved settings, and what goes on the wire, is the id
   without `[1m]`.** Claude Code strips the suffix before sending, so ZGate
   receives `opus`, `sonnet` and `haiku`. The 1M flag it adds to the request
@@ -73,3 +79,4 @@ backup. Design and measurements:
 |------|--------|
 | 2026-11-23 | Initial implementation (shipped in 2.12 (1)) |
 | 2026-11-24 | Ids carry `[1m]` when their window is 1M or more; the global cap is recommended at the local model's window instead of removed (owner's finding) |
+| 2026-12-30 | A lower cap that equals the window saved for `local` is ZGate's own and follows the model, instead of staying (owner's finding: a 262k window shown with a 500K model loaded). Not released yet |
