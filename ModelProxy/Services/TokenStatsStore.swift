@@ -125,7 +125,8 @@ final class TokenStatsStore {
                     vendorID: vendorID,
                     modelID: model,
                     input: record.inputTokens,
-                    output: record.outputTokens
+                    output: record.outputTokens,
+                    cacheRead: record.cacheReadTokens
                 )
             }
         }

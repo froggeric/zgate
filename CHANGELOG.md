@@ -6,6 +6,14 @@ numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 
 ## Unreleased
 
+### 2026-12-30 — speed per model over 90 days, one row per model, and disk hygiene
+
+- **A relaunch on the same day keeps its cache reads.** After a relaunch the
+  Statistics tab restarted "Cache" at zero and showed the morning's re-read
+  context as new input: a day's file was restored without its cache-read count.
+
+## Unreleased
+
 ### 2026-12-30 — profile rows show that they open, and a Splash update removes the old install
 
 - **Profile rows in Settings → Splash show that they open.** A row now lights
