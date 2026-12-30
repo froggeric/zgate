@@ -32,6 +32,12 @@ numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
   twice, indistinguishably. It is one row now, summing every entry that served
   it; when more than one did, their names sit under the model. The
   `source → target` label follows the model.
+- **Two leftovers no longer stay on the disk.** Staged app copies in `updates/`
+  — 198 MB here, from two old versions — are removed at each launch, leftover
+  downloads included; a launch never removes the copy it runs from itself.
+  Conversation transcripts in `lineages.json` — 12.9 MB here, 25 days
+  untouched — are dropped a week after their last write, and above 16 MB the
+  oldest go first.
 
 ## Unreleased
 

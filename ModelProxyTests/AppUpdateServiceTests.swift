@@ -284,4 +284,51 @@ import Testing
         #expect(lines[2] == staged.path)    // argv[2]: the staged app
         #expect(elapsed < 2)                // back before the 5 s sleep → not awaited
     }
+
+    // MARK: - Disk hygiene (spec §7): the staging folder is emptied at launch
+
+    /// The updater unpacks a download into `updates/<tag>/` and leaves its
+    /// `dl-<uuid>.zip` beside it, and never removes either. A launch empties
+    /// the folder — and only the folder: the app-support entries beside it stay.
+    @Test func launchEmptiesTheStagingFolder() throws {
+        let fm = FileManager.default
+        let (appSupport, updates) = try makeStagingFixture()
+        let sibling = appSupport.appendingPathComponent("lineages.json")
+        try Data("kept".utf8).write(to: sibling)
+
+        AppUpdateService.emptyStagingFolder(at: updates, runningBundle: URL(fileURLWithPath: "/Applications/ZGate.app"))
+
+        let remaining = try fm.contentsOfDirectory(atPath: updates.path)
+        #expect(remaining.isEmpty)
+        #expect(fm.fileExists(atPath: sibling.path))
+    }
+
+    /// A copy launched from inside the staging folder must not delete its own bundle.
+    @Test func launchKeepsTheStagingFolderWhenTheAppRunsFromIt() throws {
+        let fm = FileManager.default
+        let (_, updates) = try makeStagingFixture()
+
+        AppUpdateService.emptyStagingFolder(
+            at: updates,
+            runningBundle: updates.appendingPathComponent("v2.12.0/ZGate.app", isDirectory: true))
+
+        let remaining = try fm.contentsOfDirectory(atPath: updates.path)
+        #expect(Set(remaining) == ["v2.12.0", "dl-11111111-1111-1111-1111-111111111111.zip"])
+        #expect(fm.fileExists(atPath: updates.appendingPathComponent("v2.12.0/ZGate.app/Contents/Info.plist").path))
+    }
+
+    /// A temp app-support dir holding what a staging leaves behind:
+    /// `updates/v2.12.0/ZGate.app` (a stub bundle) and `updates/dl-<uuid>.zip`.
+    private func makeStagingFixture() throws -> (appSupport: URL, updates: URL) {
+        let fm = FileManager.default
+        let appSupport = fm.temporaryDirectory
+            .appendingPathComponent("zgate-sweep-\(UUID().uuidString)", isDirectory: true)
+        let updates = appSupport.appendingPathComponent("updates", isDirectory: true)
+        let contents = updates.appendingPathComponent("v2.12.0/ZGate.app/Contents", isDirectory: true)
+        try fm.createDirectory(at: contents, withIntermediateDirectories: true)
+        try Data("stub-info-plist".utf8).write(to: contents.appendingPathComponent("Info.plist"))
+        try Data("zip".utf8).write(
+            to: updates.appendingPathComponent("dl-11111111-1111-1111-1111-111111111111.zip"))
+        return (appSupport, updates)
+    }
 }

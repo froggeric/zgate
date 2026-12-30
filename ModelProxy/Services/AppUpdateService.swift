@@ -146,6 +146,35 @@ nonisolated extension AppUpdateService {
     /// ≥ 500 MB free on the app-support volume before staging (spec §3.5).
     static let minFreeBytes: Int64 = 500_000_000
 
+    /// Where `stage` unpacks a download: `…/ZGate/updates/<tag>/ZGate.app`.
+    static var stagingFolder: URL {
+        AppPaths.appSupport.appendingPathComponent("updates", isDirectory: true)
+    }
+
+    /// Empties the staging folder at each launch (spec §7). The updater unpacks
+    /// a download into `updates/<tag>/`, leaves its `dl-<uuid>.zip` beside it,
+    /// and removes neither: not after the install, not after a refused swap.
+    /// Nothing remembers a staged copy — `stage` unpacks and `swap` runs at
+    /// once — so every launch may clear the folder. Except when this app itself
+    /// runs from there (a staged copy opened by hand): it would delete its own
+    /// bundle.
+    static func emptyStagingFolder(at updates: URL, runningBundle: URL) {
+        func canonical(_ url: URL) -> String {
+            url.standardizedFileURL.resolvingSymlinksInPath().path
+        }
+        let folder = canonical(updates)
+        let running = canonical(runningBundle)
+        guard running != folder, !running.hasPrefix(folder + "/") else { return }
+        // Only the folder's own entries, as listed: never a path built from a name.
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: updates, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for entry in entries {
+            try? fm.removeItem(at: entry)
+        }
+    }
+
     /// The default runCapture: a real process, stdout+stderr combined
     /// (`codesign -dv` writes TeamIdentifier to stderr), throws on
     /// non-zero exit. (SplashTarballInstaller's detached-Process idiom.)

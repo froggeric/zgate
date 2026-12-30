@@ -5,6 +5,18 @@ protocol LineageStoring: Sendable {
     func saveLineages(_ lineages: [String: ConversationLineage]) throws
 }
 
+/// The one encoder configuration for lineages: the store writes the file with
+/// it and the broker weighs a lineage with it, so a measured weight is what
+/// the file carries.
+enum LineageCoding {
+    static func makeEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }
+}
+
 struct FileLineageStore: LineageStoring {
     let fileURL: URL
     private let encoder: JSONEncoder
@@ -12,10 +24,7 @@ struct FileLineageStore: LineageStoring {
 
     init(fileURL: URL) {
         self.fileURL = fileURL
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        self.encoder = encoder
+        self.encoder = LineageCoding.makeEncoder()
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
