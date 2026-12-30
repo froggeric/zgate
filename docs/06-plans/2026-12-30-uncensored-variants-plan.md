@@ -168,7 +168,7 @@
 
 **Files:**
 - Create: `ModelProxy/Models/SplashUncensoredPresets.swift` (the target takes new files from the folder; `project.pbxproj` names no source file)
-- Modify: `ModelProxy/Models/SplashPreset.swift:330` (the catalog)
+- Modify: `ModelProxy/Models/SplashPreset.swift:332` (the catalog)
 - Test: `ModelProxyTests/SplashPresetAndVRAMTests.swift:11`, `:227`, and a new test at the end of the suite
 
 **Acceptance Criteria:**
@@ -245,11 +245,11 @@
 
 - [ ] **Step 3: Run, expect failures** (`find(id:)` returns nil for all four): the plan's command → `✘` on the two catalog tests.
 
-- [ ] **Step 4: Create `ModelProxy/Models/SplashUncensoredPresets.swift`.** The two helpers are `nonisolated`: this module's default actor isolation is `MainActor` (`project.pbxproj`), so a file-scope function is main-actor-isolated unless marked, and a `nonisolated` static's initializer cannot call it (type-checked 2026-12-30).
+- [ ] **Step 4: Create `ModelProxy/Models/SplashUncensoredPresets.swift`.** The eight constants and the two helpers are `private static` members of the `nonisolated extension SplashPreset`, as the stock catalog's are (`SplashPreset.swift:497-498`): a file-scope `let` or `func` takes this module's `MainActor` default isolation, and the nonisolated initializers that read it warn (Task 2's review, 2026-12-31).
 
   ```swift
   import Foundation
-
+  
   // MARK: - De-censored variants (spec 2026-12-30)
   //
   // One variant per catalog model, with the quants its publisher ships from
@@ -260,50 +260,49 @@
   // preset's. So is the vision file where the build leaves the encoder
   // untouched (AtomicChat's is byte-identical to the stock one); Unbound's
   // differs, so Qwen 4's variant pins its own.
-
-  private let rvnRepo = "0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF"
-  private let rvnRevision = "ab8d7bd81d03117501e4da60cccdff4c80f0eea0"
-  private let unboundRepo = "nokeepai/Qwen4-35B-A3B-Unbound-GGUF"
-  private let unboundRevision = "3da7f9fd95397400b7971529408fd4bfa794a2a6"
-  private let atomicChatRepo = "AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF"
-  private let atomicChatRevision = "c4b679d3abdb77d18bfb3c8bab7cf8848471c458"
-  private let spellbreakRepo = "spellbreak/NemoChonk-Nano-95B-A7B-Preview-uncensored-GGUF"
-  private let spellbreakRevision = "2855cee89b20d70c65bcc7f8bc54db08f8236168"
-
-  /// A one-file tier named `<prefix><tier>.gguf` at the publisher's root.
-  nonisolated private func singleFileTier(
-      _ tier: String, repo: String, revision: String, prefix: String,
-      label: String, summary: String, bytes: Int64, sha256: String
-  ) -> SplashQuantOption {
-      let name = "\(prefix)\(tier).gguf"
-      return SplashQuantOption(
-          id: tier, label: label, summary: summary, backboneBytes: bytes, engramBytes: 0,
-          files: [SplashPresetFile(
-              repo: repo, remotePath: name, localRelativePath: name,
-              sizeBytes: bytes, sha256: sha256, revision: revision)])
-  }
-
-  /// A two-shard tier of the Unbound ladder: the backbone, then the
-  /// PLE/Engram shard, in the stock Qwen 4 layout.
-  nonisolated private func unboundTier(
-      _ tier: String, label: String, summary: String,
-      backboneBytes: Int64, backboneSHA: String, engramBytes: Int64, engramSHA: String
-  ) -> SplashQuantOption {
-      let base = "Qwen4-35B-A3B-Unbound-\(tier)"
-      func shard(_ index: String, _ bytes: Int64, _ sha256: String) -> SplashPresetFile {
-          let name = "\(tier)/\(base)-\(index)-of-00002.gguf"
-          return SplashPresetFile(
-              repo: unboundRepo, remotePath: name, localRelativePath: name,
-              sizeBytes: bytes, sha256: sha256, revision: unboundRevision)
-      }
-      return SplashQuantOption(
-          id: tier, label: label, summary: summary,
-          backboneBytes: backboneBytes, engramBytes: engramBytes,
-          files: [shard("00001", backboneBytes, backboneSHA), shard("00002", engramBytes, engramSHA)])
-  }
-
+  
   nonisolated extension SplashPreset {
-
+      private static let rvnRepo = "0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF"
+      private static let rvnRevision = "ab8d7bd81d03117501e4da60cccdff4c80f0eea0"
+      private static let unboundRepo = "nokeepai/Qwen4-35B-A3B-Unbound-GGUF"
+      private static let unboundRevision = "3da7f9fd95397400b7971529408fd4bfa794a2a6"
+      private static let atomicChatRepo = "AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF"
+      private static let atomicChatRevision = "c4b679d3abdb77d18bfb3c8bab7cf8848471c458"
+      private static let spellbreakRepo = "spellbreak/NemoChonk-Nano-95B-A7B-Preview-uncensored-GGUF"
+      private static let spellbreakRevision = "2855cee89b20d70c65bcc7f8bc54db08f8236168"
+  
+      /// A one-file tier named `<prefix><tier>.gguf` at the publisher's root.
+      private static func singleFileTier(
+          _ tier: String, repo: String, revision: String, prefix: String,
+          label: String, summary: String, bytes: Int64, sha256: String
+      ) -> SplashQuantOption {
+          let name = "\(prefix)\(tier).gguf"
+          return SplashQuantOption(
+              id: tier, label: label, summary: summary, backboneBytes: bytes, engramBytes: 0,
+              files: [SplashPresetFile(
+                  repo: repo, remotePath: name, localRelativePath: name,
+                  sizeBytes: bytes, sha256: sha256, revision: revision)])
+      }
+  
+      /// A two-shard tier of the Unbound ladder: the backbone, then the
+      /// PLE/Engram shard, in the stock Qwen 4 layout.
+      private static func unboundTier(
+          _ tier: String, label: String, summary: String,
+          backboneBytes: Int64, backboneSHA: String, engramBytes: Int64, engramSHA: String
+      ) -> SplashQuantOption {
+          let base = "Qwen4-35B-A3B-Unbound-\(tier)"
+          func shard(_ index: String, _ bytes: Int64, _ sha256: String) -> SplashPresetFile {
+              let name = "\(tier)/\(base)-\(index)-of-00002.gguf"
+              return SplashPresetFile(
+                  repo: unboundRepo, remotePath: name, localRelativePath: name,
+                  sizeBytes: bytes, sha256: sha256, revision: unboundRevision)
+          }
+          return SplashQuantOption(
+              id: tier, label: label, summary: summary,
+              backboneBytes: backboneBytes, engramBytes: engramBytes,
+              files: [shard("00001", backboneBytes, backboneSHA), shard("00002", engramBytes, engramSHA)])
+      }
+  
       /// Qwen 3.8 27B with its refusal training removed by 0bserverx ("RVN":
       /// Heretic with Arbitrary-Rank Ablation). The plain files: the `-mtp`
       /// twins add Qwen's MTP layer, which Splash does not load.
@@ -340,7 +339,7 @@
           dflash2RelativeDir: SplashPreset.qwen38_27B.dflash2RelativeDir,
           dflash2RuntimeBytes: SplashPreset.qwen38_27B.dflash2RuntimeBytes,
           mtpSummary: SplashPreset.qwen38_27B.mtpSummary)
-
+  
       /// Qwen 4 35B-A3B without its refusal training (nokeepai "Unbound" 2.0,
       /// a closed method). Two shards a tier, as in the stock layout: the
       /// backbone, then the PLE/Engram shard that Q6_K and Q8_0 share.
@@ -389,7 +388,7 @@
           dflash2RelativeDir: SplashPreset.qwen4_35B_A3B.dflash2RelativeDir,
           dflash2RuntimeBytes: SplashPreset.qwen4_35B_A3B.dflash2RuntimeBytes,
           mtpSummary: SplashPreset.qwen4_35B_A3B.mtpSummary)
-
+  
       /// Muse Glimmer 1.5 30B without its refusal training (AtomicChat: a
       /// rank-1 refusal-direction ablation). Its vision file is byte-identical
       /// to the stock one, so the stock pin serves.
@@ -430,7 +429,7 @@
           dflash2RelativeDir: SplashPreset.museGlimmer_15_30B.dflash2RelativeDir,
           dflash2RuntimeBytes: SplashPreset.museGlimmer_15_30B.dflash2RuntimeBytes,
           mtpSummary: SplashPreset.museGlimmer_15_30B.mtpSummary)
-
+  
       /// Mistral 5 Nano without its refusal training (spellbreak: a rank-16
       /// edit of the attention tensors; its card lists the experts, the vision
       /// encoder and the draft head as bit-identical to the stock checkpoint).
@@ -471,7 +470,7 @@
   }
   ```
 
-- [ ] **Step 5: Add the four to the catalog** — `ModelProxy/Models/SplashPreset.swift:330`:
+- [ ] **Step 5: Add the four to the catalog** — `ModelProxy/Models/SplashPreset.swift:332`:
   ```swift
       static let catalog: [SplashPreset] = [
           .qwen38_27B, .qwen4_35B_A3B, .museGlimmer_15_30B, .mistral5Nano,
