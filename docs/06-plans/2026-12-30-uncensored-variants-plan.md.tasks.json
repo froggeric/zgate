@@ -4,7 +4,7 @@
     {
       "id": 1,
       "subject": "Task 1: A preset file can pin its revision",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [],
       "description": "**Goal:** `SplashPresetFile` carries an optional commit, its download URL reads that commit instead of `main`, and the downloader's live-metadata refresh leaves a pinned file alone.\n\n**Files:**\n- Modify: `ModelProxy/Models/SplashPreset.swift:250-260`\n- Modify: `ModelProxy/Services/SplashModelDownloader.swift:396-406` (`refreshMetadataIfAvailable`)\n- Test: `ModelProxyTests/SplashPresetAndVRAMTests.swift` (a new test at the end of the suite, before the file's last `}`)\n- Test: `ModelProxyTests/SplashModelDownloaderTests.swift` (a new test at the end of the suite, before the file's last `}`)\n\n**Acceptance Criteria:**\n- [ ] A file with `revision: \"abc123\"` downloads from `https://huggingface.co/org/repo/resolve/abc123/a/b.gguf?download=true`\n- [ ] A file built without `revision` still downloads from `resolve/main/`, and every existing call site compiles unchanged\n- [ ] `SplashPresetFile.id` is still `\"\\(repo):\\(remotePath)\"`\n\n- [ ] `SplashModelDownloader.refreshMetadataIfAvailable` returns a pinned file unchanged (size, SHA-256, revision), and a loose file with the live size and digest\n\n**Verify:** the plan's command → `SplashPresetAndVRAMTests` and `SplashModelDownloaderTests` passed",
       "metadata": {
@@ -27,7 +27,7 @@
     {
       "id": 2,
       "subject": "Task 2: The four variants in the catalog",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         1
       ],
@@ -51,7 +51,7 @@
     {
       "id": 3,
       "subject": "Task 3: The recommender climbs a variant's whole ladder",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         2
       ],
@@ -74,7 +74,7 @@
     {
       "id": 4,
       "subject": "Task 4: The documents name the variants",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         3
       ],
@@ -118,5 +118,5 @@
       }
     }
   ],
-  "lastUpdated": "2026-12-30T21:57:59+01:00"
+  "lastUpdated": "2026-12-30T23:51:10Z"
 }
