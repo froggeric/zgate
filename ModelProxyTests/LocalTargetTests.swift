@@ -739,8 +739,9 @@ import Testing
 
     /// Exact-match mapping `glm-5.3-flash` → splash (+ optional loopback
     /// backup), the same routing table shape ProxyServer builds per client.
-    /// `statsDirectory` nil is the installed app's own folder, as every earlier test of
-    /// this fixture has it; a test that reads or writes statistics passes its own.
+    /// `statsDirectory` nil is the test host's own isolated folder (`AppPaths`: a temp
+    /// dir per run, never the installed app's), shared by every test of this fixture
+    /// that leaves it; a test that reads or writes statistics passes its own.
     private func makeForwardFixture(
         splashPort: Int, backupPort: Int?, statsDirectory: URL? = nil
     ) throws -> ForwardFixture {
