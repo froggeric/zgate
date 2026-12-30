@@ -11,48 +11,47 @@ import Foundation
 // untouched (AtomicChat's is byte-identical to the stock one); Unbound's
 // differs, so Qwen 4's variant pins its own.
 
-private let rvnRepo = "0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF"
-private let rvnRevision = "ab8d7bd81d03117501e4da60cccdff4c80f0eea0"
-private let unboundRepo = "nokeepai/Qwen4-35B-A3B-Unbound-GGUF"
-private let unboundRevision = "3da7f9fd95397400b7971529408fd4bfa794a2a6"
-private let atomicChatRepo = "AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF"
-private let atomicChatRevision = "c4b679d3abdb77d18bfb3c8bab7cf8848471c458"
-private let spellbreakRepo = "spellbreak/NemoChonk-Nano-95B-A7B-Preview-uncensored-GGUF"
-private let spellbreakRevision = "2855cee89b20d70c65bcc7f8bc54db08f8236168"
-
-/// A one-file tier named `<prefix><tier>.gguf` at the publisher's root.
-nonisolated private func singleFileTier(
-    _ tier: String, repo: String, revision: String, prefix: String,
-    label: String, summary: String, bytes: Int64, sha256: String
-) -> SplashQuantOption {
-    let name = "\(prefix)\(tier).gguf"
-    return SplashQuantOption(
-        id: tier, label: label, summary: summary, backboneBytes: bytes, engramBytes: 0,
-        files: [SplashPresetFile(
-            repo: repo, remotePath: name, localRelativePath: name,
-            sizeBytes: bytes, sha256: sha256, revision: revision)])
-}
-
-/// A two-shard tier of the Unbound ladder: the backbone, then the
-/// PLE/Engram shard, in the stock Qwen 4 layout.
-nonisolated private func unboundTier(
-    _ tier: String, label: String, summary: String,
-    backboneBytes: Int64, backboneSHA: String, engramBytes: Int64, engramSHA: String
-) -> SplashQuantOption {
-    let base = "Qwen4-35B-A3B-Unbound-\(tier)"
-    func shard(_ index: String, _ bytes: Int64, _ sha256: String) -> SplashPresetFile {
-        let name = "\(tier)/\(base)-\(index)-of-00002.gguf"
-        return SplashPresetFile(
-            repo: unboundRepo, remotePath: name, localRelativePath: name,
-            sizeBytes: bytes, sha256: sha256, revision: unboundRevision)
-    }
-    return SplashQuantOption(
-        id: tier, label: label, summary: summary,
-        backboneBytes: backboneBytes, engramBytes: engramBytes,
-        files: [shard("00001", backboneBytes, backboneSHA), shard("00002", engramBytes, engramSHA)])
-}
-
 nonisolated extension SplashPreset {
+    private static let rvnRepo = "0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF"
+    private static let rvnRevision = "ab8d7bd81d03117501e4da60cccdff4c80f0eea0"
+    private static let unboundRepo = "nokeepai/Qwen4-35B-A3B-Unbound-GGUF"
+    private static let unboundRevision = "3da7f9fd95397400b7971529408fd4bfa794a2a6"
+    private static let atomicChatRepo = "AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF"
+    private static let atomicChatRevision = "c4b679d3abdb77d18bfb3c8bab7cf8848471c458"
+    private static let spellbreakRepo = "spellbreak/NemoChonk-Nano-95B-A7B-Preview-uncensored-GGUF"
+    private static let spellbreakRevision = "2855cee89b20d70c65bcc7f8bc54db08f8236168"
+
+    /// A one-file tier named `<prefix><tier>.gguf` at the publisher's root.
+    private static func singleFileTier(
+        _ tier: String, repo: String, revision: String, prefix: String,
+        label: String, summary: String, bytes: Int64, sha256: String
+    ) -> SplashQuantOption {
+        let name = "\(prefix)\(tier).gguf"
+        return SplashQuantOption(
+            id: tier, label: label, summary: summary, backboneBytes: bytes, engramBytes: 0,
+            files: [SplashPresetFile(
+                repo: repo, remotePath: name, localRelativePath: name,
+                sizeBytes: bytes, sha256: sha256, revision: revision)])
+    }
+
+    /// A two-shard tier of the Unbound ladder: the backbone, then the
+    /// PLE/Engram shard, in the stock Qwen 4 layout.
+    private static func unboundTier(
+        _ tier: String, label: String, summary: String,
+        backboneBytes: Int64, backboneSHA: String, engramBytes: Int64, engramSHA: String
+    ) -> SplashQuantOption {
+        let base = "Qwen4-35B-A3B-Unbound-\(tier)"
+        func shard(_ index: String, _ bytes: Int64, _ sha256: String) -> SplashPresetFile {
+            let name = "\(tier)/\(base)-\(index)-of-00002.gguf"
+            return SplashPresetFile(
+                repo: unboundRepo, remotePath: name, localRelativePath: name,
+                sizeBytes: bytes, sha256: sha256, revision: unboundRevision)
+        }
+        return SplashQuantOption(
+            id: tier, label: label, summary: summary,
+            backboneBytes: backboneBytes, engramBytes: engramBytes,
+            files: [shard("00001", backboneBytes, backboneSHA), shard("00002", engramBytes, engramSHA)])
+    }
 
     /// Qwen 3.8 27B with its refusal training removed by 0bserverx ("RVN":
     /// Heretic with Arbitrary-Rank Ablation). The plain files: the `-mtp`
