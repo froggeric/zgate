@@ -255,13 +255,20 @@ enum ClaudeSetupPlanner {
 
         // The global cap is a ceiling for every id without `[1m]`: the local
         // model's window, so `local` and any id typed by hand are protected.
-        // `[1m]` ids ignore it. A lower cap is the owner's (a cost choice); a
-        // higher or missing one is set. With no local id nothing needs it, and
-        // one that cuts a bare tier's window goes.
+        // `[1m]` ids ignore it. A higher or missing one is set. A lower one is
+        // the owner's (a cost choice) and stays — unless it equals the window
+        // saved for `local`: an apply wrote the two alike for the model loaded
+        // then, and ZGate's cap follows the model. With no local id nothing
+        // needs it, and one that cuts a bare tier's window goes.
         let capKey = "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
         let cap = current(capKey).flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        let savedLocalWindow = root.value(at: [settingsKey, ClaudeSetupRecommendation.settingsKey(for: localID),
+                                               "autoCompactWindow"])?.intValue
         if let limit = recommendation.contextCap {
-            if cap.map({ $0 <= limit }) != true {
+            // ZGate's own: an apply wrote the cap and `local`'s window alike.
+            let zGates = cap != nil && cap == savedLocalWindow
+            let tooHigh = cap.map { $0 > limit } ?? true
+            if cap != limit, tooHigh || zGates {
                 set(capKey, to: String(limit)) { _ in false }
             }
         } else if let cap, cap < recommendation.bareTierFloor {

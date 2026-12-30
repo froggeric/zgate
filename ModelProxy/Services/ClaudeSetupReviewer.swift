@@ -125,7 +125,8 @@ enum ClaudeSetupReviewer {
         env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "Compaction percentage",
             recommended: String(recommendation.compactPercent))
         // The cap is a ceiling for every id without `[1m]`: recommended at the
-        // local model's window; a lower one is the owner's.
+        // local model's window; a lower one is the owner's, unless it equals
+        // `local`'s saved window — ZGate's own, which the planner then sets.
         let capPath = ["env", "CLAUDE_CODE_MAX_CONTEXT_TOKENS"]
         let cap = document.value(at: capPath)?.text
         let capRecommended: String

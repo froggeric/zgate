@@ -4,6 +4,19 @@ User-facing changes to ZGate. Dates below are authoring dates. Version
 numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 2.6, CFBundleVersion 4).
 
+## Unreleased
+
+### 2026-12-30 — the context cap follows the local model
+
+- **A cap ZGate wrote for an earlier local model follows the model loaded now.**
+  The configurator sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to the local model's
+  window and keeps a lower cap as the owner's. A cap left by an earlier, smaller
+  model was kept as well: with Mistral 5 Nano loaded at 500K, Claude Code still
+  showed a 262k window. A cap that equals the window saved for `local` is now
+  known for ZGate's and is set to the loaded model's window; any other lower cap
+  stays. Settings → Clients lists the change and Apply writes it; a session keeps
+  the environment it started with, so open a new one afterwards.
+
 ## 2.17 (0)
 
 ### 2026-12-30 — speed per model over 90 days, one row per model, and disk hygiene

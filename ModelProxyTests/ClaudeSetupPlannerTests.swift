@@ -197,6 +197,33 @@ import Testing
         #expect(!changes.contains { $0.kind == .remove && $0.path.last == "CLAUDE_CODE_MAX_CONTEXT_TOKENS" })
     }
 
+    @Test(arguments: [("262144", 500_000, true), ("200000", 500_000, false), ("262144", 262_144, false)])
+    func aCapZGateWroteForAnEarlierLocalModelFollowsTheModel(_ row: (String, Int, Bool)) throws {
+        // 2026-12-30: an apply for a 262,144 model wrote the cap and `local`'s
+        // window alike. A 500,000 model was loaded, and Claude Code still showed 262k.
+        let text = Self.today
+            .replacingOccurrences(of: "\"glm-5.4\": {",
+                                  with: "\"local\": {\n      \"autoCompactWindow\": 262144\n    },\n    \"glm-5.4\": {")
+            .replacingOccurrences(of: "\"CLAUDE_CODE_MAX_CONTEXT_TOKENS\": \"262144\"",
+                                  with: "\"CLAUDE_CODE_MAX_CONTEXT_TOKENS\": \"\(row.0)\"")
+        var loaded = Self.recommended
+        loaded.windows["local"] = .init(tokens: row.1, source: .splash)
+        let capPath = ["env", "CLAUDE_CODE_MAX_CONTEXT_TOKENS"]
+        var file = try node(text)
+        let changes = ClaudeSetupPlanner.changes(for: file, recommendation: loaded)
+        let cap = changes.first { $0.path == capPath }
+        // Equal to the window saved for `local`: ZGate's, and it follows the model.
+        // Any other lower cap is the owner's and stays. Already the model's window: nothing.
+        #expect((cap != nil) == row.2)
+        if row.2 {
+            #expect(cap?.previous == "262144" && cap?.value == "500000")
+        }
+        ClaudeSetupPlanner.apply(changes, to: &file)
+        #expect(file.value(at: capPath)?.text == (row.2 ? "500000" : row.0))
+        // Applied for this model, the file needs nothing more.
+        #expect(ClaudeSetupPlanner.changes(for: file, recommendation: loaded).isEmpty)
+    }
+
     @Test func withoutTheLocalIDTheCapIsLeftAlone() throws {
         var off = Self.recommended
         off.localIDEnabled = false
