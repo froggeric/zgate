@@ -128,6 +128,7 @@ loaded in the engine (migration 14 writes that marker back at each load). Featur
 - `ModelProxy/Services/ClaudeSetup.swift` - recommendation, planner (which keys change), the settings-file store
 - `ModelProxy/Services/ClaudeSetupReviewer.swift`, `ClaudeSetupModel.swift` - what the section shows; state and writes
 - `ModelProxy/Views/ClaudeSetupSection.swift` - the section and its confirmation sheets
+- `ModelProxy/Services/ClaudeSetupBanner.swift` - the popover's warning: when it shows, its text, the dismissal rule, the confirmation's text; the strip itself is in `ModelProxy/Views/StatusPopover.swift`
 - `ModelProxy/Models/ClaudeSetupSettings.swift` - the `claudeSetup` config section
 - `docs/specs/2026-11-23-claude-settings-configurator-design.md` - design and measurements
 

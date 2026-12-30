@@ -637,8 +637,6 @@ What is planned, nearest first. Shipped work is in
   `opus`, `sonnet` or `haiku` takes the plain row by its label before any
   class rule, so the qwen levers and the timed twins do not catch it. Class
   rules should be evaluated before the label match.
-- [ ] **A popover banner when the Claude Code settings file differs** — the
-  section in Settings shows the state; the popover does not.
 - [ ] **A model name that falls through should be visible** — today an
   unrecognized name lands on the catch-all rule with no sign; the traffic
   row should say so.
