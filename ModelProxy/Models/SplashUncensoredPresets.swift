@@ -2,10 +2,13 @@ import Foundation
 
 // MARK: - De-censored variants (spec 2026-12-30)
 //
-// One variant per catalog model, with the quants its publisher ships from
-// 4-bit up. Sizes and SHA-256 are the Hub's LFS metadata at the pinned
-// revisions, read on 2026-12-30; not re-hashed locally. Every file is read
-// at its revision: these publishers overwrite files under the same names.
+// One variant per catalog model, with only the quants its publisher ships
+// (from 4-bit up; Nano's floor is a 3-bit IQ3_XXS). Sizes and SHA-256 are the
+// Hub's LFS metadata at the pinned revisions, read on 2026-12-30; not
+// re-hashed locally. Each file the publisher ships is read at its revision:
+// these publishers overwrite files under the same names. The vision and draft
+// files borrowed from the stock presets follow `main`, as the stock's do, and
+// are downloaded into the variant's own folder.
 // Architecture, KV, context steps and the DFlash 2 drafts are the stock
 // preset's. So is the vision file where the build leaves the encoder
 // untouched (AtomicChat's is byte-identical to the stock one); Unbound's

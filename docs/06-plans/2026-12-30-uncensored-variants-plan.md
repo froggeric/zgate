@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers-extended-cc:subagent-driven-development (recommended) or superpowers-extended-cc:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Four de-censored variants join the Splash catalog, each with the quants its publisher ships from 4-bit up, every file read at a pinned revision.
+**Goal:** Four de-censored variants join the Splash catalog, each with only the tiers its publisher ships (from 4-bit up; Nano's floor is a 3-bit IQ3_XXS), every file it ships read at a pinned revision.
 
 **Architecture:** A new file holds the four presets as static members of `SplashPreset`, after the stock four in `catalog`. They take architecture, KV, context steps and drafts from the stock preset, and (three of four) its vision file. `SplashPresetFile` gains an optional `revision` for the download URL. The recommender's ladder becomes "the `UD-*` tiers when the preset has any, else all its tiers".
 
@@ -34,7 +34,7 @@
 **User decisions (already made):**
 - "It would be useful to also offer uncensored or abliterated versions of our local models." (2026-12-30)
 - "no downloads, no local testing for now", then "prepare the plan. no downloads". (2026-12-30)
-- One variant per model, offering only the quants it publishes, from 4-bit up: "proceed with adding those uncensored variants". (2026-12-30)
+- One variant per model, offering only the quants it publishes — three from 4-bit up, Nano from its publisher's smallest file: "proceed with adding those uncensored variants". (2026-12-30)
 - Visibility: "Listed for everyone" — four more rows after the stock models, never auto-selected or routed. (2026-12-30)
 - In force from earlier work: "Q8 stays the recommended default"; local models are off every default route.
 
@@ -661,9 +661,9 @@
 
 **Steps:**
 
-- [ ] **Step 1: Ask first.** Nothing in this task starts before the owner says so: about 176 GB for the four top tiers (60.0 + 28.6 + 29.6 + 58.0), less for any file already in his models folder or Hugging Face cache, which ZGate reuses by size and SHA-256.
+- [ ] **Step 1: Ask first.** Nothing in this task starts before the owner says so (2026-12-31: "do not download"): about 176 GB for the four top tiers (60.0 + 28.6 + 29.6 + 58.0), plus about 17 GB of vision and draft files with Vision and DFlash 2 on. A variant has its own folder and downloads its own copies, even where the stock model beside it holds the same files.
 
-- [ ] **Step 2: Download through ZGate**, one variant at a time, in Splash → "Add from Preset…" → the variant → its top tier. Record for each: files present, reused or downloaded, the downloader's verdict.
+- [ ] **Step 2: Download through ZGate**, one variant at a time, in Splash → "Add from Preset…" → the variant → its top tier. Record for each: the files the downloader fetched, its verdict.
 
 - [ ] **Step 3: Load and probe each**, with the owner's engine stopped by him or on his word:
   1. `/status`: KV bytes per token against the catalog's `kvBytesPerToken` (Qwen 3.8 65,536 / 33,280; Qwen 4 7,040 / 21,760 / 11,680; Muse 13,312 / 6,864 / 4,160; Nano 5,160).

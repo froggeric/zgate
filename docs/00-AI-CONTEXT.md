@@ -170,8 +170,10 @@ Spec: `docs/specs/2026-12-29-preset-context-steps-design.md`; feature notes:
 
 Four de-censored variants follow in `SplashPreset.catalog`, one per model
 (`local/<id>-uncensored`, `ModelProxy/Models/SplashUncensoredPresets.swift`):
-each with the quants its publisher ships from 4-bit up, every file read at a
-pinned revision, the stock vision and draft files serving three of them. They
+each with only the quants its publisher ships (from 4-bit up; Nano's smallest
+is a 3-bit IQ3_XXS), each of its own files read at a pinned revision, the stock
+vision and draft files — which follow `main` — serving three of them, each
+downloaded into the variant's own folder. They
 are never on a default route. A preset without `UD-*` tiers is advised on all
 its own tiers. Spec: `docs/specs/2026-12-30-uncensored-variants-design.md`.
 

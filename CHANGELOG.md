@@ -11,8 +11,10 @@ numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 - **Four de-censored variants join the Splash catalog**, one per model,
   listed after the stock models: Qwen 3.8 27B (0bserverx RVN), Qwen 4 35B-A3B
   (nokeepai Unbound), Muse Glimmer 1.5 30B (AtomicChat) and Mistral 5 Nano
-  (spellbreak). Each offers the quants its publisher ships, from 4-bit up,
-  every file at a pinned revision. They are never on a default route. Spec:
+  (spellbreak). Each offers only the quants its publisher ships (from 4-bit up;
+  Nano's smallest is a 3-bit IQ3_XXS), each of its own files at a pinned
+  revision. A variant has its own folder and downloads its own vision and draft
+  files. They are never on a default route. Spec:
   `docs/specs/2026-12-30-uncensored-variants-design.md`.
 
 ### 2026-12-30 — the popover warns when Claude Code's settings need a change
