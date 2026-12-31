@@ -23,6 +23,10 @@ nonisolated extension SplashPreset {
     private static let atomicChatRevision = "c4b679d3abdb77d18bfb3c8bab7cf8848471c458"
     private static let spellbreakRepo = "spellbreak/NemoChonk-Nano-95B-A7B-Preview-uncensored-GGUF"
     private static let spellbreakRevision = "2855cee89b20d70c65bcc7f8bc54db08f8236168"
+    /// The PLE/Engram shard Unbound's Q6_K and Q8_0 share: the same bytes
+    /// under both tier folders.
+    private static let unboundSharedEngramBytes: Int64 = 21_760_487_616
+    private static let unboundSharedEngramSHA = "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"
 
     /// A one-file tier named `<prefix><tier>.gguf` at the publisher's root.
     private static func singleFileTier(
@@ -122,13 +126,13 @@ nonisolated extension SplashPreset {
             unboundTier("Q6_K", label: "Q6_K · 6-bit", summary: "6-bit",
                 backboneBytes: 31_578_726_656,
                 backboneSHA: "cafe4200f425f21edf207f06f9965024331edd839ccb5a4c76a7bfa39ccd702b",
-                engramBytes: 21_760_487_616,
-                engramSHA: "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"),
+                engramBytes: unboundSharedEngramBytes,
+                engramSHA: unboundSharedEngramSHA),
             unboundTier("Q8_0", label: "Q8_0 · 8-bit", summary: "8-bit",
                 backboneBytes: 38_232_743_968,
                 backboneSHA: "ba2d99eaafe5ef8e8995659069cd5616c53947a96604179197da77cbd681f697",
-                engramBytes: 21_760_487_616,
-                engramSHA: "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"),
+                engramBytes: unboundSharedEngramBytes,
+                engramSHA: unboundSharedEngramSHA),
         ],
         visionFile: SplashPresetFile(
             repo: unboundRepo, remotePath: "mmproj-BF16.gguf", localRelativePath: "mmproj-BF16.gguf",
