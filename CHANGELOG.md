@@ -4,7 +4,7 @@ User-facing changes to ZGate. Dates below are authoring dates. Version
 numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 2.6, CFBundleVersion 4).
 
-## Unreleased
+## 2.18 (0)
 
 ### 2026-12-30 — uncensored variants of the four local models
 
