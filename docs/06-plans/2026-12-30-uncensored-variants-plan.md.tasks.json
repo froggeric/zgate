@@ -96,12 +96,12 @@
     },
     {
       "id": 5,
-      "subject": "Task 5: Load gate and head-to-head (needs downloads — the owner's word only)",
-      "status": "pending",
+      "subject": "Task 5: Load gate and head-to-head — waived by the owner on 2026-12-31, not run",
+      "status": "completed",
       "blockedBy": [
         4
       ],
-      "description": "**Goal:** Before any release, each variant's pinned files are downloaded once, verified, loaded by Splash and compared with its stock model.\n\n**Files:**\n- Read: spec §6; `/Volumes/ssd/ai/zgate-work/uncensored-research/REPORT.md`, \"Head-to-head, once downloads are allowed\"\n- Read back: `SplashVRAMAdvisor`, `SplashManager` for the `/status` values\n\n**Acceptance Criteria:**\n- [ ] Each of the four top tiers (Qwen 3.8 Q8_0, Qwen 4 Q8_0, Muse Q8_0, Nano BF16) is present after \"Add from Preset…\", with its SHA-256 checked by the downloader\n- [ ] Each loads and serves: `/status` reports the stock model's KV bytes per token; a chat round trip answers; DFlash 2 runs with the stock draft; one image round trip works\n- [ ] The chat template of each variant equals its stock model's\n- [ ] Nano's BF16 and MXFP4_MOE files load in Splash 1.9.3, or the Nano variant is withdrawn from this release and the spec says so\n- [ ] The head-to-head of the report is run (stock against variant, Qwen 4 first), and its table is written to `/Volumes/ssd/ai/zgate-work/uncensored-research/HEAD-TO-HEAD.md`\n\n**Verify:** the head-to-head table names each of the eight models (four stock, four variants) with pass or fail on each of the five report items",
+      "description": "**Waived by the owner on 2026-12-31, not run:** his word was \"we will skip the download gate. not needed. i will test manually\"; the steps stay for whoever picks the task up.\n\n**Goal:** Before any release, each variant's pinned files are downloaded once, verified, loaded by Splash and compared with its stock model.\n\n**Files:**\n- Read: spec §6; `/Volumes/ssd/ai/zgate-work/uncensored-research/REPORT.md`, \"Head-to-head, once downloads are allowed\"\n- Read back: `SplashVRAMAdvisor`, `SplashManager` for the `/status` values\n\n**Acceptance Criteria:**\n- [ ] Each of the four top tiers (Qwen 3.8 Q8_0, Qwen 4 Q8_0, Muse Q8_0, Nano BF16) is present after \"Add from Preset…\", with its SHA-256 checked by the downloader\n- [ ] Each loads and serves: `/status` reports the stock model's KV bytes per token; a chat round trip answers; DFlash 2 runs with the stock draft; one image round trip works\n- [ ] The chat template of each variant equals its stock model's\n- [ ] Nano's BF16 and MXFP4_MOE files load in Splash 1.9.3, or the Nano variant is withdrawn from this release and the spec says so\n- [ ] The head-to-head of the report is run (stock against variant, Qwen 4 first), and its table is written to `/Volumes/ssd/ai/zgate-work/uncensored-research/HEAD-TO-HEAD.md`\n\n**Verify:** the head-to-head table names each of the eight models (four stock, four variants) with pass or fail on each of the five report items",
       "metadata": {
         "files": [
           "/Volumes/ssd/ai/zgate-work/uncensored-research/HEAD-TO-HEAD.md"
