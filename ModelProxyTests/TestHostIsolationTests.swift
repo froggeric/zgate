@@ -85,4 +85,24 @@ import Testing
     @Test func isolationCoversLineageStoreDefaultFile() {
         #expect(LineageStoreFactory.defaultFileURL().deletingLastPathComponent() == AppPaths.appSupport)
     }
+
+    /// The base is per run, and nothing removed it before: one folder stayed
+    /// behind per test run (2026-12-31). The host schedules its own.
+    @Test func hostScheduledItsIsolatedBaseForRemovalAtExit() throws {
+        let isolated = try #require(AppPaths.isolatedBase)
+        #expect(AppPaths.basesScheduledForExit == [isolated])
+    }
+
+    @Test func anIsolatedBaseIsRemovedWithWhatItHolds() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory
+            .appendingPathComponent("zgate-test-host-tests-\(UUID().uuidString)", isDirectory: true)
+            .removedAtTestExit
+        try fm.createDirectory(at: base.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: base.appendingPathComponent("config.json"))
+        AppPaths.removeIsolatedBase(base)
+        #expect(!fm.fileExists(atPath: base.path))
+        // A missing one is fine.
+        AppPaths.removeIsolatedBase(base)
+    }
 }

@@ -42,7 +42,7 @@ struct CredentialStoreTests {
 
     private static func makeTempDirectory() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-credentialstore-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-credentialstore-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

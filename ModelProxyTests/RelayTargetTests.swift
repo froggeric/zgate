@@ -419,7 +419,7 @@ struct RelayTargetTests {
 
     private func makeTempDirectory(_ label: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-relaytarget-\(label)-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-relaytarget-\(label)-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

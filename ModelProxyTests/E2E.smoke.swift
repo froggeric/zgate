@@ -189,7 +189,7 @@ struct E2ESmokeTests {
 
     private func freshWorkDir(_ name: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-e2e-cc/\(name)-\(UUID().uuidString.prefix(8))", isDirectory: true)
+            .appendingPathComponent("zgate-e2e-cc/\(name)-\(UUID().uuidString.prefix(8))", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

@@ -6,7 +6,7 @@ import Testing
 @Suite @MainActor struct SplashModelDownloaderTests {
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-dl-test-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-dl-test-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

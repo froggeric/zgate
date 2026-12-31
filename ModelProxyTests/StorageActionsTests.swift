@@ -22,7 +22,7 @@ import Testing
     @Test func clearRemovesOnlyNamespaces() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory
-            .appendingPathComponent("prefix-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("prefix-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         let ns = root.appendingPathComponent("0123456789abcdef0123456789abcdef", isDirectory: true)
         let keepDir = root.appendingPathComponent("keep", isDirectory: true)
         try fm.createDirectory(at: ns, withIntermediateDirectories: true)
@@ -40,7 +40,7 @@ import Testing
 
     @Test func clearThrowsWhenRootMissing() {
         let missing = FileManager.default.temporaryDirectory
-            .appendingPathComponent("no-such-root-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("no-such-root-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         #expect(throws: (any Error).self) {
             try StorageActions.clearPrefixCache(root: missing)
         }
@@ -54,7 +54,7 @@ import Testing
     private func makeCacheDir(_ name: String) throws -> (parent: URL, dir: URL) {
         let fm = FileManager.default
         let parent = fm.temporaryDirectory
-            .appendingPathComponent("move-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("move-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         let dir = parent.appendingPathComponent(name, isDirectory: true)
         let blobs = dir.appendingPathComponent("models--x--y", isDirectory: true)
         try fm.createDirectory(at: blobs, withIntermediateDirectories: true)
@@ -66,7 +66,7 @@ import Testing
         let fm = FileManager.default
         let (srcParent, src) = try makeCacheDir("hub")
         let dstParent = fm.temporaryDirectory
-            .appendingPathComponent("dst-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("dst-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         let dst = dstParent.appendingPathComponent("hub", isDirectory: true)
         let stamp = Date(timeIntervalSince1970: 1_700_000_000)
         let actions = StorageActions(now: { stamp })   // real ditto/du, pinned ts
@@ -86,7 +86,7 @@ import Testing
         // Real ditto, but `du` lies: dst reports 0 KB → verification fails.
         let (srcParent, src) = try makeCacheDir("hub")
         let dst = fm.temporaryDirectory
-            .appendingPathComponent("dst2-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("dst2-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
             .appendingPathComponent("hub", isDirectory: true)
         let actions = StorageActions(
             capture: { argv in
@@ -106,7 +106,7 @@ import Testing
 
         // Missing source aborts before anything happens.
         let ghost = fm.temporaryDirectory
-            .appendingPathComponent("ghost-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("ghost-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         await #expect(throws: (any Error).self) {
             _ = try await actions.moveModelCache(from: ghost, to: dst)
         }
@@ -116,7 +116,7 @@ import Testing
         let fm = FileManager.default
         let (srcParent, src) = try makeCacheDir("hub")
         let dst = fm.temporaryDirectory
-            .appendingPathComponent("dst3-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("dst3-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
             .appendingPathComponent("hub", isDirectory: true)
         var dittoRan = false
         let actions = StorageActions(
@@ -140,7 +140,7 @@ import Testing
         let fm = FileManager.default
         let (srcParent, src) = try makeCacheDir("hub")
         let dst = fm.temporaryDirectory
-            .appendingPathComponent("dst4-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("dst4-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
             .appendingPathComponent("hub", isDirectory: true)
         struct DiedMidCopy: Error {}
         let actions = StorageActions(
@@ -164,7 +164,7 @@ import Testing
         let fm = FileManager.default
         let (srcParent, src) = try makeCacheDir("hub")
         let dst = fm.temporaryDirectory
-            .appendingPathComponent("dst5-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("dst5-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
             .appendingPathComponent("hub", isDirectory: true)
         struct DuDied: Error {}
         // Serial call counter: capture #1 answers the source du, #2 (the

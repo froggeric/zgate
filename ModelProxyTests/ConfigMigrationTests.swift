@@ -223,7 +223,7 @@ extension AppConfig {
 
     private func tempConfigURL() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-configstore-\(UUID().uuidString.prefix(8))", isDirectory: true)
+            .appendingPathComponent("zgate-configstore-\(UUID().uuidString.prefix(8))", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("config.json")
     }

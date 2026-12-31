@@ -572,7 +572,7 @@ private func messageBlocks(from data: Data) throws -> [[String: Any]] {
 
 private func makeBroker() -> SessionLineageBroker {
     let storeURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        .appendingPathComponent(UUID().uuidString, isDirectory: true).removedAtTestExit
         .appendingPathComponent("lineages.json", isDirectory: false)
     return SessionLineageBroker(store: FileLineageStore(fileURL: storeURL))
 }

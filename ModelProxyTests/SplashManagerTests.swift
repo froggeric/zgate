@@ -7,7 +7,7 @@ import Testing
 /// dragging the suite struct in.
 func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
     let url = FileManager.default.temporaryDirectory
-        .appendingPathComponent("splash-stub-\(UUID().uuidString).sh")
+        .appendingPathComponent("splash-stub-\(UUID().uuidString).sh").removedAtTestExit
     let body = ignoreTerm
         ? #"""
         #!/bin/sh
@@ -149,7 +149,7 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
     /// instance — which ZGate did not launch — is remembered by nothing.
     @Test func anExitAndAnAdoptedInstanceLeaveNoLaunchedProfile() async throws {
         let stubURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("splash-quickexit-\(UUID().uuidString).sh")
+            .appendingPathComponent("splash-quickexit-\(UUID().uuidString).sh").removedAtTestExit
         try #"""
         #!/bin/sh
         echo "dying"
@@ -375,7 +375,7 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
     @Test func unexpectedExitRelaunchesWithBackoff() async throws {
         let clock = ManualClock()
         let stubURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("splash-quickexit-\(UUID().uuidString).sh")
+            .appendingPathComponent("splash-quickexit-\(UUID().uuidString).sh").removedAtTestExit
         try #"""
         #!/bin/sh
         echo "dying"
@@ -412,7 +412,7 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
         let clock = ManualClock()
         let stableURL = try writeSplashStub()   // stay-alive: accrues stability
         let poisonURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("splash-quickexit-\(UUID().uuidString).sh")
+            .appendingPathComponent("splash-quickexit-\(UUID().uuidString).sh").removedAtTestExit
         try #"""
         #!/bin/sh
         echo "dying"
@@ -538,7 +538,7 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
     /// the override AND the inherited PATH.
     @Test func launchInjectsHFCacheEnv() async throws {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("splash-env-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("splash-env-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let dump = dir.appendingPathComponent("launch.txt").path
         let stub = dir.appendingPathComponent("stub.sh")
@@ -589,7 +589,7 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
     /// KV format and its preset's window; a custom profile with neither.
     @Test func launchPassesPresetKVFormatAndContext() async throws {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("splash-kv-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("splash-kv-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let dump = dir.appendingPathComponent("args.txt").path
@@ -795,7 +795,7 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
     @Test func crashRelaunchSkipsPreStartUpdateGate() async throws {
         let clock = ManualClock()
         let stubURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("splash-quickexit-\(UUID().uuidString).sh")
+            .appendingPathComponent("splash-quickexit-\(UUID().uuidString).sh").removedAtTestExit
         try #"""
         #!/bin/sh
         echo "dying"

@@ -401,7 +401,7 @@ struct SessionLineageBrokerTests {
 
     @Test func brokerTrimsLineagesToMostRecentTwentyFourPerClient() async throws {
         let storeURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true).removedAtTestExit
             .appendingPathComponent("lineages.json", isDirectory: false)
         let broker = SessionLineageBroker(store: FileLineageStore(fileURL: storeURL))
         let target = RoutingSnapshot.RouteTarget(
@@ -464,7 +464,7 @@ struct SessionLineageBrokerTests {
 
     @Test func brokerReloadsCommittedBranchHistoryFromPersistentStore() async throws {
         let storeURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true).removedAtTestExit
             .appendingPathComponent("lineages.json", isDirectory: false)
         let store = FileLineageStore(fileURL: storeURL)
         let target = RoutingSnapshot.RouteTarget(
@@ -580,7 +580,7 @@ struct SessionLineageBrokerTests {
 
     @Test func brokerStartsColdWhenPersistedLineageFileIsMalformed() async throws {
         let storeURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true).removedAtTestExit
             .appendingPathComponent("lineages.json", isDirectory: false)
         try FileManager.default.createDirectory(
             at: storeURL.deletingLastPathComponent(),
@@ -614,7 +614,7 @@ struct SessionLineageBrokerTests {
 
     @Test func concurrentCommitsToSameLineagePersistBothBranches() async throws {
         let storeURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true).removedAtTestExit
             .appendingPathComponent("lineages.json", isDirectory: false)
         let store = FileLineageStore(fileURL: storeURL)
         let broker = SessionLineageBroker(store: store)
@@ -795,7 +795,7 @@ struct SessionLineageBrokerTests {
 
 private func temporaryLineagesURL() -> URL {
     FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        .appendingPathComponent(UUID().uuidString, isDirectory: true).removedAtTestExit
         .appendingPathComponent("lineages.json", isDirectory: false)
 }
 
@@ -856,7 +856,7 @@ private final class SettableClock: @unchecked Sendable {
 
 private func makeBroker() -> SessionLineageBroker {
     let storeURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        .appendingPathComponent(UUID().uuidString, isDirectory: true).removedAtTestExit
         .appendingPathComponent("lineages.json", isDirectory: false)
     return SessionLineageBroker(store: FileLineageStore(fileURL: storeURL))
 }

@@ -179,7 +179,7 @@ import Testing
         }
         #expect(label == .badField(caseID: "x-06", field: "expect"))
         // A file that is not an array of cases is refused by its name, and nothing of it is parsed.
-        let badFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        let badFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json").removedAtTestExit
         try "{}".write(to: badFile, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: badFile) }
         let notCases = try #require(throws: ReviewCaseFile.FileError.self) {

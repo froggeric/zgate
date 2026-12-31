@@ -63,7 +63,7 @@ import Testing
 
     private func makeHarness(tag: String = "1.6.1-m1.1") throws -> Harness {
         let base = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tarball-\(UUID().uuidString)")
+            .appendingPathComponent("tarball-\(UUID().uuidString)").removedAtTestExit
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return Harness(root: base.appendingPathComponent("Splash-M1"),
                        binDir: base.appendingPathComponent("bin"),

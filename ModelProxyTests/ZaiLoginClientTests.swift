@@ -419,7 +419,7 @@ struct ZaiLoginClientTests {
         ZaiLoginURLProtocol.mock = mock
         let clock = VirtualClock(Self.baseDate)
         let base = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-loginclient-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-loginclient-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: base) }
 
@@ -445,7 +445,7 @@ struct ZaiLoginClientTests {
     /// Fresh temp base for a client-driven store write, with cleanup.
     private func makeStoreBase() throws -> URL {
         let base = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-loginclient-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-loginclient-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base
     }

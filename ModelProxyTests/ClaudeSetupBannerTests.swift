@@ -15,7 +15,7 @@ import Testing
     /// A store whose file is exactly what ZGate recommends: nothing to warn about.
     private func upToDateStore() throws -> (store: ClaudeSettingsFileStore, url: URL, directory: URL) {
         let directory = FileManager.default.temporaryDirectory
-            .appending(path: "ClaudeSetupBannerTests-\(UUID().uuidString)")
+            .appending(path: "ClaudeSetupBannerTests-\(UUID().uuidString)").removedAtTestExit
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appending(path: "settings.json")
         let store = ClaudeSettingsFileStore(fileURL: url)

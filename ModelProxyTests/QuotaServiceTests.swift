@@ -136,7 +136,7 @@ struct QuotaServiceTests {
 
     private func makeHistoryDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-quota-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-quota-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }
@@ -494,7 +494,7 @@ struct QuotaServiceTests {
 
     @Test func apiKeyReaderReturnsEnvToken() throws {
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-keyreader-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-keyreader-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("settings.json")
@@ -506,7 +506,7 @@ struct QuotaServiceTests {
 
     @Test func apiKeyReaderThrowsWithoutValueOrFile() throws {
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-keyreader-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-keyreader-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
 
@@ -593,7 +593,7 @@ struct QuotaServiceLiveSmokeTests {
         // dir (the default key provider reads the real settings file).
         // Outcome state only (stale / has-snapshot), never a value.
         let historyDirectory = fileManager.temporaryDirectory
-            .appendingPathComponent("zgate-quota-smoke-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-quota-smoke-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         var configuration = QuotaService.Configuration()
         configuration.historyDirectory = historyDirectory
         let service = QuotaService(configuration: configuration)

@@ -12,7 +12,7 @@ private struct WriterNeverCaughtUp: Error {}
     /// A private directory per test: two stores on one directory stand in for a relaunch.
     private func makeDirectory() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-stats-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-stats-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
