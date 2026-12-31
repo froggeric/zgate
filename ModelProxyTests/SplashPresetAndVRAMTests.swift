@@ -8,7 +8,10 @@ import Testing
     // MARK: - Catalog integrity
 
     @Test func catalogIncludesQwen38AndQwen4WithVerifiedDigests() {
-        #expect(SplashPreset.catalog.map(\.id) == ["qwen3.8-27b", "qwen4-35b-a3b", "muse-glimmer-1.5-30b", "mistral-5-nano"])
+        #expect(SplashPreset.catalog.map(\.id) == [
+            "qwen3.8-27b", "qwen4-35b-a3b", "muse-glimmer-1.5-30b", "mistral-5-nano",
+            "qwen3.8-27b-uncensored", "qwen4-35b-a3b-uncensored",
+            "muse-glimmer-1.5-30b-uncensored", "mistral-5-nano-uncensored"])
 
         let q38 = SplashPreset.qwen38_27B
         #expect(q38.contextLength == 262_144)
@@ -224,7 +227,7 @@ import Testing
 
     @Test func mistralNanoPresetWithVerifiedManifestAndNativeFP8KV() throws {
         let nano = try #require(SplashPreset.find(id: "mistral-5-nano"))
-        #expect(SplashPreset.catalog.last?.id == "mistral-5-nano")
+        #expect(SplashPreset.catalog[3].id == "mistral-5-nano")
         #expect(nano.name == "Mistral 5 Nano 95B A7B")
         #expect(nano.servedModelID == "local/mistral-5-nano")
         #expect(nano.folderName == "Mistral-5-Nano-95B-A7B")
@@ -1194,5 +1197,82 @@ import Testing
         let bf16 = options("UD-Q6_K_XL", 48, kv: .bf16)
         #expect(bf16.map(\.fits) == [true, true, false])
         #expect(bf16.map(\.fittingQuant) == [nil, nil, "UD-Q5_K_XL"])
+    }
+
+    /// A pinned revision rides in the URL; a file without one follows `main`.
+    @Test func presetFileResolvesAtItsPinnedRevision() {
+        let pinned = SplashPresetFile(
+            repo: "org/repo", remotePath: "a/b.gguf", localRelativePath: "a/b.gguf",
+            sizeBytes: 1, sha256: String(repeating: "0", count: 64), revision: "abc123")
+        #expect(pinned.id == "org/repo:a/b.gguf")
+        #expect(pinned.downloadURL.absoluteString
+            == "https://huggingface.co/org/repo/resolve/abc123/a/b.gguf?download=true")
+        let loose = SplashPresetFile(
+            repo: "org/repo", remotePath: "a/b.gguf", localRelativePath: "a/b.gguf",
+            sizeBytes: 1, sha256: nil)
+        #expect(loose.downloadURL.absoluteString
+            == "https://huggingface.co/org/repo/resolve/main/a/b.gguf?download=true")
+    }
+
+    /// Sizes and SHA-256 are the Hub's LFS metadata at the pinned revisions, 2026-12-30.
+    @Test func uncensoredVariantsCarryPinnedManifests() throws {
+        let rvn = try #require(SplashPreset.find(id: "qwen3.8-27b-uncensored"))
+        #expect(rvn.quants.map(\.id) == ["Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0"])
+        #expect(rvn.quants.map(\.totalDiskBytes) == [
+            16_547_399_968, 19_231_099_168, 22_082_529_568, 28_595_763_488])
+        #expect(rvn.quants.last?.files.first?.sha256
+            == "ee66079819c13d6359ac0d70345ce39160386936a7f792cb668dfb705fab63c7")
+        #expect(rvn.visionFile == SplashPreset.qwen38_27B.visionFile)
+        #expect(rvn.dflash2Files == SplashPreset.qwen38_27B.dflash2Files)
+
+        let unbound = try #require(SplashPreset.find(id: "qwen4-35b-a3b-uncensored"))
+        #expect(unbound.quants.map(\.id) == ["Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0"])
+        #expect(unbound.quants.map(\.backboneBytes) == [
+            23_227_867_392, 27_789_172_992, 31_578_726_656, 38_232_743_968])
+        #expect(unbound.quants.map(\.engramBytes) == [
+            14_080_315_584, 15_360_344_256, 21_760_487_616, 21_760_487_616])
+        #expect(unbound.quants[2].files[1].sha256 == unbound.quants[3].files[1].sha256)
+        #expect(unbound.supportsEngram)
+        #expect(unbound.visionFile.revision == "3da7f9fd95397400b7971529408fd4bfa794a2a6")
+        #expect(unbound.dflash2Files == SplashPreset.qwen4_35B_A3B.dflash2Files)
+
+        let muse = try #require(SplashPreset.find(id: "muse-glimmer-1.5-30b-uncensored"))
+        #expect(muse.quants.map(\.id) == ["IQ4_XS", "Q5_K_M", "Q6_K", "Q8_0"])
+        #expect(muse.quants.map(\.totalDiskBytes) == [
+            15_218_454_464, 19_811_400_416, 22_867_239_904, 29_612_982_752])
+        #expect(muse.visionFile == SplashPreset.museGlimmer_15_30B.visionFile)
+        #expect(muse.kvBytesPerToken == SplashPreset.museGlimmer_15_30B.kvBytesPerToken)
+
+        let nano = try #require(SplashPreset.find(id: "mistral-5-nano-uncensored"))
+        #expect(nano.quants.map(\.id) == ["IQ3_XXS", "MXFP4_MOE", "BF16"])
+        #expect(nano.quants.map(\.backboneBytes) == [39_994_421_856, 53_382_639_936, 58_024_733_760])
+        #expect(nano.minimumSplashVersion == [1, 9, 3])
+        #expect(nano.tierOutranksVision)
+        #expect(nano.visionFile == SplashPreset.mistral5Nano.visionFile)
+        #expect(nano.dflash2Files == SplashPreset.mistral5Nano.dflash2Files)
+
+        for preset in SplashPreset.catalog.suffix(4) {
+            for file in preset.quants.flatMap(\.files) {
+                #expect(file.revision?.count == 40, "\(preset.id) \(file.remotePath)")
+            }
+        }
+    }
+
+    /// A preset without `UD-*` tiers is advised on its own tiers, largest
+    /// first, down to its smallest in the floor.
+    @Test func recommenderClimbsTheWholeLadderOfAVariant() throws {
+        let rvn = try #require(SplashPreset.find(id: "qwen3.8-27b-uncensored"))
+        let muse = try #require(SplashPreset.find(id: "muse-glimmer-1.5-30b-uncensored"))
+        for gigabytes: UInt64 in [8, 16, 32, 64, 96, 128, 192] {
+            let rec = SplashVRAMAdvisor.recommend(
+                preset: rvn, physicalRAMBytes: gigabytes * gib, wiredLimitMB: 0, chip: .forkM1M2)
+            #expect(rvn.quantOption(id: rec.binding.quant) != nil, "\(gigabytes) GB: \(rec.binding.quant)")
+        }
+        let big = SplashVRAMAdvisor.recommend(
+            preset: rvn, physicalRAMBytes: 192 * gib, wiredLimitMB: 0, chip: .forkM1M2)
+        #expect(big.binding.quant == "Q8_0")
+        let tiny = SplashVRAMAdvisor.recommend(
+            preset: muse, physicalRAMBytes: 8 * gib, wiredLimitMB: 0, chip: .forkM1M2)
+        #expect(tiny.binding.quant == "IQ4_XS")
     }
 }

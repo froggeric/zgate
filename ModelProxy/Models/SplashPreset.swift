@@ -249,6 +249,8 @@ nonisolated struct SplashPresetFile: Equatable, Sendable, Identifiable {
     let sizeBytes: Int64
     /// Lowercase 64-hex SHA-256 for LFS blobs; nil for small non-LFS metadata (`config.json`).
     let sha256: String?
+    /// Commit the file is read from; nil follows branch `main`.
+    var revision: String? = nil
 
     var id: String { "\(repo):\(remotePath)" }
 
@@ -257,7 +259,7 @@ nonisolated struct SplashPresetFile: Equatable, Sendable, Identifiable {
             .split(separator: "/", omittingEmptySubsequences: false)
             .map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }
             .joined(separator: "/")
-        return URL(string: "https://huggingface.co/\(repo)/resolve/main/\(encodedPath)?download=true")!
+        return URL(string: "https://huggingface.co/\(repo)/resolve/\(revision ?? "main")/\(encodedPath)?download=true")!
     }
 
     func destinationURL(presetRoot: URL) -> URL {
@@ -327,7 +329,11 @@ nonisolated struct SplashPreset: Equatable, Sendable, Identifiable {
     let dflash2RuntimeBytes: Int64
     let mtpSummary: String
 
-    static let catalog: [SplashPreset] = [.qwen38_27B, .qwen4_35B_A3B, .museGlimmer_15_30B, .mistral5Nano]
+    static let catalog: [SplashPreset] = [
+        .qwen38_27B, .qwen4_35B_A3B, .museGlimmer_15_30B, .mistral5Nano,
+        .qwen38_27B_Uncensored, .qwen4_35B_A3B_Uncensored,
+        .museGlimmer_15_30B_Uncensored, .mistral5Nano_Uncensored,
+    ]
 
     static func find(id: String) -> SplashPreset? {
         catalog.first { $0.id == id }

@@ -330,8 +330,9 @@ nonisolated enum SplashVRAMAdvisor {
                 physicalRAMBytes: physicalRAMBytes, wiredLimitMB: wiredLimitMB).ceilingBytes)
     }
 
-    /// Picks the highest-quality Unsloth Dynamic (`UD-*`) configuration that
-    /// fits the Mac's effective GPU VRAM ceiling (spec 2026-12-15 §4.4).
+    /// Picks the highest-quality tier of the preset's ladder (`UD-*` where it
+    /// has them, else all its tiers; spec 2026-12-30 §3) that fits the Mac's
+    /// effective GPU VRAM ceiling (spec 2026-12-15 §4.4).
     /// `chip` is kept for callers; it no longer changes the pick.
     static func recommend(
         preset: SplashPreset,
@@ -399,11 +400,13 @@ nonisolated enum SplashVRAMAdvisor {
         return preset.contextSteps.filter { $0 < floor }.reversed()
     }
 
-    /// The ladder's tiers (spec §4.4): UD-* only, largest first. Q8_0 stays out
-    /// because UD-Q8_K_XL / UD-Q6_K_XL allocate better. 8-bit is allowed on
-    /// every chip (spec 2026-12-15 §4.1).
+    /// The ladder's tiers (spec §4.4), largest first: UD-* only where the
+    /// preset has them, because UD-Q8_K_XL / UD-Q6_K_XL allocate better than
+    /// Q8_0. A de-censored variant ships standard names instead, so all its
+    /// tiers are its ladder (spec 2026-12-30 §3).
     private static func ladderTiers(_ preset: SplashPreset) -> [SplashQuantOption] {
-        Array(preset.quants.filter { $0.id.hasPrefix("UD-") }.reversed())
+        let ud = preset.quants.filter { $0.id.hasPrefix("UD-") }
+        return Array((ud.isEmpty ? preset.quants : ud).reversed())
     }
 
     /// The one predicate of spec 2026-12-29 §2.3, "this plan fits": the first

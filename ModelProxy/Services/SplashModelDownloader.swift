@@ -394,7 +394,9 @@ final class SplashModelDownloader {
         }
 
         return files.map { f in
-            guard let entry = treeByRepo[f.repo]?[f.remotePath] else { return f }
+            // A pinned revision is immutable: its catalog size and SHA stand, and
+            // `main`'s tree says nothing about it.
+            guard f.revision == nil, let entry = treeByRepo[f.repo]?[f.remotePath] else { return f }
             let liveSize = entry.lfs?.size ?? entry.size ?? f.sizeBytes
             let liveOID = entry.lfs?.oid.flatMap { $0.isEmpty ? nil : $0.lowercased() } ?? f.sha256
             return SplashPresetFile(

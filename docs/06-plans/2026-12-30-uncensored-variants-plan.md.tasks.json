@@ -1,0 +1,122 @@
+{
+  "planPath": "docs/06-plans/2026-12-30-uncensored-variants-plan.md",
+  "tasks": [
+    {
+      "id": 1,
+      "subject": "Task 1: A preset file can pin its revision",
+      "status": "completed",
+      "blockedBy": [],
+      "description": "**Goal:** `SplashPresetFile` carries an optional commit, its download URL reads that commit instead of `main`, and the downloader's live-metadata refresh leaves a pinned file alone.\n\n**Files:**\n- Modify: `ModelProxy/Models/SplashPreset.swift:250-260`\n- Modify: `ModelProxy/Services/SplashModelDownloader.swift:396-406` (`refreshMetadataIfAvailable`)\n- Test: `ModelProxyTests/SplashPresetAndVRAMTests.swift` (a new test at the end of the suite, before the file's last `}`)\n- Test: `ModelProxyTests/SplashModelDownloaderTests.swift` (a new test at the end of the suite, before the file's last `}`)\n\n**Acceptance Criteria:**\n- [ ] A file with `revision: \"abc123\"` downloads from `https://huggingface.co/org/repo/resolve/abc123/a/b.gguf?download=true`\n- [ ] A file built without `revision` still downloads from `resolve/main/`, and every existing call site compiles unchanged\n- [ ] `SplashPresetFile.id` is still `\"\\(repo):\\(remotePath)\"`\n\n- [ ] `SplashModelDownloader.refreshMetadataIfAvailable` returns a pinned file unchanged (size, SHA-256, revision), and a loose file with the live size and digest\n\n**Verify:** the plan's command → `SplashPresetAndVRAMTests` and `SplashModelDownloaderTests` passed",
+      "metadata": {
+        "files": [
+          "ModelProxy/Models/SplashPreset.swift",
+          "ModelProxy/Services/SplashModelDownloader.swift",
+          "ModelProxyTests/SplashPresetAndVRAMTests.swift",
+          "ModelProxyTests/SplashModelDownloaderTests.swift"
+        ],
+        "verifyCommand": "xcodebuild test -project ZGate.xcodeproj -scheme ZGate -destination 'platform=macOS' -only-testing:ZGateTests/SplashPresetAndVRAMTests -only-testing:ZGateTests/SplashModelDownloaderTests 2>&1 | grep -E \"Suite|Executed|passed|failed|error:|✘\" | tail -30",
+        "acceptanceCriteria": [
+          "A file with a revision downloads from resolve/<revision>/",
+          "A file without a revision still follows main and every call site compiles",
+          "id stays repo:remotePath",
+          "the downloader's refresh leaves a pinned file unchanged"
+        ],
+        "modelTier": "mechanical"
+      }
+    },
+    {
+      "id": 2,
+      "subject": "Task 2: The four variants in the catalog",
+      "status": "completed",
+      "blockedBy": [
+        1
+      ],
+      "description": "**Goal:** Four presets with pinned manifests close the catalog after the stock models, on the stock architecture, KV, drafts and (three of four) vision files.\n\n**Files:**\n- Create: `ModelProxy/Models/SplashUncensoredPresets.swift` (the target takes new files from the folder; `project.pbxproj` names no source file)\n- Modify: `ModelProxy/Models/SplashPreset.swift:332` (the catalog)\n- Test: `ModelProxyTests/SplashPresetAndVRAMTests.swift:11`, `:227`, and a new test at the end of the suite\n\n**Acceptance Criteria:**\n- [ ] `SplashPreset.catalog.map(\\.id)` is the four stock ids, then `qwen3.8-27b-uncensored`, `qwen4-35b-a3b-uncensored`, `muse-glimmer-1.5-30b-uncensored`, `mistral-5-nano-uncensored`\n- [ ] Each tier's files carry the sizes and SHA-256 of the Hub metadata at the pinned revision, and every variant file has a 40-character revision\n- [ ] Qwen 3.8, Muse and Nano variants use their stock preset's `visionFile` and `dflash2Files`; Qwen 4's variant uses the stock drafts and Unbound's own vision file\n- [ ] Unbound Q6_K and Q8_0 share one Engram shard (same size, same SHA)\n\n**Verify:** the plan's command → every suite passed",
+      "metadata": {
+        "files": [
+          "ModelProxy/Models/SplashPreset.swift",
+          "ModelProxy/Models/SplashUncensoredPresets.swift",
+          "ModelProxyTests/SplashPresetAndVRAMTests.swift"
+        ],
+        "verifyCommand": "the plan's verification command",
+        "acceptanceCriteria": [
+          "catalog ids: the four stock, then the four variants",
+          "tier files carry the pinned sizes and SHA-256, every variant file a 40-character revision",
+          "stock vision and draft files on three variants; Unbound's vision and the stock drafts on Qwen 4",
+          "Unbound Q6_K and Q8_0 share one Engram shard"
+        ],
+        "modelTier": "mechanical"
+      }
+    },
+    {
+      "id": 3,
+      "subject": "Task 3: The recommender climbs a variant's whole ladder",
+      "status": "completed",
+      "blockedBy": [
+        2
+      ],
+      "description": "**Goal:** A preset without `UD-*` tiers is advised on all its own tiers, and the sheet's section title no longer names Unsloth.\n\n**Files:**\n- Modify: `ModelProxy/Services/SplashVRAMAdvisor.swift:402-407` (`ladderTiers`) and `:333-334` (the first sentence of `recommend`'s doc comment), `ModelProxy/Views/SplashPresetSheet.swift:207`\n- Test: `ModelProxyTests/SplashPresetAndVRAMTests.swift` (a new test at the end of the suite)\n\n**Acceptance Criteria:**\n- [ ] At 8 GB the Muse variant is advised its smallest tier, `IQ4_XS`\n- [ ] At 192 GB the Qwen 3.8 variant is advised `Q8_0`, and at 8–192 GB always one of its own four tiers\n- [ ] The four stock presets keep today's ladder: every `UD-*` test in the suite still passes unchanged\n\n**Verify:** the plan's command → every suite passed",
+      "metadata": {
+        "files": [
+          "ModelProxy/Services/SplashVRAMAdvisor.swift",
+          "ModelProxy/Views/SplashPresetSheet.swift",
+          "ModelProxyTests/SplashPresetAndVRAMTests.swift"
+        ],
+        "verifyCommand": "the plan's verification command",
+        "acceptanceCriteria": [
+          "at 8 GB the Muse variant is advised IQ4_XS",
+          "at 192 GB the Qwen 3.8 variant is advised Q8_0, and always one of its own tiers",
+          "stock ladders unchanged"
+        ],
+        "modelTier": "standard"
+      }
+    },
+    {
+      "id": 4,
+      "subject": "Task 4: The documents name the variants",
+      "status": "completed",
+      "blockedBy": [
+        3
+      ],
+      "description": "**Goal:** The AI context, the preset feature page and the changelog describe the four variants.\n\n**Files:**\n- Modify: `docs/00-AI-CONTEXT.md:169` (after the Mistral paragraph), `:173` (Key Files)\n- Modify: `docs/05-features/2026-12-04-splash-model-presets-downloads-vram.md` (the end of \"Expected Behavior\", before line 19; the end of \"Change History\")\n- Modify: `CHANGELOG.md:9` (under \"Unreleased\", before the popover entry)\n\n**Acceptance Criteria:**\n- [ ] `docs/00-AI-CONTEXT.md` names the four variants, their file, and the widened ladder rule\n- [ ] The feature page and the changelog each have one entry dated 2026-12-30\n- [ ] No other line changes: `git diff --stat` lists the three files only\n\n**Verify:** `git diff --stat` → the three files; `grep -nic \"uncensored\" docs/00-AI-CONTEXT.md CHANGELOG.md docs/05-features/2026-12-04-splash-model-presets-downloads-vram.md` → `3`, `2` and `1` (case-insensitive, as Task 4 ran it on 2026-12-31; a case-sensitive grep finds two lines)",
+      "metadata": {
+        "files": [
+          "docs/00-AI-CONTEXT.md",
+          "docs/05-features/2026-12-04-splash-model-presets-downloads-vram.md",
+          "CHANGELOG.md"
+        ],
+        "verifyCommand": "git diff --stat",
+        "acceptanceCriteria": [
+          "AI context names the four variants, their file and the widened ladder rule",
+          "feature page and changelog each have one entry dated 2026-12-30",
+          "only the three files change"
+        ],
+        "modelTier": "mechanical"
+      }
+    },
+    {
+      "id": 5,
+      "subject": "Task 5: Load gate and head-to-head (needs downloads — the owner's word only)",
+      "status": "pending",
+      "blockedBy": [
+        4
+      ],
+      "description": "**Goal:** Before any release, each variant's pinned files are downloaded once, verified, loaded by Splash and compared with its stock model.\n\n**Files:**\n- Read: spec §6; `/Volumes/ssd/ai/zgate-work/uncensored-research/REPORT.md`, \"Head-to-head, once downloads are allowed\"\n- Read back: `SplashVRAMAdvisor`, `SplashManager` for the `/status` values\n\n**Acceptance Criteria:**\n- [ ] Each of the four top tiers (Qwen 3.8 Q8_0, Qwen 4 Q8_0, Muse Q8_0, Nano BF16) is present after \"Add from Preset…\", with its SHA-256 checked by the downloader\n- [ ] Each loads and serves: `/status` reports the stock model's KV bytes per token; a chat round trip answers; DFlash 2 runs with the stock draft; one image round trip works\n- [ ] The chat template of each variant equals its stock model's\n- [ ] Nano's BF16 and MXFP4_MOE files load in Splash 1.9.3, or the Nano variant is withdrawn from this release and the spec says so\n- [ ] The head-to-head of the report is run (stock against variant, Qwen 4 first), and its table is written to `/Volumes/ssd/ai/zgate-work/uncensored-research/HEAD-TO-HEAD.md`\n\n**Verify:** the head-to-head table names each of the eight models (four stock, four variants) with pass or fail on each of the five report items",
+      "metadata": {
+        "files": [
+          "/Volumes/ssd/ai/zgate-work/uncensored-research/HEAD-TO-HEAD.md"
+        ],
+        "verifyCommand": "manual, with the owner's Splash engine, on his word",
+        "acceptanceCriteria": [
+          "four top tiers present and verified",
+          "each loads and serves: /status, chat, DFlash 2, vision",
+          "chat templates equal the stock ones",
+          "Nano BF16 and MXFP4_MOE load, or the Nano variant is withdrawn",
+          "head-to-head table written"
+        ],
+        "modelTier": "frontier"
+      }
+    }
+  ],
+  "lastUpdated": "2026-12-30T23:51:10Z"
+}
