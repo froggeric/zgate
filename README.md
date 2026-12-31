@@ -35,13 +35,6 @@ editable in Settings → Rules.
 | custom rule → `ZCode Off-Peak` (opt-in) | ZCode off-peak ticket plane | rule's backup | **no default rule targets it** — attach the seeded ZCode Off-Peak vendor to a rule (Settings → Rules); window open + surface enabled + `stream: true` → ticket plane, any gate closed → backup; non-streaming requests NEVER queue; no (non-off-peak) backup → 503 `off_peak_unavailable` |
 | fallback (catch-all, incl. unknown/local qwen ids) | zcode relay `GLM-5.3-Flash` | api.z.ai edge | no request is ever dropped |
 
-**v2.2 defaults (2026-11-23, GLM-5.4 launch):** the `auto`, `sonnet` and
-`opus` rows serve `GLM-5.4` (`GLM-5.3` before). A new GLM model is a
-rule-target edit in Settings → Rules, not a ZGate release: any `glm-` name
-without `flash` classifies as the main model's class. Existing installs
-whose three rows still match the untouched previous layout are moved once
-at launch; a row that was edited in any way is left alone.
-
 **v2.18.0 four de-censored variants of the local models, a warning for Claude
 Code's settings, the context cap follows the local model (2026-12-30):**
 The Splash model list shows an **Uncensored** variant after each of the four
@@ -103,15 +96,6 @@ upgrade note in [`CHANGELOG.md`](CHANGELOG.md): this version rewrites the
 engine's rows to the target `local`, which an older build sends to Splash
 as a model id.
 
-**v2.14 build 2 — auto mode works again behind ZGate (2026-12-22):**
-Claude Code 2.1.352 refuses every auto-mode action that needs a safety
-check when its server-side check gives no verdict, and behind ZGate's relay
-routes it never does. Settings → Clients → "Claude Code settings file" now
-writes `CLAUDE_CODE_AUTO_MODE_SERVER=0`, which has Claude Code judge auto
-mode with its own classifier: press "Apply recommended…" and start a new
-session. Claude Code says the switch stops working on **16 February 2027**;
-behind ZGate, use Manual or Accept edits mode after that date.
-
 **v2.14.4 Muse Glimmer 1.5 30B, a third KV format & silence-based readiness (2026-12-25):**
 Settings → Splash ships a third preset family: **Muse Glimmer 1.5 30B**
 (Meta's dense 30B multimodal model — images and video, 1M ctx, requires
@@ -125,6 +109,15 @@ readiness deadline now measures silence, not total time. Mistral Nano has
 no Splash architecture and ships no preset — until 2026-12-29: the preset ships now
 (**Mistral 5 Nano 95B A7B** under Model presets & downloads below; the
 2.16 (1) entry in [`CHANGELOG.md`](CHANGELOG.md)).
+
+**v2.14 build 2 — auto mode works again behind ZGate (2026-12-22):**
+Claude Code 2.1.352 refuses every auto-mode action that needs a safety
+check when its server-side check gives no verdict, and behind ZGate's relay
+routes it never does. Settings → Clients → "Claude Code settings file" now
+writes `CLAUDE_CODE_AUTO_MODE_SERVER=0`, which has Claude Code judge auto
+mode with its own classifier: press "Apply recommended…" and start a new
+session. Claude Code says the switch stops working on **16 February 2027**;
+behind ZGate, use Manual or Accept edits mode after that date.
 
 **v2.14 KV cache fidelity, per-model context & the engine's own memory budget (2026-12-16):**
 Each preset serves its own KV cache format and context window: **BF16 at
@@ -207,8 +200,15 @@ signing in again) — wave-1 details in
 The class rules above carry no rule-level backup; when signing degrades,
 their traffic is served directly by the fallback edge instead.
 
-**v2.1 routing (2026-11-17):** all deliberate work — the opus and sonnet
-tiers — goes to the main relay model (`GLM-5.4` since v2.2, `GLM-5.3`
+**Tier scheme v2.2 defaults (2026-11-23, GLM-5.4 launch):** the `auto`, `sonnet` and
+`opus` rows serve `GLM-5.4` (`GLM-5.3` before). A new GLM model is a
+rule-target edit in Settings → Rules, not a ZGate release: any `glm-` name
+without `flash` classifies as the main model's class. Existing installs
+whose three rows still match the untouched previous layout are moved once
+at launch; a row that was edited in any way is left alone.
+
+**Tier scheme v2.1 routing (2026-11-17):** all deliberate work — the opus and sonnet
+tiers — goes to the main relay model (`GLM-5.4` since tier scheme v2.2, `GLM-5.3`
 before); fast/background chatter (the haiku tier)
 goes to `GLM-5.3-Flash`. The local qwen model is off all default routes
 (quality ruling, 2026-11-17). The peak twins (auto and opus) ship disabled

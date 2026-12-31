@@ -752,7 +752,7 @@ numbers follow `marketing.build` (e.g. 2.6.4 = CFBundleShortVersionString
 - Release builds are signed with a Developer ID Application certificate
   (hardened runtime on) and `scripts/notarize.sh` submits + staples them.
 
-### 2026-11-17 — clean tier routing (v2.1)
+### 2026-11-17 — clean tier routing (tier scheme v2.1)
 
 - Routing matrix v2.1: all deliberate work (opus- and sonnet-class) maps to
   relay `GLM-5.3`; the haiku tier rides the fast relay tier `GLM-5.3-Flash`.
