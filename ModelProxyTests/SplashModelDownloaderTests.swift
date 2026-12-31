@@ -252,4 +252,41 @@ import Testing
         #expect(refreshed[1].downloadURL.absoluteString
             == "https://huggingface.co/org/repo/resolve/main/a/b.gguf?download=true")
     }
+
+    /// A variant is asked for at its pinned commit, end to end. With Vision and
+    /// DFlash 2 on, the first request the downloader opens is the tier's own
+    /// file under `resolve/<commit>/`, and `main`'s live tree — which lists the
+    /// same path with other bytes — moves neither the pin nor the request.
+    @Test func aVariantIsRequestedAtItsPinnedRevision() async throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let preset = try #require(SplashPreset.find(id: "qwen3.8-27b-uncensored"))
+        let tier = try #require(preset.quantOption(id: "Q4_K_M"))
+        let file = try #require(tier.files.first)
+
+        final class Recorder: @unchecked Sendable { var urls: [String] = [] }
+        let recorder = Recorder()
+        let liveSHA = String(repeating: "d", count: 64)
+        let tree = """
+        [{"type":"file","path":"\(file.remotePath)","size":20,"lfs":{"oid":"\(liveSHA)","size":20}}]
+        """
+        let deps = SplashModelDownloader.Deps(
+            fetchTreeJSON: { _ in Data(tree.utf8) },
+            openStream: { req in
+                recorder.urls.append(req.url?.absoluteString ?? "")
+                throw URLError(.cancelled)
+            },
+            availableVolumeBytes: { _ in 500 * 1_073_741_824 },
+            now: { Date() })
+
+        let downloader = SplashModelDownloader(deps: deps)
+        await downloader.download(
+            binding: SplashPresetBinding(presetID: preset.id, quant: tier.id),
+            modelsDirectory: tmp.path)
+
+        let expected = "https://huggingface.co/0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF/resolve/ab8d7bd81d03117501e4da60cccdff4c80f0eea0/\(file.remotePath)?download=true"
+        #expect(recorder.urls.count == 1)
+        #expect(recorder.urls.first == expected)
+    }
 }
