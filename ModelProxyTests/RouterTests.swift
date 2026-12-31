@@ -745,7 +745,7 @@ struct RouterTests {
         configuration.storeLoader = { nil }
         configuration.initialLocation = nil
         configuration.cacheURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-router-unusable-\(UUID().uuidString).cache")
+            .appendingPathComponent("zgate-router-unusable-\(UUID().uuidString).cache").removedAtTestExit
         return SigningClient(configuration: configuration)
     }
 

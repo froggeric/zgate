@@ -349,7 +349,7 @@ struct ConnectRetryTests {
 
     private func makeTempDirectory(_ label: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-connectretry-\(label)-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-connectretry-\(label)-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

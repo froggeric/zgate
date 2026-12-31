@@ -49,7 +49,7 @@ import Testing
     private func makeZip(tag: String) throws -> (Data, String) {
         let fm = FileManager.default
         let base = fm.temporaryDirectory
-            .appendingPathComponent("zgate-zip-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-zip-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try fm.createDirectory(at: base, withIntermediateDirectories: true)
         let contents = base.appendingPathComponent("ZGate.app/Contents", isDirectory: true)
         try fm.createDirectory(at: contents, withIntermediateDirectories: true)
@@ -247,7 +247,7 @@ import Testing
     @Test func swapInvokesScriptDetachedWithStagedPath() async throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory
-            .appendingPathComponent("zgate-swap-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-swap-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let script = dir.appendingPathComponent("stub-swap.sh")
         let recorder = dir.appendingPathComponent("argv.txt")
@@ -340,7 +340,7 @@ import Testing
     private func makeStagingFixture() throws -> (appSupport: URL, updates: URL) {
         let fm = FileManager.default
         let appSupport = fm.temporaryDirectory
-            .appendingPathComponent("zgate-sweep-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-sweep-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         let updates = appSupport.appendingPathComponent("updates", isDirectory: true)
         let contents = updates.appendingPathComponent("v2.12.0/ZGate.app/Contents", isDirectory: true)
         try fm.createDirectory(at: contents, withIntermediateDirectories: true)

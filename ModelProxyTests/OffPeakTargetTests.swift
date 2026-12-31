@@ -952,7 +952,7 @@ struct OffPeakTargetTests {
 
         // This test's own folder: what it reads is what it wrote.
         let statsDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-offpeak-usage-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-offpeak-usage-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         let tokenStatsStore = await MainActor.run { TokenStatsStore(storageDirectory: statsDirectory) }
         let vendorID = UUID()
         let channel = EmbeddedChannel()
@@ -1133,7 +1133,7 @@ struct OffPeakTargetTests {
         }
 
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-offpeak-stats-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-offpeak-stats-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         let trafficLog = await MainActor.run { TrafficLog() }
         let store = await MainActor.run { TokenStatsStore(storageDirectory: directory) }
         let vendor = UUID()
@@ -1192,7 +1192,7 @@ struct OffPeakTargetTests {
         }
 
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-offpeak-stats-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-offpeak-stats-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         let trafficLog = await MainActor.run { TrafficLog() }
         let store = await MainActor.run { TokenStatsStore(storageDirectory: directory) }
         let vendor = UUID()

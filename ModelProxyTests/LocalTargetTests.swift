@@ -771,7 +771,7 @@ import Testing
         let snapshot = RoutingSnapshot(from: config, for: clientConfig)
 
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-localtarget-fwd-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-localtarget-fwd-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let lineageBroker = SessionLineageBroker(
             store: FileLineageStore(fileURL: directory.appendingPathComponent("lineages.json")))
@@ -1063,7 +1063,7 @@ import Testing
 
     private func makeStatsDirectory() -> URL {
         FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-localtarget-stats-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-localtarget-stats-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
     }
 
     /// The line of the vendor and the model that served the last forwarded request.

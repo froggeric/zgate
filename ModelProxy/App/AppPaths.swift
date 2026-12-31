@@ -14,6 +14,7 @@ enum AppPaths {
             .appendingPathComponent("zgate-test-host-\(UUID().uuidString)", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            scheduleBaseRemovalAtExit(dir)
             return dir
         } catch {
             // Never block launch on this — fall back to live paths (the
@@ -22,6 +23,30 @@ enum AppPaths {
             return nil
         }
     }()
+
+    /// The isolated bases this process removes when it ends. The base is
+    /// per run, and nothing removed it before: one folder stayed behind per
+    /// test run (2026-12-31). `isolatedBase`'s initializer writes it, once.
+    nonisolated(unsafe) static var basesScheduledForExit: [URL] = []
+
+    /// Has the process remove `base` when it ends. A normal exit and
+    /// `exit(_:)` run the hook; a signal does not.
+    nonisolated static func scheduleBaseRemovalAtExit(_ base: URL) {
+        basesScheduledForExit.append(base)
+        atexit { AppPaths.removeScheduledBases() }
+    }
+
+    /// Removes every scheduled base with what it holds; the exit hook calls it.
+    nonisolated static func removeScheduledBases() {
+        let bases = basesScheduledForExit
+        basesScheduledForExit.removeAll()
+        for base in bases { removeIsolatedBase(base) }
+    }
+
+    /// Removes one isolated base with what it holds; a missing one is fine.
+    nonisolated static func removeIsolatedBase(_ base: URL) {
+        try? FileManager.default.removeItem(at: base)
+    }
 
     /// True when the environment asks for test-host isolation: either the
     /// scheme's explicit `ZGATE_TEST_HOST_ISOLATION=1` opt-in or the generic

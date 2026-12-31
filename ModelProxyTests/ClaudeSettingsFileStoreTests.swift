@@ -42,7 +42,7 @@ import Testing
 
     private func makeStore(file: String? = Self.fixture, mode: Int = 0o644) throws
         -> (store: ClaudeSettingsFileStore, url: URL) {
-        let dir = fm.temporaryDirectory.appendingPathComponent("zgate-claude-setup-\(UUID().uuidString)")
+        let dir = fm.temporaryDirectory.appendingPathComponent("zgate-claude-setup-\(UUID().uuidString)").removedAtTestExit
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("settings.json")
         if let file {

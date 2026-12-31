@@ -421,7 +421,7 @@ import Testing
 
     @Test func installedVersionPrefersForkReleaseJSON() throws {
         let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-uc-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-uc-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         let fork = tmp.appendingPathComponent("Splash-M1", isDirectory: true)
         try FileManager.default.createDirectory(
             at: fork.appendingPathComponent("current", isDirectory: true),
@@ -439,7 +439,7 @@ import Testing
 
     @Test func installedVersionWalksUpFromBinary() throws {
         let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-uc-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-uc-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         // Cellar shape: package root 2 hops above the binary, plus a decoy
         // release.json in the binary's own directory.
         let bin = tmp.appendingPathComponent("pkg/sub/bin", isDirectory: true)

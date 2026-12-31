@@ -596,7 +596,7 @@ struct ProxyForwarderTests {
         let snapshot = RoutingSnapshot(from: config, for: clientConfig)
 
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-offpeak-fwd-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-offpeak-fwd-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let lineageBroker = SessionLineageBroker(
             store: FileLineageStore(fileURL: directory.appendingPathComponent("lineages.json")))
@@ -925,7 +925,7 @@ struct ProxyForwarderTests {
         configuration.storeLoader = { nil }
         configuration.initialLocation = nil
         configuration.cacheURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-offpeak-fwd-unusable-\(UUID().uuidString).cache")
+            .appendingPathComponent("zgate-offpeak-fwd-unusable-\(UUID().uuidString).cache").removedAtTestExit
         return SigningClient(configuration: configuration)
     }
 

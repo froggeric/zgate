@@ -257,7 +257,7 @@ struct SigningClientTests {
 
     private func makeTempDirectory() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("zgate-signingclient-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-signingclient-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -1114,7 +1114,7 @@ struct SigningClientLiveSmokeTests {
             apiKeyId: try #require(locationObject["apiKeyId"] as? String))
 
         let smokeDirectory = fileManager.temporaryDirectory
-            .appendingPathComponent("zgate-live-smoke-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("zgate-live-smoke-\(UUID().uuidString)", isDirectory: true).removedAtTestExit
         try fileManager.createDirectory(at: smokeDirectory, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: smokeDirectory) }
         let cacheURL = smokeDirectory.appendingPathComponent("biz-session.cache")
