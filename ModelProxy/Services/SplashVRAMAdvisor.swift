@@ -403,7 +403,8 @@ nonisolated enum SplashVRAMAdvisor {
     /// The ladder's tiers (spec §4.4), largest first: UD-* only where the
     /// preset has them, because UD-Q8_K_XL / UD-Q6_K_XL allocate better than
     /// Q8_0. A de-censored variant ships standard names instead, so all its
-    /// tiers are its ladder (spec 2026-12-30 §3).
+    /// tiers are its ladder (spec 2026-12-30 §3). 8-bit is allowed on every
+    /// chip (spec 2026-12-15 §4.1).
     private static func ladderTiers(_ preset: SplashPreset) -> [SplashQuantOption] {
         let ud = preset.quants.filter { $0.id.hasPrefix("UD-") }
         return Array((ud.isEmpty ? preset.quants : ud).reversed())

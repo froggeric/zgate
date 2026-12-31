@@ -1217,62 +1217,139 @@ import Testing
     /// Sizes and SHA-256 are the Hub's LFS metadata at the pinned revisions, 2026-12-30.
     @Test func uncensoredVariantsCarryPinnedManifests() throws {
         let rvn = try #require(SplashPreset.find(id: "qwen3.8-27b-uncensored"))
+        #expect(rvn.name == "Qwen 3.8 27B · Uncensored")
+        #expect(rvn.servedModelID == "local/qwen3.8-27b-uncensored")
+        #expect(rvn.folderName == "Qwen3.8-27B-Uncensored")
         #expect(rvn.quants.map(\.id) == ["Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0"])
         #expect(rvn.quants.map(\.totalDiskBytes) == [
             16_547_399_968, 19_231_099_168, 22_082_529_568, 28_595_763_488])
+        #expect(rvn.quants.first?.files.first?.remotePath == "RVN-Q4_K_M.gguf")
+        #expect(rvn.quants.first?.files.first?.sha256
+            == "6c6789d3eac010a66dd14fc2e77b83b344d82d541937777cff4ea7b8e91d0a95")
         #expect(rvn.quants.last?.files.first?.sha256
             == "ee66079819c13d6359ac0d70345ce39160386936a7f792cb668dfb705fab63c7")
         #expect(rvn.visionFile == SplashPreset.qwen38_27B.visionFile)
         #expect(rvn.dflash2Files == SplashPreset.qwen38_27B.dflash2Files)
 
         let unbound = try #require(SplashPreset.find(id: "qwen4-35b-a3b-uncensored"))
+        #expect(unbound.name == "Qwen 4 35B-A3B · Uncensored")
+        #expect(unbound.servedModelID == "local/qwen4-35b-a3b-uncensored")
+        #expect(unbound.folderName == "Qwen4-35B-A3B-Uncensored")
         #expect(unbound.quants.map(\.id) == ["Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0"])
         #expect(unbound.quants.map(\.backboneBytes) == [
             23_227_867_392, 27_789_172_992, 31_578_726_656, 38_232_743_968])
         #expect(unbound.quants.map(\.engramBytes) == [
             14_080_315_584, 15_360_344_256, 21_760_487_616, 21_760_487_616])
-        #expect(unbound.quants[2].files[1].sha256 == unbound.quants[3].files[1].sha256)
+        // Q6_K and Q8_0 share the PLE/Engram shard.
+        let sharedShardSHA = "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"
+        #expect(unbound.quants[2].files[1].sha256 == sharedShardSHA)
+        #expect(unbound.quants[3].files[1].sha256 == sharedShardSHA)
+        #expect(unbound.quants[3].files.map(\.remotePath) == [
+            "Q8_0/Qwen4-35B-A3B-Unbound-Q8_0-00001-of-00002.gguf",
+            "Q8_0/Qwen4-35B-A3B-Unbound-Q8_0-00002-of-00002.gguf"])
         #expect(unbound.supportsEngram)
         #expect(unbound.visionFile.revision == "3da7f9fd95397400b7971529408fd4bfa794a2a6")
+        #expect(unbound.visionFile.sizeBytes == 902_821_920)
+        #expect(unbound.visionFile.sha256 == "ad8175a6a4686560ecae30b82e1895525329eccd14ff7f798acbfb345ead4af7")
         #expect(unbound.dflash2Files == SplashPreset.qwen4_35B_A3B.dflash2Files)
 
         let muse = try #require(SplashPreset.find(id: "muse-glimmer-1.5-30b-uncensored"))
+        #expect(muse.name == "Muse Glimmer 1.5 30B · Uncensored")
+        #expect(muse.servedModelID == "local/muse-glimmer-1.5-30b-uncensored")
+        #expect(muse.folderName == "Muse-Glimmer-1.5-30B-Uncensored")
         #expect(muse.quants.map(\.id) == ["IQ4_XS", "Q5_K_M", "Q6_K", "Q8_0"])
         #expect(muse.quants.map(\.totalDiskBytes) == [
             15_218_454_464, 19_811_400_416, 22_867_239_904, 29_612_982_752])
+        #expect(muse.quants.first?.files.first?.remotePath == "Muse-Glimmer-1.5-30B-Uncensored-IQ4_XS.gguf")
+        #expect(muse.quants.first?.files.first?.sha256
+            == "be1dfc821e7e89b16e372dff19dd22302385d3dde77ecf9c0e4290695734f9c7")
         #expect(muse.visionFile == SplashPreset.museGlimmer_15_30B.visionFile)
         #expect(muse.kvBytesPerToken == SplashPreset.museGlimmer_15_30B.kvBytesPerToken)
 
         let nano = try #require(SplashPreset.find(id: "mistral-5-nano-uncensored"))
+        #expect(nano.name == "Mistral 5 Nano 95B A7B · Uncensored")
+        #expect(nano.servedModelID == "local/mistral-5-nano-uncensored")
+        #expect(nano.folderName == "Mistral-5-Nano-95B-A7B-Uncensored")
         #expect(nano.quants.map(\.id) == ["IQ3_XXS", "MXFP4_MOE", "BF16"])
         #expect(nano.quants.map(\.backboneBytes) == [39_994_421_856, 53_382_639_936, 58_024_733_760])
+        #expect(nano.quants.first?.files.first?.remotePath
+            == "NemoChonk-Nano-95B-A7B-Preview-uncensored-IQ3_XXS.gguf")
+        #expect(nano.quants.first?.files.first?.sha256
+            == "ebf097427b789c703c2fefd288ff2fa75eab5713e406996b0fc2921dc33249d0")
         #expect(nano.minimumSplashVersion == [1, 9, 3])
         #expect(nano.tierOutranksVision)
         #expect(nano.visionFile == SplashPreset.mistral5Nano.visionFile)
         #expect(nano.dflash2Files == SplashPreset.mistral5Nano.dflash2Files)
 
+        // Every file a publisher ships is at its variant's own pinned revision.
+        let pins = [
+            "qwen3.8-27b-uncensored": "ab8d7bd81d03117501e4da60cccdff4c80f0eea0",
+            "qwen4-35b-a3b-uncensored": "3da7f9fd95397400b7971529408fd4bfa794a2a6",
+            "muse-glimmer-1.5-30b-uncensored": "c4b679d3abdb77d18bfb3c8bab7cf8848471c458",
+            "mistral-5-nano-uncensored": "2855cee89b20d70c65bcc7f8bc54db08f8236168",
+        ]
         for preset in SplashPreset.catalog.suffix(4) {
+            let pin = try #require(pins[preset.id], "\(preset.id)")
             for file in preset.quants.flatMap(\.files) {
-                #expect(file.revision?.count == 40, "\(preset.id) \(file.remotePath)")
+                #expect(file.revision == pin, "\(preset.id) \(file.remotePath)")
             }
         }
     }
 
     /// A preset without `UD-*` tiers is advised on its own tiers, largest
-    /// first, down to its smallest in the floor.
+    /// first, down to its smallest in the floor. More memory never picks a
+    /// smaller tier; both ends are reached — the floor at 8 GiB, Q8_0 at 192.
     @Test func recommenderClimbsTheWholeLadderOfAVariant() throws {
         let rvn = try #require(SplashPreset.find(id: "qwen3.8-27b-uncensored"))
         let muse = try #require(SplashPreset.find(id: "muse-glimmer-1.5-30b-uncensored"))
+        var last = -1
         for gigabytes: UInt64 in [8, 16, 32, 64, 96, 128, 192] {
             let rec = SplashVRAMAdvisor.recommend(
                 preset: rvn, physicalRAMBytes: gigabytes * gib, wiredLimitMB: 0, chip: .forkM1M2)
-            #expect(rvn.quantOption(id: rec.binding.quant) != nil, "\(gigabytes) GB: \(rec.binding.quant)")
+            let tier = try #require(rvn.quantOption(id: rec.binding.quant), "\(gigabytes) GB: \(rec.binding.quant)")
+            let index = try #require(rvn.quants.firstIndex { $0.id == tier.id })
+            let notSmaller = index >= last
+            #expect(notSmaller, "\(gigabytes) GB: \(tier.id) after index \(last)")
+            last = index
         }
         let big = SplashVRAMAdvisor.recommend(
             preset: rvn, physicalRAMBytes: 192 * gib, wiredLimitMB: 0, chip: .forkM1M2)
         #expect(big.binding.quant == "Q8_0")
+        // 8 GiB holds the floor only: the smallest tier, with Vision off.
+        let small = SplashVRAMAdvisor.recommend(
+            preset: rvn, physicalRAMBytes: 8 * gib, wiredLimitMB: 0, chip: .forkM1M2)
+        #expect(small.binding.quant == "Q4_K_M")
+        #expect(!small.binding.visionEnabled)
         let tiny = SplashVRAMAdvisor.recommend(
             preset: muse, physicalRAMBytes: 8 * gib, wiredLimitMB: 0, chip: .forkM1M2)
         #expect(tiny.binding.quant == "IQ4_XS")
+    }
+
+    /// A variant's Max context menu names its own tiers — never a `UD-*` name.
+    /// Its steps are the stock model's: 100K, 200K and the 262K window.
+    @Test func contextOptionsNameAVariantTierAStepNeeds() {
+        let rvn = SplashPreset.qwen38_27B_Uncensored
+        func options(_ quant: String, _ gigabytes: UInt64) -> [SplashVRAMAdvisor.ContextOption] {
+            SplashVRAMAdvisor.contextOptions(
+                preset: rvn, binding: SplashPresetBinding(presetID: rvn.id, quant: quant),
+                physicalRAMBytes: gigabytes * gib, wiredLimitMB: 0)
+        }
+        // 32 GiB with the Q4_K_M floor: 100K holds, the rest does not, and no
+        // tier is below the floor to be named.
+        #expect(options("Q4_K_M", 32).map(\.fits) == [true, false, false])
+        #expect(options("Q4_K_M", 32).map(\.fittingQuant) == [nil, nil, nil])
+        // Q6_K and Q8_0 hold nothing at 32 GiB: 100K is named for Q4_K_M, the
+        // larger steps for no tier.
+        #expect(options("Q6_K", 32).map(\.fits) == [false, false, false])
+        #expect(options("Q6_K", 32).map(\.fittingQuant) == ["Q4_K_M", nil, nil])
+        #expect(options("Q8_0", 32).map(\.fittingQuant) == ["Q4_K_M", nil, nil])
+        // 40 GiB: the largest tier that holds at the step, Q8_0 names Q6_K for
+        // the first two steps and Q5_K_M for the window.
+        #expect(options("Q6_K", 40).map(\.fittingQuant) == [nil, nil, "Q5_K_M"])
+        #expect(options("Q8_0", 40).map(\.fits) == [false, false, false])
+        #expect(options("Q8_0", 40).map(\.fittingQuant) == ["Q6_K", "Q6_K", "Q5_K_M"])
+        // 48 GiB: every step holds with the largest tier, so none is named.
+        #expect(options("Q8_0", 48).map(\.fits) == [true, true, true])
+        #expect(options("Q8_0", 48).map(\.fittingQuant) == [nil, nil, nil])
     }
 }

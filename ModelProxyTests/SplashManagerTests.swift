@@ -155,8 +155,32 @@ func writeSplashStub(ignoreTerm: Bool = false) throws -> URL {
         echo "dying"
         """#.write(to: stubURL, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stubURL.path)
-        let m = SplashManager(binaryPathProvider: { stubURL }, clock: ManualClock(), probe: { _ in false })
-        await m.start(profile: SplashProfile(name: "p", model: "m"))   // returns once the readiness watch gives up
+        // The stub's exit reaches the manager from outside (Foundation's exit
+        // watch, then a main-actor task), and the virtual clock must not
+        // outpace it. Free-running, the readiness watch spends its 120 s of
+        // silence in about half a second of real time. That is about what a
+        // freshly launched stub needs merely to start and exit here when the
+        // host is otherwise idle, and less than it needs beside other suites'
+        // parallel launches: the watch then kills a child that has not got
+        // that far and reports `.crashed` (red in every multi-suite run,
+        // green alone). So the watch is held at its first poll until the
+        // exit watch has run.
+        let clock = GatedSplashClock()
+        let m = SplashManager(binaryPathProvider: { stubURL }, clock: clock, probe: { _ in false })
+        let start = Task { await m.start(profile: SplashProfile(name: "p", model: "m")) }
+        // The readiness watch parks on the gate at its first poll.
+        let parkedBy = Date().addingTimeInterval(5)
+        while !clock.gateParked, Date() < parkedBy {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        // Held there until the exit watch has run: it clears `child` and sets
+        // `.stopped` in one main-actor turn (real time, bounded).
+        let exitedBy = Date().addingTimeInterval(10)
+        while m.child != nil, Date() < exitedBy {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        clock.openGate()
+        await start.value   // returns once the readiness watch gives up
         #expect(m.state == .stopped)
         #expect(m.child == nil)
         #expect(m.launchedProfile == nil)

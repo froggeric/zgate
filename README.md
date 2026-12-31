@@ -42,6 +42,19 @@ without `flash` classifies as the main model's class. Existing installs
 whose three rows still match the untouched previous layout are moved once
 at launch; a row that was edited in any way is left alone.
 
+**v2.18.0 four de-censored variants of the local models, a warning for Claude
+Code's settings, the context cap follows the local model (2026-12-30):**
+The Splash model list shows an **Uncensored** variant after each of the four
+stock models — Qwen 3.8 27B, Qwen 4 35B-A3B, Muse Glimmer 1.5 30B and Mistral 5
+Nano — with only the quants its publisher ships (from 4-bit up; Nano's smallest
+is a 3-bit IQ3_XXS), each file read at a pinned Hugging Face commit. A variant
+has its own folder and downloads its own vision and draft files, and is never
+on a default route. The status popover shows an orange strip while ZGate
+recommends a change to Claude Code's settings file: **Apply…** confirms and
+writes as Settings → Clients does, and × hides the strip until a different set
+is recommended. A context cap ZGate wrote for an earlier, smaller local model
+follows the model loaded now, so the window Claude Code shows is that model's.
+
 **v2.17.0 each model's speed over 90 days, one row per model, and disk hygiene (2026-12-30):**
 Settings → Statistics has a period switch — Today, 7 days, 90 days — and
 four new columns: **TTFT**, the mean time to the first generated content, and

@@ -227,14 +227,20 @@ import Testing
 
     /// A pinned file is immutable: `main`'s live tree says nothing about it, so
     /// the refresh leaves its catalog size, SHA-256 and revision alone. A loose
-    /// file still takes the live values.
+    /// file still takes the live values, and only its repo's tree is asked for,
+    /// once.
     @Test func refreshLeavesAPinnedFileOnItsPin() async {
         let liveSHA = String(repeating: "c", count: 64)
         let tree = """
         [{"type":"file","path":"a/b.gguf","size":20,"lfs":{"oid":"\(liveSHA)","size":20}}]
         """
+        final class Asked: @unchecked Sendable { var urls: [String] = [] }
+        let asked = Asked()
         let deps = SplashModelDownloader.Deps(
-            fetchTreeJSON: { _ in Data(tree.utf8) },
+            fetchTreeJSON: { url in
+                asked.urls.append(url.absoluteString)
+                return Data(tree.utf8)
+            },
             openStream: { _ in throw URLError(.cancelled) },
             availableVolumeBytes: { _ in 1_000_000_000 },
             now: { Date() })
@@ -242,7 +248,7 @@ import Testing
             repo: "org/repo", remotePath: "a/b.gguf", localRelativePath: "a/b.gguf",
             sizeBytes: 10, sha256: String(repeating: "a", count: 64), revision: "abc123")
         let loose = SplashPresetFile(
-            repo: "org/repo", remotePath: "a/b.gguf", localRelativePath: "loose/a/b.gguf",
+            repo: "other/repo", remotePath: "a/b.gguf", localRelativePath: "loose/a/b.gguf",
             sizeBytes: 10, sha256: String(repeating: "b", count: 64))
 
         let refreshed = await SplashModelDownloader.refreshMetadataIfAvailable(files: [pinned, loose], deps: deps)
@@ -250,7 +256,35 @@ import Testing
         #expect(refreshed[0] == pinned)
         #expect(refreshed[1].sizeBytes == 20 && refreshed[1].sha256 == liveSHA && refreshed[1].revision == nil)
         #expect(refreshed[1].downloadURL.absoluteString
-            == "https://huggingface.co/org/repo/resolve/main/a/b.gguf?download=true")
+            == "https://huggingface.co/other/repo/resolve/main/a/b.gguf?download=true")
+        // The pinned file's repo is not asked for: `main`'s tree says nothing about it.
+        #expect(asked.urls == ["https://huggingface.co/api/models/other/repo/tree/main?recursive=true"])
+    }
+
+    /// A list whose files are all pinned asks for no tree at all: a variant's
+    /// download opens no request but its own files'.
+    @Test func refreshAsksForNoTreeWhenEveryFileIsPinned() async {
+        final class Asked: @unchecked Sendable { var urls: [String] = [] }
+        let asked = Asked()
+        let deps = SplashModelDownloader.Deps(
+            fetchTreeJSON: { url in
+                asked.urls.append(url.absoluteString)
+                return Data("[]".utf8)
+            },
+            openStream: { _ in throw URLError(.cancelled) },
+            availableVolumeBytes: { _ in 1_000_000_000 },
+            now: { Date() })
+        let tier = SplashPresetFile(
+            repo: "org/repo", remotePath: "a/b.gguf", localRelativePath: "a/b.gguf",
+            sizeBytes: 10, sha256: String(repeating: "a", count: 64), revision: "abc123")
+        let vision = SplashPresetFile(
+            repo: "other/repo", remotePath: "mmproj.gguf", localRelativePath: "mmproj.gguf",
+            sizeBytes: 10, sha256: String(repeating: "b", count: 64), revision: "def456")
+
+        let refreshed = await SplashModelDownloader.refreshMetadataIfAvailable(files: [tier, vision], deps: deps)
+
+        #expect(asked.urls.isEmpty)
+        #expect(refreshed == [tier, vision])
     }
 
     /// A variant is asked for at its pinned commit, end to end. With Vision and

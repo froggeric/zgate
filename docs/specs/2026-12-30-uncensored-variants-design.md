@@ -2,8 +2,8 @@
 
 **Status:** written 2026-12-30 on the owner's request ("proceed with adding
 those uncensored variants to the local models. prepare the plan. no
-downloads"); built 2026-12-31. The download gate (section 6) has not run; the
-owner's word on 2026-12-31 is "do not download". Plan:
+downloads"); built 2026-12-31 and released in 2.18 the same day. The download
+gate (section 6) was waived by the owner before that release; he tests by hand. Plan:
 `docs/06-plans/2026-12-30-uncensored-variants-plan.md`. The evidence behind
 every figure quoted here is in `/Volumes/ssd/ai/zgate-work/uncensored-research/REPORT.md`.
 
@@ -76,10 +76,13 @@ revisions, read on 2026-12-30; no file has been downloaded or hashed here.
 
 ## 6. Gate before a release
 
-None of these files has been loaded by Splash. The code may land under
-Unreleased; the release waits for a load check that needs downloads, so it
-runs only on the owner's word (about 176 GB for the four top tiers, plus about
-17 GB of vision and draft files: section 4, "Files"):
+**Waived on 2026-12-31.** The 2.18 release ships without this gate, on the
+owner's word: "we will skip the download gate. not needed. i will test manually and if come across any problem i will report." None of the
+checks below has run, and no variant file has been loaded by Splash.
+
+The gate, as planned, for whoever picks it up — on the owner's word, since it
+needs downloads (about 176 GB for the four top tiers, plus about 17 GB of
+vision and draft files: section 4, "Files"):
 
 1. Each top tier downloads, passes its SHA-256 and loads.
 2. `/status` reports the KV bytes per token of the stock model.

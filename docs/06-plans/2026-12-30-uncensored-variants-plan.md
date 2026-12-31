@@ -23,7 +23,8 @@
     | grep -E "Suite|Executed|passed|failed|error:|✘" | tail -30
   ```
   Expected: every suite `passed`, no `error:`, no `✘`. A suite alone decides: the whole target has four tests that fail intermittently in parallel runs.
-- **No weight is downloaded in Tasks 1–4.** Task 5 needs downloads and runs only on the owner's word.
+- **No weight is downloaded in Tasks 1–4.** Task 5 needs downloads and runs only on the owner's word. On 2026-12-31 he
+waived it ("we will skip the download gate. not needed. i will test manually and if come across any problem i will report."): Task 5 is closed, not run.
 - Never start the owner's Splash engine, never touch ports 8123/8787, never `rm -rf` (use `/usr/bin/trash`), never print `$ANTHROPIC_AUTH_TOKEN`.
 - Types under `ModelProxy/Models` and `ModelProxy/Services` are `nonisolated`; new code there keeps that. Test fixtures come from the test bundle, never from `/Volumes/ssd`.
 - The four stock presets do not change: not their pins, their order, their ladders.
@@ -643,6 +644,9 @@
 ---
 
 ### Task 5: Load gate and head-to-head (needs downloads — the owner's word only)
+
+**Status: waived by the owner on 2026-12-31, not run.** "we will skip the download gate. not needed. i will test manually and if come across any problem i will report."
+The steps stay as written for whoever picks the task up.
 
 **Goal:** Before any release, each variant's pinned files are downloaded once, verified, loaded by Splash and compared with its stock model.
 

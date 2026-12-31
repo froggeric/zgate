@@ -379,7 +379,9 @@ final class SplashModelDownloader {
         files: [SplashPresetFile],
         deps: Deps
     ) async -> [SplashPresetFile] {
-        let repos = Array(Set(files.map(\.repo)))
+        // `main`'s tree says nothing about a pinned file, so only a repo with
+        // a loose file among them is asked.
+        let repos = Array(Set(files.filter { $0.revision == nil }.map(\.repo)))
         var treeByRepo: [String: [String: HFTreeEntry]] = [:]
         for repo in repos {
             guard let data = try? await deps.fetchTreeJSON(treeAPIURL(repo: repo)),
@@ -404,7 +406,8 @@ final class SplashModelDownloader {
                 remotePath: f.remotePath,
                 localRelativePath: f.localRelativePath,
                 sizeBytes: liveSize > 0 ? liveSize : f.sizeBytes,
-                sha256: liveOID)
+                sha256: liveOID,
+                revision: f.revision)
         }
     }
 
